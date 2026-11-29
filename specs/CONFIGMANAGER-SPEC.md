@@ -1,0 +1,120 @@
+# Configuration archive manager
+
+`configmanager.sh` collects/restores the TLAL suite and RabbitHole configuration
+in one versioned ZIP, including user settings and API keys. Configuration scope
+includes relay/provider/image/search/server/model-hosting files, SDK/workspace
+rules, profiles, skills/workflows/tool libraries, desktop configuration, VS Code
+settings and portable SecretStorage, browser localStorage/IndexedDB and relevant
+environment credentials. Projects, model weights, dependency caches and unrelated
+application profiles are excluded. Browser/WebView stores include any app data
+co-located with preferences. Browser origin and active editor profile are
+explicit because filesystem discovery cannot identify their logical state.
+
+## Invariants and acceptance
+
+- No imported settings, shell files, scripts or archived workflows are executed.
+- ZIP and temporary credentials use owner-only permissions; key values never
+  appear in reports. No upload or telemetry. Archive is plain ZIP, not encrypted.
+- A maintained inventory drives automatic/default/custom-path discovery. Runtime
+  server-settings references and CLI overrides are honored without evaluation.
+- SQLite configuration libraries use the backup API, including committed WAL.
+- Restore checks version, paths, duplicate members, symlinks, bounds and hashes
+  before mutation; destinations come from current inventory/explicit mappings,
+  never arbitrary absolute paths inside an archive. Existing files require an
+  explicit overwrite option; failures roll back changed files where possible.
+- Environment restores are quoted data in a private env file, not executed or
+  silently inserted into the caller shell. Running hosts/editors must be stopped
+  for filesystem restoration; live browser/editor bridges restore their own state.
+- Browser bridge is bound to explicit loopback origin and a short-lived capability;
+  it preserves typed IndexedDB values. Editor bridge uses the extension's API to
+  restore plaintext exported keys into encrypted SecretStorage. Neither bridge
+  executes archived commands or starts an agent/model.
+- Missing optional surfaces are reported in archive coverage; files-only backup
+  must not be presented as a browser/SecretStorage backup.
+- Tests exercise relocated file/key roundtrips, SQLite/WAL, tampering, traversal,
+  conflict/rollback, env quoting, actual browser storage and editor SecretStorage.
+- Repository agent instructions invoke the maintenance skill for every setting,
+  credential, persistence-path or storage-schema change. A verification check
+  detects unreviewed changes to the maintained configuration-source inventory.
+
+## Interactive relay/editor configuration
+
+`configrabbithole.sh` prompts for a supported relay provider and its endpoint,
+model, hidden API key, token/temperature parameters and relay origin. It reuses
+relay validation/private storage and the editor configuration bridge. Existing
+profiles are retained, saved routing overrides require an explicit clear prompt,
+and service/model execution is never automatic. Default/custom files use the
+existing archive discovery and CLI mappings. Editor bridge failure before save
+must leave relay files untouched; disposable tests cover this and provider/editor
+configuration with private file permissions.
+
+`configrabbithole.sh --print-config` explicitly prints saved relay configuration
+and editor settings/provider SecretStorage values without redaction. It does not
+write configuration or create missing files; `--no-vscode` skips editor export.
+This user-selected display mode reuses the existing export bridge and introduces
+no new persistence surface or archive mapping.
+
+Web-provider automation review (2026-11-29): `server/web_models.py` owns only
+process-memory request/cancellation maps and an owned Node process. Browser
+contexts/cookies remain temporary and are closed on server shutdown; no profile
+path, credential store, setting, environment variable or archive surface is
+added. `server/server.py` only wires this lifecycle. `shared-agent/ui.js` retains
+its existing per-app provider-selection localStorage key, covered by the existing
+browser archive bridge. The refreshed source signatures record that review.
+
+RabbitHole saved web result elements live in globalState `webResultElements`
+(provider ID -> version/origin/CSS selector). The existing editor memento bridge
+exports/restores this map; no new secret namespace or filesystem mapping is needed.
+
+## Standalone graphical RabbitHole configuration
+
+`rabbithole-config.sh` launches a native Rust/egui wizard with the TargetBuilder
+frame; `configrabbithole.sh` delegates to it by default and preserves the former
+terminal workflow through `--cli` and existing option lists. Five steps separate
+file/relay selection, provider credentials, model parameters, explicit connection
+tests, and save/optional editor application. GUI operation requires no VS Code.
+
+Acceptance: offline validation and tests must not mutate files; direct provider
+tests use unsaved form values and the relay's existing provider adapters; relay
+tests POST the editor chat protocol to `/api/chat` and validate text output.
+Network operations run outside the UI thread, use finite timeouts, reject
+redirects, and never expose upstream error bodies or keys in reports. Keys use
+subprocess stdin, not argv; stored keys never return to the GUI. Save retains
+other profiles, uses existing private storage, requires explicit route clearing,
+and reports a restart command without starting anything. Editor application is
+an explicit separate bridge operation with executable/profile/user selection.
+
+The standalone configurator's Backup & Restore tab is a graphical entry point
+to `configmanager.py` for inspect, collect, and restore. It accepts `.zip` and
+`.rho` suffixes with the same ZIP format and validation. Browser origins and
+editor SecretStorage are opt-in and use the existing bridges. GUI restore
+requires a dry run followed by explicit replacement acknowledgment; the
+configmanager overwrite and rollback checks remain authoritative. No alternate
+archive format or persistence mapping is introduced.
+
+Persistence review: `scripts/rabbithole_config_backend.py` writes only existing
+provider/model-hosting files and uses the existing editor bridge. The native UI
+has transient form state, no own saved settings, and no new environment secret.
+Default/custom file discovery and editor bridge archive mappings remain valid.
+The source inventory includes both new configuration sources.
+
+
+## Configurator-managed service processes
+
+The native configurator exposes separate Relay and Local Inference lifecycle tabs.
+Explicit start actions launch independent process sessions; closing the GUI does
+not stop them. Private PID/command/process-group records and logs live under the
+user state directory, outside the served repository. Status validates process
+identity and probes relay health or local model-hosting readiness. Stop signals
+only a recorded process group whose current command identity matches; never adopt
+or kill an unrelated listener. Local Inference reuses the pinned launcher,
+configuration paths, model/cache handling and readiness workflow, then detaches
+its launcher while keeping the owned relay/Lighter group alive. Display settings,
+reports and tests account for these service controls; process records add no
+credentials and are not part of configuration archives.
+
+RabbitHole session model-provider selections are stored as provider IDs in the
+existing VS Code `workspaceState` memento bridge under a workspace-scoped key.
+The generic memento capture/restore path includes this state; no endpoint key or
+credential is stored in the route map. API credentials remain in the existing
+SecretStorage `providerKey:<origin>` namespace.

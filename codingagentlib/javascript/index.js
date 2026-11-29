@@ -15,3 +15,5 @@ Object.defineProperty(module.exports,'a2a',{enumerable:true,get:()=>require('./a
 Object.defineProperty(module.exports,'streaming',{enumerable:true,get:()=>require('./streaming.js')});
 Object.defineProperty(module.exports,'otelGenai',{enumerable:true,get:()=>require('./otel-genai.js')});
 Object.defineProperty(module.exports,'internetResearch',{enumerable:true,get:()=>require('./internet-research.js')});
+Object.defineProperty(module.exports,'resultJudge',{enumerable:true,get:()=>require('./result-judge.js')});
+Object.assign(module.exports,require('./database.js'));

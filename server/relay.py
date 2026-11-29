@@ -4,6 +4,9 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import socket
+import threading
+import time
+import uuid
 import http.client
 import json
 from server import http_trace
@@ -14,6 +17,7 @@ import os
 import sys
 sys.dont_write_bytecode = True
 from . import relay_config
+from .model_hosting import HostingUnavailable
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -67,6 +71,10 @@ def validate_origin(value):
     return f'{url.scheme}://{url.netloc}'
 
 class Handler(SimpleHTTPRequestHandler):
+    def inference_log(self, status):
+        elapsed = time.monotonic() - self.inference_started
+        print(f"[inference {self.inference_id}] {status} elapsed={elapsed:.1f}s", flush=True)
+
     def cors_origin(self):
         origin = self.headers.get('Origin')
         return origin if origin and origin in (getattr(self.server, 'allowed_origins', set()) | set(self.server.store.snapshot().get('allowedOrigins',[]) if hasattr(self.server,'store') else [])) else None
@@ -97,6 +105,10 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def send_json(self, status, body):
+        if getattr(self, 'inference_id', None):
+            detail = body.get('code', 'request_error') if isinstance(body, dict) else 'request_error'
+            self.inference_log('completed HTTP 200' if status == 200 else f'failed HTTP {status} code={detail}')
+            self.inference_id = None
         if isinstance(body,dict) and getattr(self,'provider_trace',None) is not None and self.path=='/api/chat':
             body={**body,'httpTrace':self.provider_trace}
         payload = json.dumps(body).encode('utf-8')
@@ -120,7 +132,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/api/health':
             profile = self.server.store.active() if hasattr(self.server, 'store') else {}
-            self.send_json(200, {'service':'architex','chatRelay':True,'protocolVersion':2,'multimodalVersion':1,'agentHandoff':self.server.store.handoff() if hasattr(self.server,'store') else {},'modelProfiles':self.server.store.model_profiles() if hasattr(self.server,'store') else [],'agentCollaboration':self.server.store.collaboration() if hasattr(self.server,'store') else {'mode':'off'},'providerDiagnosticsVersion':1,'providerConfigured':bool(profile.get('apiKey')) or profile.get('provider')=='litellm'})
+            self.send_json(200, {'service':'architex','chatRelay':True,'protocolVersion':2,'multimodalVersion':1,'agentHandoff':self.server.store.handoff() if hasattr(self.server,'store') else {},'modelProfiles':self.server.store.model_profiles() if hasattr(self.server,'store') else [],'agentCollaboration':self.server.store.collaboration() if hasattr(self.server,'store') else {'mode':'off'},'providerDiagnosticsVersion':1,'inputModelRouting':bool(getattr(self.server,'model_hosting',None) and self.server.model_hosting.has_routes()),'providerConfigured':bool(profile.get('apiKey')) or profile.get('provider')=='litellm'})
         elif self.path.startswith('/api/admin/'):
             if not self.local_admin() or self.headers.get('X-Architex-Admin')!='1':
                 self.send_json(403,{'error':'Provider administration is available only from the relay UI on its own local origin'})
@@ -137,6 +149,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         self.provider_trace=None
+        self.inference_id=None
         admin=self.path.startswith('/api/admin/')
         if self.path not in {'/api/chat','/api/admin/config','/api/admin/import','/api/admin/export','/api/admin/test'}:
             self.send_json(404, {'error':'Unknown API route'})
@@ -159,6 +172,11 @@ class Handler(SimpleHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if size<=0 or (admin and size>MAX_REQUEST): raise ValueError('Invalid request size')
             data=json.loads(self.rfile.read(size))
+            if not admin:
+                self.inference_id = uuid.uuid4().hex[:8]
+                self.inference_started = time.monotonic()
+                count = len(data.get('messages', [])) if isinstance(data, dict) and isinstance(data.get('messages'), list) else 0
+                self.inference_log(f'received request POST /api/chat bytes={size} messages={count}')
             if admin and self.path in {'/api/admin/config','/api/admin/import'}:
                 if not isinstance(data,dict): raise ValueError('Invalid configuration')
                 data['allowedOrigins']=[validate_origin(o) for o in data.get('allowedOrigins',[])]
@@ -172,20 +190,32 @@ class Handler(SimpleHTTPRequestHandler):
                 profile=self.server.store.active()
                 messages=[{'role':'user','content':'Reply with OK.'}]
             else:
-                if not isinstance(data,dict) or not {'messages'}<=set(data) or set(data)-{'messages','app','modalities','trace','profileId','profileRevision'}: raise ValueError('Send messages and an optional app ID; provider configuration belongs to the relay')
+                if not isinstance(data,dict) or not {'messages'}<=set(data) or set(data)-{'messages','app','modalities','trace','profileId','profileRevision','routingRevision'}: raise ValueError('Send messages and an optional app ID; provider configuration belongs to the relay')
                 if 'trace' in data and not isinstance(data['trace'],bool):raise ValueError('trace must be boolean')
                 if 'profileId' in data and (not isinstance(data['profileId'],str) or not data['profileId']):raise ValueError('Invalid provider profile ID')
-                profile=self.server.store.active(data.get('profileId'))
+                hosting=getattr(self.server,'model_hosting',None)
+                profile=hosting.select_profile(data['messages'],data.get('routingRevision')) if hosting and (hosting.has_routes() or 'routingRevision' in data) and 'profileId' not in data else self.server.store.active(data.get('profileId'))
                 if 'profileRevision' in data and data['profileRevision']!=relay_config.profile_identity(profile):raise ValueError('Saved model profile changed. Reload policy or start a new session.')
                 messages=data['messages']
                 if hasattr(self.server,'skill_catalog'):
                     from server.skill_api import augment
                     messages,_=augment(self.server.skill_catalog,data,messages)
             url,headers,body=validate_request(relay_config.build(profile,messages,None if admin else data.get('modalities')))
+        except HostingUnavailable as error:
+            self.send_json(503,{'error':str(error),'code':'local_model_unavailable'})
+            return
         except (ValueError,TypeError,UnicodeDecodeError,KeyError,OSError) as error:
             self.send_json(400,{'error':str(error) if isinstance(error,ValueError) else 'Invalid relay request or configuration storage unavailable'})
             return
         self.provider_trace=http_trace.trace(url,headers,body) if not admin and data.get('trace') is True else None
+        stopped = threading.Event()
+        if self.inference_id:
+            self.inference_log('running; waiting for provider')
+            def progress():
+                while not stopped.wait(15):
+                    if self.inference_id:
+                        self.inference_log('running; waiting for provider')
+            threading.Thread(target=progress, daemon=True).start()
         try:
             opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
             req = urllib.request.Request(url, data=body, headers=headers, method='POST')
@@ -231,4 +261,6 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(502, {'error':message, 'code':code})
         except (ValueError, IndexError, KeyError, TypeError, AttributeError):
             self.send_json(502, {'error':'Provider returned an unexpected response shape. Check the endpoint and protocol in relay settings.', 'code':'provider_response_invalid'})
+        finally:
+            stopped.set()
 

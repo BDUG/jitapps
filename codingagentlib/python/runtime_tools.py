@@ -27,6 +27,7 @@ PROGRAM_TOOL_NAMES = (
 
 _BROWSER_TOOLS = {'read_current_project', 'apply_project'}
 _EDIT_TOOLS = {
+    'database_write',
     'write_file',
     'replace_text',
     'apply_edits',
@@ -41,6 +42,7 @@ _EDIT_TOOLS = {
     'workflow_save',
 }
 _COMMAND_TOOLS = {
+    'docker_run_task',
     'run_command',
     'start_process',
     'write_stdin',

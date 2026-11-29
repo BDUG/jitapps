@@ -32,7 +32,10 @@
   },
   "activationEvents": [
     "onCommand:codingagent.open",
-    "onView:codingagent.chatView"
+    "onCommand:codingagent.attachFile",
+    "onCommand:codingagent.attachSelection",
+    "onView:codingagent.chatView",
+    "onUri"
   ],
   "contributes": {
     "commands": [
@@ -43,6 +46,14 @@
       {
         "command": "codingagent.provider",
         "title": "RabbitHole: Configure Model Provider"
+      },
+      {
+        "command": "codingagent.attachFile",
+        "title": "RabbitHole: Attach Workspace Files"
+      },
+      {
+        "command": "codingagent.attachSelection",
+        "title": "RabbitHole: Attach Editor Selection"
       },
       {
         "command": "codingagent.clearKey",
@@ -65,9 +76,17 @@
         "title": "RabbitHole: Compress Conversation Context"
       },
       {
+        "command": "codingagent.reviewChanges",
+        "title": "RabbitHole: Run Parallel Reviewer"
+      },
+      {
         "command": "codingagent.settings",
         "title": "RabbitHole: Open Settings",
         "icon": "$(gear)"
+      },
+      {
+        "command": "codingagent.takeWebResponse",
+        "title": "RabbitHole: Take Web Provider Response"
       }
     ],
     "viewsContainers": {
@@ -112,15 +131,50 @@
           "scope": "machine",
           "description": "Model for direct provider requests."
         },
+        "codingagent.webProvider": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "chatgpt",
+              "gemini",
+              "claude",
+              "copilot",
+              "grok",
+              "meta",
+              "mistral",
+              "deepseek",
+              "kimi",
+              "qwen"
+            ],
+            "enumItemLabels": [
+              "ChatGPT \u00b7 web (browser, no API key)",
+              "Gemini \u00b7 web (browser, no API key)",
+              "Claude \u00b7 web (browser, no API key)",
+              "Microsoft Copilot \u00b7 web (browser, no API key)",
+              "Grok \u00b7 web (browser, no API key)",
+              "Meta AI \u00b7 web (browser, no API key)",
+              "Mistral Le Chat \u00b7 web (browser, no API key)",
+              "DeepSeek \u00b7 web (browser, no API key)",
+              "Kimi \u00b7 web (browser, no API key)",
+              "Qwen \u00b7 web (browser, no API key)"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "machine",
+          "description": "Enabled browser web providers. Add one or more predefined providers; RabbitHole automatically chooses one at random at each run/resume when several are enabled. Empty uses Transport, Endpoint and Model. RabbitHole submits requests and reads replies in a visible browser; sign in there when needed. No API key required; saving does not start work."
+        },
         "codingagent.transport": {
           "type": "string",
           "enum": [
             "openai",
+            "web",
             "relay"
           ],
           "default": "openai",
           "scope": "machine",
-          "description": "Use a direct OpenAI-compatible provider, or an optional existing suite relay."
+          "description": "Use a direct API provider, a browser web-chat provider (no API key), or an optional existing suite relay."
         },
         "codingagent.apiKey": {
           "type": "string",
@@ -371,6 +425,29 @@
           "scope": "machine",
           "description": "Optional separate provider configuration for the decision model ({ endpoint, model, transport, profileId })."
         },
+        "codingagent.parallelReviewer": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual",
+            "off"
+          ],
+          "default": "auto",
+          "scope": "machine",
+          "description": "Parallel reviewer agent mode: auto (runs in an isolated parallel context after Build completion), manual (on-demand via the Reviewer button/command), or off."
+        },
+        "codingagent.reviewerModel": {
+          "type": "object",
+          "default": {},
+          "scope": "machine",
+          "description": "Optional separate provider configuration for the parallel reviewer agent ({ endpoint, model, transport, profileId })."
+        },
+        "codingagent.purposeModels": {
+          "type": "object",
+          "default": {},
+          "scope": "machine",
+          "description": "Optional per-purpose model overrides keyed by purpose (primary, planning, review, research, specification, decision, judge, continuation, detector). Each entry accepts { endpoint, model, transport, profileId, inputModalities }."
+        },
         "codingagent.inputModalities": {
           "type": "array",
           "items": {
@@ -379,6 +456,7 @@
               "text",
               "image",
               "audio",
+              "video",
               "file"
             ]
           },
@@ -403,6 +481,7 @@
             "transport": {
               "enum": [
                 "openai",
+                "web",
                 "relay"
               ],
               "default": "openai"
@@ -442,6 +521,7 @@
             "transport": {
               "enum": [
                 "openai",
+                "web",
                 "relay"
               ],
               "default": "openai"
@@ -602,6 +682,30 @@
           "default": "",
           "scope": "machine",
           "description": "Optional API key for the configured RAG database."
+        },
+        "codingagent.judgeMode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off",
+            "complete",
+            "strict"
+          ],
+          "default": "auto",
+          "scope": "machine",
+          "description": "Completion judge: auto enables a configured judge model, off disables judging, complete judges successful completions, strict also judges partial/blocked completions. Rejections require repair or pause."
+        },
+        "codingagent.judgeModel": {
+          "type": "object",
+          "default": {},
+          "scope": "machine",
+          "description": "Optional result judge provider configuration ({ endpoint, model, transport, profileId }); purposeModels.judge takes precedence."
+        },
+        "codingagent.modelRoutingRevision": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Saved server input-route revision selected by the Model Hosting view; stale routes fail instead of switching models silently."
         }
       }
     }
@@ -621,5 +725,8 @@
     "@vscode/vsce": {
       "minimatch": "^11.0.9"
     }
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
   }
 }

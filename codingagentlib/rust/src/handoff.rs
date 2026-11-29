@@ -7,7 +7,7 @@ pub struct ModelHandoff {
     policy: Value,
 }
 impl ModelHandoff {
-    /// Role objects contain a stable `id` and declared `modalities` (text/image/audio/file).
+    /// Role objects contain a stable `id` and declared `modalities` (text/image/audio/video/file).
     pub fn new(
         mode: &str,
         primary: Value,
@@ -25,7 +25,7 @@ impl ModelHandoff {
             if let Some(items) = value.get("modalities") {
                 for item in items.as_array().ok_or("Invalid input modalities")? {
                     let name = item.as_str().ok_or("Invalid input modality")?;
-                    if !["text", "image", "audio", "file"].contains(&name) {
+                    if !["text", "image", "audio", "video", "file"].contains(&name) {
                         return Err("Invalid input modality".into());
                     }
                     modes.push(name.to_string());
@@ -220,6 +220,8 @@ impl ModelHandoff {
                                 "image"
                             } else if mime.starts_with("audio/") {
                                 "audio"
+                            } else if mime.starts_with("video/") {
+                                "video"
                             } else {
                                 "file"
                             });

@@ -1,6 +1,10 @@
 # Coding Agent & SDK Specification
 
 ## 1. Core Capabilities
+- **VS Code saved-session handling**: The session drawer searches goal text, status and ID; identifies the current session; distinguishes completed, paused and waiting runs; surfaces an unanswered question or saved completion summary; and offers refresh and new-session actions. The top bar provides a `+` action to start a fresh session. New sessions default to allowing edits and commands, which the user can disable before starting; Build mode and existing approval/command allowlist checks still apply. Selecting a saved session restores its transcript and displays its saved permissions without executing work; those permission controls stay read-only for that session. A saved run may be resumed only when incomplete and after the normal run approval flow, using that session's saved permissions. Starting a new session clears the active transcript and auxiliary drawers while preserving saved sessions and the unsent workspace draft.
+- **VS Code skills, scripts and workflows authoring**: Skill edits must be durable project files or explicit revisioned native-library updates, never silently session-only overrides. Users can create, edit, validate, import/export and remove workspace skills with safe workspace-relative paths and no execution on import. Workflow discovery distinguishes project files from native revisioned tool workflows; loading, editing, saving and deleting must address the selected source and preserve revision checks. The editor exposes workflow metadata, step arguments/dependencies/failure policy, validates before save, supports reusable templates and JSON import/export, and can draft peer-review/verification pipelines. Managed scripts remain session scoped and execute only via the native allowlisted script tools after run approval; editor support must make create/read/list/run/delete lifecycle discoverable without bypassing command permission or output audit.
+- **VS Code coding tools**: Retain the native Rust worker as the source of truth for file/search/patch operations, code navigation/diagnostics, Git, terminal/process control, managed scripts, web research, reusable tools/workflows, multi-agent delegation and review. Tool discovery and UI labels reflect actual host support; no Python-only tool or remote MCP capability is implied unless the VS Code host can execute and audit it. Managed script lifecycle is available through the native Tools tab and native script tools, with allowlist and command approval checks.
+- **VS Code session provider selection**: The session header clearly identifies the selected transport and model and provides a provider switch for the configured default, OpenAI-compatible API, suite relay and each supported web provider. A selection made before the first run applies to the new session; a change to a saved session is pinned to that session and applies on its next run/resume. Restoring a session restores its provider. Switching does not rewrite global endpoint/model settings or bypass existing SecretStorage, provider validation, user run approval or cancellation.
 - **ReAct Loop (`ReactAgent` in `codingagentlib/python/react.py`, `loop.js`)**:
   - Supports `sense -> plan -> act -> observe -> reflect -> verify` with context compaction (`compactedHistory` / `compressConversation`), deterministic `workingBrief` and `decisionGuidance`, action-cycle/stall detection, structured `repairHint` recovery, and optional multi-action turn batching (`actions: [...]`, halting immediately on failure).
 - **Optional Decision Models (`codingagentlib/python/decision_model.py`, `loop.js`)**:
@@ -70,3 +74,217 @@ conventions and headless UI to implementation and observed acceptance checks.
   execution, browser workflows, platform coverage and live-provider results.
   The status report starts with a current evidence summary; dated entries remain
   historical and must not be duplicated or presented as current qualification.
+
+## SuiteDB shared storage
+
+[DATABASE-SPEC.md](DATABASE-SPEC.md) defines the durable document/vector/property-graph
+service, namespace/revision invariants, HTTP and MCP transports, per-language
+clients and permission-checked coding tools. Existing app formats and memory
+stores remain distinct; integration evidence is recorded in the status report.
+
+## Feature-gap acceptance
+
+[CODING-AGENT-GAPS.md](CODING-AGENT-GAPS.md) records confirmed missing integration
+behavior and its acceptance criteria. Configured decision gates never authorize
+by retry exhaustion. Completion review defaults to fail closed; cache identity
+includes full review inputs. Explicit host tool approvals can only restrict
+existing session permissions. Sandbox execution is opt-in with host-owned image
+and network policy and bounded output/process cleanup. Language/host differences
+are documented in the [feature integration guide](../codingagentlib/FEATURES.md).
+
+## VS Code bounded role groups
+
+Opt-in group configuration supplies enabled roles, approved model IDs, edit/command
+ceilings and host-enforced concurrency/model-turn/child-step budgets. `spawn_agents`
+accepts 1..16 acyclic dependency tasks; model-supplied endpoint overrides are rejected.
+Children have fresh native sessions, role instructions, inherited reviews and parent
+permission ceilings. Main editor session identity remains stable during tagged child
+progress. Native workspace tools are serialized; model requests may run concurrently.
+Native receipts and observed workspace changes, not child summaries, determine parent
+verification freshness. Interrupted running receipts remain uncertain and cannot be
+replayed automatically. Deterministic native-worker, real HTTP provider and actual
+editor-host checks cover these invariants; live-model quality is separate.
+
+
+## Web chat models
+
+In VS Code User Settings, search `codingagent.webProvider` and add one or more predefined providers to **Codingagent: Web Provider**. For example, `["gemini", "claude"]` enables both. At each run or resume, RabbitHole automatically selects one enabled provider at random; a single enabled provider is used directly. The choice stays active for that run. An empty list uses the underlying transport/endpoint/model settings. Explicit role overrides remain independent. Configure Model Provider offers a checkbox picker for the primary web-provider list. Legacy single-string values remain readable; save the list to convert them. VS Code executes each model turn through a visible browser; enabling multiple providers does not broadcast requests. Saving settings never starts work.
+
+The coding-agent app tab and VS Code **Configure Model Provider** picker include
+ChatGPT, Gemini, Claude, Microsoft Copilot, Grok, Meta AI, Mistral Le Chat,
+DeepSeek, Kimi and Qwen by default. API/relay settings remain available.
+
+In VS Code, select a web provider and start a run. RabbitHole opens a visible
+Chrome/Edge or Playwright Chromium window for login only before the first request
+for each chat session/provider. No prompt is entered or sent in that window.
+Sign in if needed, then close the login tab/window to continue within the request
+timeout. RabbitHole opens a fresh request page in the same temporary context,
+fills and submits the complete request, and reads the new assistant reply. ChatGPT reply collection accepts assistant message and assistant turn containers, extracts the answer body without toolbar labels, and tolerates detached consent frames while the request page remains open.
+Later turns for that session/provider proceed automatically using the login cookies. The request window closes automatically
+after success, failure or cancellation; the next turn opens a fresh page. Providers
+that require login or site challenges still require completion in the provider
+window before the request timeout. No API key or request/reply copying is required.
+The suite coding tab uses the same automation through its same-localhost
+`/api/web-model` server bridge. The server host needs Node.js, the Playwright
+dependency installed in `codingagentlib/vscode`, and a graphical desktop. The
+standalone browser script calls this guarded HTTP route; it cannot access provider
+DOM directly. Stop cancels the owned browser request without resubmitting it.
+
+Install Chrome/Edge on the extension host, or run `npx playwright install chromium`
+from the installed RabbitHole extension directory. A graphical desktop on that
+host is required, including for SSH/remote extension hosts. The runtime dependency
+is bundled in the VSIX. Browser login state stays in temporary contexts isolated by chat session ID and provider
+until the extension closes; it is not saved or exported. Later model turns reuse
+the same isolated temporary context, including when the chat is resumed.
+Restarting the extension clears login state. Closing the browser manually causes
+the next request to launch it again with fresh temporary contexts. Stop closes the pending page and discards late replies.
+Request timeouts do not resend a prompt. Site DOM changes, account limits or
+unsupported response layouts may fail the request; live provider compatibility
+is separate from local browser-fixture verification.
+Sign-in, free usage limits, geographic availability and web search are controlled
+by the provider/account; the host does not force search or select a site's model.
+There is no cookie scraping, browser login automation or private API integration.
+The app still needs its local workspace runtime. Browser web mode requires
+mosaic to be off and bypasses relay handoff/collaboration; it uses direct whole replies
+rather than relay paging. Attachments appear as request data; upload originals
+on the provider site when needed. Imported replies follow normal agent parsing,
+identity/schema validation, tool permissions and action review. Cancellation
+discards late replies. Headless SDK users supply their own model callbacks.
+
+Example: in VS Code choose **Gemini · web (browser, no API key)** and request
+an SVG edit. Sign in in the first window if needed, then close it. RabbitHole submits the
+request and returns the reply with its original `sessionId` and numeric `step`.
+The native runtime validates that response before applying an allowed tool action.
+
+### Editor loopback model transport
+
+Loopback HTTP requests use direct Node HTTP rather than Electron global fetch.
+Other endpoints retain host fetch. Cancellation and HTTP/provider errors remain
+classified; redirects are rejected and no POST is replayed on another transport.
+Connection recovery may expose only allowlisted network codes, never raw errors.
+
+RabbitHole recognizes the relay `provider_http_error` envelope and classifies its
+`providerStatus` instead of treating every wrapped HTTP 502 as transient. Upstream
+HTTP 400 input/context rejections are not retried; recovery titles show the HTTP
+status without exposing raw provider response bodies. The local LFM3 launcher
+defaults to 261632 input tokens to accommodate editor instructions and tool schemas.
+
+### Automatic provider interstitials
+
+All ten editor web providers must dismiss recognized cookie consent (including
+acceptance), welcome and guest-chat screens before locating the composer, and
+handle delayed overlays during reply collection. Only visible, named controls in
+recognized interstitials may be clicked; conversation content, account creation,
+purchases, login credentials and security challenges are excluded. Consent frames
+are supported. Cancellation and the overall deadline bound this work. A submitted
+prompt is never automatically resent. Browser fixtures must cover each provider,
+delayed consent, frames and unrelated controls. Live account qualification remains
+separate from fixture evidence.
+
+### Suite browser host
+
+The suite coding tab uses the same Node/Playwright browser transport through
+same-localhost `POST /api/web-model`, guarded by `X-Architex-Request: 1`.
+Requests supply a predefined provider, chat session ID, request ID and messages;
+provider URLs and executable paths cannot be supplied by browser content.
+The relay lazily starts one fixed Node bridge with temporary per-session/provider
+contexts. Cancellation uses the same request ID, aborts the pending page and never
+retries submission. Server shutdown closes the owned bridge and browser.
+The standalone browser module contains only HTTP client code and cannot access
+provider DOM directly. Missing Node/Playwright/graphical desktop produces an
+explicit setup error, never a manual copy/paste fallback. The route must reject
+cross-origin callers and malformed or oversized requests before starting Node.
+
+Browser preparation waits for an editable composer to settle before filling.
+A consent/welcome action before submission restarts preparation and restores the
+complete prompt if the site replaced the editor. Qwen's first use per temporary
+context allows up to ten seconds for its late consent manager and four seconds
+for the resulting reload; subsequent turns retain the consent context. These
+waits remain bounded by cancellation/the request deadline. Aborting while a
+browser is launching rejects promptly and closes any browser returned afterward.
+Acceptance includes delayed consent with an initially editable composer, editor
+replacement, actual consent navigation, and cancellation during launch.
+
+### Web-provider response recovery
+
+All ten registered web providers share automatic reply collection. It must detect
+new or changed assistant content even when a streaming container is replaced or
+loses its streaming attribute, exclude user messages and hidden content, and wait
+for text stability and generation controls before returning a reply. The VS Code
+browser transport checks immediately after submission, then scans the full
+provider DOM and open shadow roots every 20 milliseconds. It keeps collecting
+changed answer text at that interval until the response is stable or disappears;
+unrelated interstitial and generation checks stay responsive throughout.
+When stable, visible assistant content fails the current protocol schema, it is
+returned to the native response validator for bounded repair rather than being
+discarded while the browser request remains indefinitely marked as waiting. No
+action is executed until the native validator accepts a response. Provider progress
+status changes to response-received when content is found and is cleared or replaced
+when the run completes or asks for user input.
+
+The VS Code host supplies an interactive response picker controlled by the
+**Review response** checkbox beside session permissions; it is off by default.
+When disabled, valid detected replies proceed automatically, the picker stays
+closed even if detection is delayed or fails, and the Command Palette recovery
+action cannot open it. When enabled, the picker opens for detected replies and
+can also be opened explicitly while a request is pending. Accepting a picker
+candidate returns that validated selection. Dismissing valid review uses the
+validated detection. The checkbox is an in-memory UI preference. Selecting a
+candidate never opens a text editor. The picker ranks
+provider response-like blocks ahead of broad page content and puts the
+automatically detected response template first. `RabbitHole: Take Web Provider Response`
+can open it during an already-submitted request. Recovery inspects only visible
+DOM in that request's provider page and provider-origin frames. It offers bounded,
+deduplicated text snapshots (answer blocks, code blocks, conversation/page text),
+with short candidate details and an explicit Use action; selecting a result must
+not open it in a text editor. Generic page
+content is not submitted automatically; only fresh assistant answer/code blocks
+that follow the prompt in DOM order or are visibly below it, and pass the current
+session, step and full protocol checks, can complete a turn. DOM order handles
+providers that visually reorder or virtualize turns. Baseline DOM identity and
+text still exclude unchanged historical replies.
+Refresh updates candidates without submitting the prompt again; dismissing the picker continues automatic waiting.
+Automatic completion, Stop, page closure and extension disposal close the picker;
+late selections cannot complete a cancelled or different request. The automatic
+deadline marks the request as overdue but does not open the picker or resubmit it;
+manual waiting remains cancellable.
+While a VS Code web request is pending, the panel reports elapsed time and whether
+the provider is still generating. Passing the configured timeout changes the status
+to an over-time wait and keeps the submitted request active; it is never sent again.
+The existing request timeout remains configurable up to 1800 seconds. Cancellation
+and extension shutdown still stop the wait.
+Headless/suite hosts without an interactive callback retain their bounded timeout.
+Deterministic tests must cover every registered provider, fallback selection and
+refresh, unchanged/user content exclusion, streaming transitions, cancellation,
+automatic completion during selection, and the actual VS Code picker integration.
+Live provider quality/DOM compatibility is a separate qualification boundary.
+
+### Saved web-provider result elements
+
+The extension searches the newest changed assistant content for the current
+response. It accepts a whole JSON reply, a JSON code fence, or a complete JSON
+object embedded in provider-added prose only when it passes the active request’s `responseSchema`, session ID and step checks, plus advertised-tool and
+status/action requirements. The browser captures visible DOM candidate identity and
+text before submission and compares both after submission; unchanged historical
+content remains stale even when moved below the current prompt. It waits for stable text and
+stopped generation before returning that exact JSON. It anchors to the visible user
+message containing the submitted prompt and prefers results whose visible bounds
+are below it. Fresh changed assistant content that follows the prompt in DOM order
+may also be accepted when a provider visually reorders or virtualizes turns;
+automatic capture requires the complete protocol response to match the current
+session and step. If provider-specific selectors miss,
+it checks changed visible content inside recognized assistant containers, then new
+visible Answer, Code and Conversation blocks after the submitted prompt when provider
+markup has no assistant marker. Other broad page text still requires explicit
+selection. Recovery ranks schema-valid current responses first and shows the first validation
+issue for other candidates. Only valid candidates can be used as the current model
+response; missing or invalid matches open recovery. The user may also click a live provider element or select
+it from a screenshot. The user may save its unique CSS selector and origin per
+provider in globalState (`webResultElements`) for automatic capture on future turns.
+Store no result text, DOM handles or cookies. Future turns preserve pre-submit
+baselines, streaming/stability checks and cancellation. Missing, invalid or
+wrong-origin references fall back to built-in detection/recovery. Saving must use a
+candidate from the current browser snapshot; generic page/input elements cannot be
+saved. Configuration archive memento exchange includes this state. Acceptance covers
+ response-template ranking ahead of broad page text, live and screenshot selector
+ validation, explicit reference saving, automatic use of the chosen response and cancellation.

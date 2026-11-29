@@ -37,6 +37,17 @@ The shipped apps use the suite integrations described here. `EmbeddedAgent` is a
 smaller alternative for a new host that supplies its own UI, tools and transport;
 see the [SDK integration HOWTO](README.md#howto).
 
+Before the first request for each chat session/provider, a login-only window opens without entering or submitting a prompt. Sign in if needed, then close that tab/window within the request timeout; the pending request proceeds in a new page using the same temporary login cookies. Later turns reuse that login. Cancellation during login sends no prompt.
+
+Suite coding tabs can select any of the ten web providers for automatic prompt
+submission and response collection. The local Python server bridges
+`/api/web-model` to the fixed Node/Playwright host in
+`vscode/src/web-browser-bridge.cjs`. Install Node.js, run
+`npm ci --prefix codingagentlib/vscode`, and provide a graphical desktop on the
+server host. Temporary browser contexts stay isolated by chat session/provider;
+server shutdown discards them. Recognized cookie and welcome screens are handled
+automatically; sign-in and security challenges still require the user.
+
 ## Shared services and UI building blocks
 
 | Layer | What the app/host needs | When required |
@@ -369,3 +380,142 @@ Python, Node (JavaScript/TypeScript SDK) and native Rust implement the handlers
 independently. Python serves the common page; a configured OpenAI-compatible
 endpoint enables natural-language chat, otherwise deterministic commands run locally.
 No suite AI adapter, imported document execution or filesystem tools are involved.
+
+## SuiteDB vector and graph storage
+
+Suite/browser configuration can be included in one credential-bearing ZIP through
+[`configmanager.sh`](../docs/CONFIGMANAGER.md). Each browser origin is explicitly
+selected; its localStorage and typed IndexedDB records are exported by the trusted
+`shared-suite/configmanager.html` helper. This also preserves app data co-located
+with settings and does not execute imported skills or workflows. RabbitHole uses
+its separate SecretStorage bridge. File project formats are unchanged.
+
+See the [SuiteDB integration guide](DATABASE.md) for explicit service setup,
+SDK usage, app endpoint access, agent edit permissions and native VS Code worker
+configuration. Existing app document storage is not automatically migrated.
+
+The supported initial deployment profile is the local desktop/server using HTTP
+JSON and MCP. Apps use the relay origin; the native VS Code worker uses an explicit
+loopback address. The database service accepts compatible SuiteDB files only and
+does not initialize unrelated SQLite files. See the guide for private launch and
+backup/restore procedures.
+
+Every app in the live registry loads `javascript/database.js` (including pages
+without the coding tab). The default client endpoint is the same-origin relay.
+Standalone static/offline apps need an explicitly supplied transport for database
+operations; loading the client itself makes no network request.
+
+## Coding-agent review fixes
+
+The shared ReAct loop now preserves configured decision vetoes through repair
+limits and requires its optional result-judge helper when review is enabled.
+Standalone browser embeddings must load that helper explicitly. Python relay
+hosts can supply tool-review callbacks and a Docker adapter; apps do not silently
+load executable approval policies or start containers. See [feature differences](FEATURES.md).
+
+
+SuiteDB shared-server hosts can optionally use the authenticated ASGI boundary
+with exact namespace grants and a host OAuth verifier. Existing app pages keep
+their same-origin local relay transport; remote credentials require an explicit
+host transport and are never stored in app documents. See
+[deployment setup](DATABASE.md#authenticated-shared-server-deployment).
+
+The shared-server host additionally includes an RFC 7662 introspection adapter.
+Bearer tokens stay in the host transport and scope grants map to exact namespaces;
+this does not alter app document storage or automatically configure external login.
+
+SuiteDB clients and agent tools additionally expose relationship properties via
+bounded `edges` pages and remove exact relationships with `unlink`. These do not
+migrate app-native graph formats or grant model writes without session permission.
+
+
+## Web chat models
+
+The coding-agent app tab and VS Code **Configure Model Provider** picker include
+ChatGPT, Gemini, Claude, Microsoft Copilot, Grok, Meta AI, Mistral Le Chat,
+DeepSeek, Kimi and Qwen by default. API/relay settings remain available.
+
+In VS Code, select a web provider and start a run. RabbitHole opens a visible
+Chrome/Edge or Playwright Chromium window, fills and submits each complete request,
+then reads the new assistant reply into the agent loop automatically. There are no
+sign-in choice or continuation dialogs. When an editable prompt is available,
+requests proceed without user interaction. The request window closes automatically
+after success, failure or cancellation; the next turn opens a fresh page. Providers
+that require login or site challenges still require completion in the provider
+window before the request timeout. No API key or request/reply copying is required.
+Suite coding tabs use the same browser transport through the same-localhost
+`/api/web-model` route, guarded by `X-Architex-Request: 1`. The Python server
+starts a fixed Node bridge lazily and closes it on shutdown; the standalone
+browser script does not access provider DOM. Install the editor Node dependencies
+on the suite server host and provide a graphical desktop.
+
+When automatic reply detection cannot identify an answer, VS Code opens a browser
+content picker after 15 seconds without a recognized answer or generation control,
+or at the automatic request deadline. You can also run **RabbitHole: Take Web
+Provider Response** from the Command Palette during a submitted request. Choose a
+code block, answer block, browser text selection, conversation block or visible
+page text. Review the preview and use its element to remember the result, or choose
+a direct browser click/screenshot selection. Direct selection applies the response
+and saves its element reference. **Refresh browser content** re-reads the page without
+resending;
+**Continue waiting automatically** dismisses the picker. Automatic completion closes
+the picker. Stop, closing the request page or disposing the extension cancels it.
+Keep the request page open while choosing; the automatic deadline does not close
+it during manual recovery. Oversized/truncated previews cannot be used: select a
+smaller block or highlight the required text in the browser and refresh. Selected
+text follows the same JSON parsing, session checks and tool permissions as an
+automatically collected reply. Generic page content is never used automatically.
+This picker is a VS Code host feature; the suite HTTP bridge retains its timeout.
+
+Install Chrome/Edge on the extension host, or run `npx playwright install chromium`
+from the installed RabbitHole extension directory. A graphical desktop on that
+host is required, including for SSH/remote extension hosts. The runtime dependency
+is bundled in the VSIX. Browser login state stays in temporary contexts isolated by chat session ID and provider
+until the extension closes; it is not saved or exported. Later model turns reuse
+the same isolated temporary context, including when the chat is resumed.
+Restarting the extension clears login state. Closing the browser manually causes
+the next request to launch it again with fresh temporary contexts. Stop closes the pending page and discards late replies.
+Request timeouts do not resend a prompt. Site DOM changes, account limits or
+unsupported response layouts may fail the request; live provider compatibility
+is separate from local browser-fixture verification.
+Sign-in, free usage limits, geographic availability and web search are controlled
+by the provider/account; the host does not force search or select a site's model.
+There is no cookie scraping, browser login automation or private API integration.
+The app still needs its local workspace runtime. Browser web mode requires
+mosaic to be off and bypasses relay handoff/collaboration; it uses direct whole replies
+rather than relay paging. Attachments appear as request data; upload originals
+on the provider site when needed. Imported replies follow normal agent parsing,
+identity/schema validation, tool permissions and action review. Cancellation
+discards late replies. Headless SDK users supply their own model callbacks.
+
+Example: in VS Code choose **Gemini · web (browser, no API key)** and request
+an SVG edit. Sign in in the opened browser if needed. RabbitHole submits the
+request and returns the reply with its original `sessionId` and numeric `step`.
+The native runtime validates that response before applying an allowed tool action.
+
+The optional server model-hosting manager adds a saved default and per-input model
+routes for requests without explicit provider selection. Existing apps retain
+legacy active-provider behavior until routes are configured. Media capabilities
+are checked against actual input parts; unsupported or conflicting inputs fail.
+Local launch is explicit and server-owned. Saved provider profiles can use local
+or remote services with declared input capabilities; managed Lighter inference is
+text-only. The dedicated VS Code view offers the same Default and five selectors.
+See the server hosting guide for the merged Lighter LFM3 implementation, exact
+build revision and opt-in real-checkpoint inference test.
+
+The [local inference launcher](../LOCALRELAYINFERENCE.md) starts the suite relay and
+managed text-only LFM3 and selects it for Default/text routes. Apps use their normal
+relay; RabbitHole is adapted through its editor bridge. Non-text routes and existing
+provider credentials remain available. This does not install per-app SDK dependencies.
+
+The extension first chooses a new, stable assistant reply automatically. It offers
+result candidates in VS Code only when the reply is missing or cannot be parsed as
+the agent response. Choose a listed answer/code block, click **Select an element in
+the provider browser** to hover-highlight the live page, or use **Select an element
+from a screenshot** and click the result in that view. Direct selection applies the
+response and stores a unique CSS selector plus origin per provider in globalState
+`webResultElements`; future turns use the element automatically. **Remove saved result element** clears the hint.
+Configuration ZIP editor exchange includes this state. Missing, invalid or
+wrong-origin selectors fall back to built-in detection. Site layout changes may
+require choosing a new element. References inside frames or shadow roots are not
+saved; their content remains available for manual recovery.

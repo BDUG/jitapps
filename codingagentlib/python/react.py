@@ -25,6 +25,7 @@ import time
 
 from .agent import Agent
 from .decision_model import consult_decision_model, resolve_mode
+from .result_judge import evaluate_result, resolve_judge_mode
 
 EDIT_TOOLS = {'write_file', 'replace_text', 'apply_edits', 'apply_patch', 'delete_file', 'write_script', 'delete_script', 'restore_file'}
 COMMAND_TOOLS = {'run_command', 'run_script', 'script_run'}
@@ -84,24 +85,30 @@ def _working_brief(events):
 
 
 def _detect_loop(events, *, window=24):
-    actions, history = {}, []
-    for event in events:
+    start = 0
+    for idx in range(len(events) - 1, -1, -1):
+        ev = events[idx]
+        if ev.get('kind') == 'user' and (ev.get('value') or {}).get('status') == 'follow_up':
+            start = idx + 1
+            break
+    actions, tail_obs = {}, []
+    for event in events[start:]:
         val = event.get('value') or {}
         if val.get('parentCallId'):
             continue
-        if event.get('kind') == 'user' and val.get('status') == 'follow_up':
-            history.clear()
-        elif event.get('kind') == 'action' and val.get('id'):
+        if event.get('kind') == 'action' and val.get('id'):
             actions[val['id']] = val
         elif event.get('kind') == 'observation' and val.get('id') in actions:
-            action = actions[val['id']]
-            res = dict(val.get('result') or {})
-            res.pop('jobId', None)
-            res.pop('finishedAt', None)
-            res.pop('durationMs', None)
-            history.append((_signature(action), json.dumps(_canonical({'ok': val.get('ok'), 'error': val.get('error'), 'exitCode': res.get('exitCode')}), sort_keys=True)))
-            if len(history) > window:
-                history.pop(0)
+            tail_obs.append((actions[val['id']], val))
+            if len(tail_obs) > window:
+                tail_obs.pop(0)
+    history = []
+    for action, val in tail_obs:
+        res = dict(val.get('result') or {})
+        res.pop('jobId', None)
+        res.pop('finishedAt', None)
+        res.pop('durationMs', None)
+        history.append((_signature(action), json.dumps(_canonical({'ok': val.get('ok'), 'error': val.get('error'), 'exitCode': res.get('exitCode')}), sort_keys=True)))
     for period in range(1, 5):
         if len(history) >= period * 3:
             tail = history[-period * 3:]
@@ -112,8 +119,7 @@ def _detect_loop(events, *, window=24):
 
 
 def _compact_events(events, *, max_events=36, keep_recent=16, max_chars=60000):
-    encoded_len = len(json.dumps(events, ensure_ascii=False))
-    if len(events) <= max_events and encoded_len <= max_chars:
+    if len(events) <= max_events and len(json.dumps(events, ensure_ascii=False)) <= max_chars:
         return events, None
     cutoff = max(0, len(events) - keep_recent)
     older, recent = events[:cutoff], events[cutoff:]
@@ -199,9 +205,18 @@ class ReactAgent:
         max_actions_per_turn=6,
         decision_model=None,
         decision_mode='auto',
+        result_judge=None,
+        judge_mode='auto',
+        max_judge_retries=2,
+        judge_on_error='fail',
+        judge_precheck=True,
         _subagent_depth=0,
         **runtime_options,
     ):
+        if type(max_judge_retries) is not int or not 0<=max_judge_retries<=100:
+            raise ValueError('max_judge_retries must be 0..100')
+        if judge_on_error not in ('allow','fail'):raise ValueError('judge_on_error must be allow or fail')
+        if type(judge_precheck) is not bool:raise ValueError('judge_precheck must be boolean')
         if agent is not None:
             self.agent = agent
             self._owns_agent = False
@@ -219,6 +234,11 @@ class ReactAgent:
         self.max_actions_per_turn = max_actions_per_turn
         self.decision_model = decision_model
         self.decision_mode = resolve_mode(decision_model, decision_mode)
+        self.result_judge = result_judge
+        self.judge_mode = resolve_judge_mode(result_judge, judge_mode)
+        self.max_judge_retries = max_judge_retries
+        self.judge_on_error = judge_on_error
+        self.judge_precheck = judge_precheck
         self._subagent_depth = _subagent_depth
 
     def close(self):
@@ -268,6 +288,7 @@ class ReactAgent:
                 'description': 'Spawn a bounded child coding agent on the workspace for an isolated subtask. Inherits/caps parent permissions.',
                 'arguments': {
                     'goal': 'clear subtask goal',
+                    'role': 'optional sub-agent role (e.g. architect, implementer, tester, reviewer, optimizer)',
                     'allowEdits': 'optional boolean (capped by parent)',
                     'allowCommands': 'optional boolean (capped by parent)',
                     'maxSteps': 'optional integer 1..15, default 8',
@@ -289,6 +310,11 @@ class ReactAgent:
         remember_sessions=None,
         decision_model=None,
         decision_mode=None,
+        result_judge=None,
+        judge_mode=None,
+        max_judge_retries=None,
+        judge_on_error=None,
+        judge_precheck=None,
         max_steps=100,
         max_model_calls=100,
         max_elapsed_ms=600000,
@@ -303,6 +329,15 @@ class ReactAgent:
             raise ValueError('max_model_calls must be 1–100000')
         active_decision_model = decision_model if decision_model is not None else self.decision_model
         active_decision_mode = resolve_mode(active_decision_model, decision_mode if decision_mode is not None else (self.decision_mode if decision_model is None else 'auto'))
+        active_judge = result_judge if result_judge is not None else self.result_judge
+        active_judge_mode = resolve_judge_mode(active_judge, judge_mode if judge_mode is not None else (self.judge_mode if result_judge is None else 'auto'))
+        active_judge_retries = self.max_judge_retries if max_judge_retries is None else max_judge_retries
+        active_judge_on_error = self.judge_on_error if judge_on_error is None else judge_on_error
+        active_judge_precheck = self.judge_precheck if judge_precheck is None else judge_precheck
+        if type(active_judge_retries) is not int or not 0<=active_judge_retries<=100:
+            raise ValueError('max_judge_retries must be 0..100')
+        if active_judge_on_error not in ('allow','fail'):raise ValueError('judge_on_error must be allow or fail')
+        if type(active_judge_precheck) is not bool:raise ValueError('judge_precheck must be boolean')
         if session_id is None:
             session = self.agent.start(
                 goal,
@@ -315,10 +350,18 @@ class ReactAgent:
             session_id = session['id']
         else:
             session = self.agent.dispatch({'op': 'resume', 'session': session_id})
+            # Restore saved sandbox permissions and workspace root automatically on resume
+            if session.get('workspaceRoot') and hasattr(self.runtime, 'root'):
+                session.setdefault('resumedWorkspaceRoot', str(self.runtime.root))
             if answer:
                 self.agent.dispatch({'op': 'event', 'session': session_id, 'value': {'status': 'follow_up', 'text': answer}})
             elif goal and goal != session.get('goal'):
                 self.agent.dispatch({'op': 'event', 'session': session_id, 'value': {'status': 'follow_up', 'text': goal}})
+        # Preserve workspaceRoot and queued child replies across turns/interruptions
+        sess_obj = self.runtime.get(session_id)
+        if not sess_obj.get('workspaceRoot'):
+            sess_obj['workspaceRoot'] = str(self.runtime.root)
+            self.runtime.persist(sess_obj)
         self.agent.invalid[session_id] = 0
         otel_observer = None
         if otel_tracer is not None:
@@ -332,6 +375,9 @@ class ReactAgent:
         steps_taken = 0
         repair_hint = None
         gate_rejections = 0
+        judge_rejections = 0
+        judge_cache = {}
+        last_judgment = None
 
         while steps_taken < max_steps and model_calls < max_model_calls:
             if cancel_event and cancel_event.is_set():
@@ -343,6 +389,12 @@ class ReactAgent:
 
             raw_request = self.agent.next(session_id)
             request = self._build_request(raw_request, repair_hint=repair_hint)
+            queued_replies = sess_obj.pop('queuedChildReplies', None)
+            if queued_replies:
+                request['queuedChildReplies'] = queued_replies
+                self.runtime.persist(sess_obj)
+            if last_judgment is not None:
+                request['resultJudgment'] = last_judgment
             repair_hint = None
             if active_decision_mode in ('assist', 'gate'):
                 decision = consult_decision_model(active_decision_model, request)
@@ -353,7 +405,7 @@ class ReactAgent:
 
             model_calls += 1
             try:
-                raw_reply = model(copy.deepcopy(request))
+                raw_reply = model(request)
             except BaseException:
                 self.runtime.cancel(self.runtime.get(session_id))
                 raise
@@ -372,11 +424,17 @@ class ReactAgent:
                 repair_hint = {'step': request['step'], 'error': str(error), 'note': 'Return a single valid JSON ModelResponse matching responseSchema.'}
                 continue
 
-            if active_decision_mode == 'gate' and parsed.get('status') in ('act', 'done') and gate_rejections < 2:
-                gate = consult_decision_model(active_decision_model, request, candidate=parsed)
+            if active_decision_mode == 'gate' and parsed.get('status') in ('act', 'done'):
+                gate_candidate = copy.deepcopy(parsed)
+                if isinstance(gate_candidate.get('actions'),list) and gate_candidate['actions']:
+                    gate_candidate['action']=gate_candidate.pop('actions')[0]
+                gate = consult_decision_model(active_decision_model, request, candidate=gate_candidate)
                 self._emit(on_event, 'decision_gate', sessionId=session_id, step=request['step'], decision=gate)
                 if not gate['approve'] or gate['stopRecommended']:
                     gate_rejections += 1
+                    if gate_rejections > 2:
+                        self.runtime.cancel(self.runtime.get(session_id))
+                        return {'status':'paused','reason':'decision_gate_rejected','sessionId':session_id,'modelCalls':model_calls,'steps':steps_taken}
                     self.agent.submit(session_id, json.dumps({'sessionId': session_id, 'step': request['step'], 'status': 'invalid_gate'}))
                     repair_hint = {'step': request['step'], 'source': 'decision_model', 'rationale': gate['rationale'] or 'Decision model rejected proposed action/completion.', 'strategy': gate['strategy']}
                     continue
@@ -410,6 +468,20 @@ class ReactAgent:
                         'plan': parsed.get('plan', 'Continue batched step'),
                         'action': extra_action,
                     }
+                    if active_decision_mode=='gate':
+                        gate_request=self._build_request(next_turn)
+                        extra_gate=consult_decision_model(active_decision_model,gate_request,candidate=step_payload)
+                        self._emit(on_event,'decision_gate',sessionId=session_id,step=next_turn['step'],decision=extra_gate)
+                        if not extra_gate['approve'] or extra_gate['stopRecommended']:
+                            gate_rejections+=1
+                            repair_hint={'step':next_turn['step'],'source':'decision_model','rationale':extra_gate['rationale'] or 'Batched action rejected','strategy':extra_gate['strategy']}
+                            if gate_rejections>2:
+                                self.runtime.cancel(self.runtime.get(session_id))
+                                return {'status':'paused','reason':'decision_gate_rejected','sessionId':session_id,'modelCalls':model_calls,'steps':steps_taken}
+                            self.agent.submit(session_id,{'sessionId':session_id,'step':next_turn['step'],'status':'invalid_gate'})
+                            break
+                        if cancel_event and cancel_event.is_set():break
+                        gate_rejections=0
                     result = self.agent.submit(session_id, step_payload)
                     steps_taken += 1
                     self._emit(on_event, 'observe', sessionId=session_id, step=next_turn['step'], result=result)
@@ -428,18 +500,61 @@ class ReactAgent:
                 if self._subagent_depth >= 2 or not sub_goal:
                     obs = {'id': call_id, 'tool': 'spawn_agent', 'ok': False, 'error': 'Provide a nonempty goal (max subagent depth 2)'}
                 else:
+                    sub_role = str(act_args.get('role') or '').strip()
+                    effective_goal = f"[Role: {sub_role}] {sub_goal}" if sub_role else sub_goal
                     sub_edits = bool(act_args.get('allowEdits', False)) and bool(parent_s.get('allowEdits'))
                     sub_cmds = bool(act_args.get('allowCommands', False)) and bool(parent_s.get('allowCommands'))
                     sub_steps = act_args.get('maxSteps', 8)
                     sub_steps = max(1, min(15, sub_steps if isinstance(sub_steps, int) else 8))
                     cmds = tuple(sorted(set(self.runtime.allowed) - {'*'}))
                     with ReactAgent(self.runtime.root, commands=cmds, remember_sessions=False, _subagent_depth=self._subagent_depth + 1) as child:
-                        sub_res = child.run(sub_goal, model, allow_edits=sub_edits, allow_commands=sub_cmds, max_steps=sub_steps, cancel_event=cancel_event)
+                        sub_res = child.run(effective_goal, model, allow_edits=sub_edits, allow_commands=sub_cmds, max_steps=sub_steps, cancel_event=cancel_event)
                     obs = {'id': call_id, 'tool': 'spawn_agent', 'ok': sub_res.get('status') == 'complete', 'result': sub_res}
+                    if cancel_event and cancel_event.is_set():
+                        parent_s.setdefault('queuedChildReplies', []).append({'callId': call_id, 'goal': sub_goal, 'result': sub_res})
+                        self.runtime.persist(parent_s)
                 self.runtime.event(parent_s, 'observation', obs)
                 steps_taken += 1
                 self._emit(on_event, 'observe', sessionId=session_id, step=request['step'], result={'status': 'continue', 'sessionId': session_id, 'observation': obs})
                 continue
+
+            # Result Judging Agent checkpoint before finalizing `done`
+            if active_judge_mode != 'off' and parsed.get('status') == 'done' and (active_judge_mode == 'strict' or parsed.get('outcome', 'complete') == 'complete'):
+                self._emit(on_event, 'judge_start', sessionId=session_id, step=request['step'], candidate={'outcome': parsed.get('outcome', 'complete'), 'summary': parsed.get('summary', '')})
+                judgment = evaluate_result(
+                    active_judge,
+                    request,
+                    parsed,
+                    cache=judge_cache,
+                    precheck=active_judge_precheck,
+                    on_error=active_judge_on_error,
+                )
+                last_judgment = judgment
+                self._emit(on_event, 'judge_result', sessionId=session_id, step=request['step'], judgment=judgment)
+                if judgment['verdict'] != 'pass':
+                    judge_rejections += 1
+                    if judge_rejections > active_judge_retries:
+                        self.runtime.cancel(self.runtime.get(session_id))
+                        return {
+                            'status': 'paused',
+                            'reason': 'judge_rejected',
+                            'sessionId': session_id,
+                            'judgment': judgment,
+                            'modelCalls': model_calls,
+                            'steps': steps_taken,
+                        }
+                    self.agent.submit(session_id, json.dumps({'sessionId': session_id, 'step': request['step'], 'status': 'invalid_judge'}))
+                    self.agent.invalid[session_id] = 0
+                    repair_hint = {
+                        'step': request['step'],
+                        'source': 'result_judge',
+                        'verdict': judgment['verdict'],
+                        'score': judgment['score'],
+                        'summary': judgment['summary'],
+                        'issues': judgment['issues'],
+                        'repairInstructions': judgment['repairInstructions'] or judgment['summary'],
+                    }
+                    continue
 
             # Standard single-action / ask / done turn
             self._emit_protocol(otel_observer, sink_fn, 'thought', sessionId=session_id, step=request['step'], value={'plan': parsed.get('plan', ''), 'stopReason': parsed.get('stopReason'), 'usage': parsed.get('usage')})
@@ -457,7 +572,29 @@ class ReactAgent:
                 continue
             if result['status'] != 'continue':
                 self._emit_protocol(otel_observer, sink_fn, 'done', sessionId=session_id, step=request['step'], value=result)
-                return {**result, 'modelCalls': model_calls, 'steps': steps_taken}
+                out = {**result, 'modelCalls': model_calls, 'steps': steps_taken}
+                if last_judgment is not None:
+                    out['judgment'] = last_judgment
+                return out
+            if active_judge_mode == 'strict' and _failed(result.get('observation') or {}):
+                step_judgment = evaluate_result(
+                    active_judge,
+                    request,
+                    {'status': 'act', 'action': parsed.get('action'), 'observation': result.get('observation')},
+                    cache=judge_cache,
+                    precheck=False,
+                    on_error=active_judge_on_error,
+                )
+                last_judgment = step_judgment
+                self._emit(on_event, 'judge_result', sessionId=session_id, step=request['step'], judgment=step_judgment)
+                if step_judgment['verdict'] != 'pass':
+                    repair_hint = {
+                        'step': request['step'],
+                        'source': 'result_judge',
+                        'verdict': step_judgment['verdict'],
+                        'summary': step_judgment['summary'],
+                        'repairInstructions': step_judgment['repairInstructions'],
+                    }
 
         self.runtime.cancel(self.runtime.get(session_id))
         reason = 'step_budget' if steps_taken >= max_steps else 'model_budget'

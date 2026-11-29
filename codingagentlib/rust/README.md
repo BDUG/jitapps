@@ -173,3 +173,24 @@ host adapter. Its SQLite checkpoints, policy/configuration, tier ledger and
 SessionConfig-style composition are not Rust crate APIs. Rust's existing generic
 core/session-store and native runtime capabilities remain as described above;
 do not import Python session snapshots into Rust or assume extension-pack parity.
+
+## SuiteDB vector and graph storage
+
+See the [SuiteDB integration guide](../DATABASE.md) for explicit service setup,
+SDK usage, app endpoint access, agent edit permissions and native VS Code worker
+configuration. Existing app document storage is not automatically migrated.
+
+## Independent result judging
+
+`CoreOptions.result_judge` enables an independent host callback; `JudgeMode`
+supports Auto/Off/Complete and errors fail closed by default. Rejected results
+produce bounded repair feedback or pause, never an automatic completion. Judge
+calls consume model-call and response-size budgets. See [the feature guide](../FEATURES.md)
+for callback signatures, event evidence and differences from Python/JS ReAct.
+Native tool health now exposes canonical `parameters` and `args` schemas.
+
+
+SuiteDB's explicit native loopback HTTP client retains a 1 MiB request cap and a
+64 MiB response cap, permitting the documented 100-hit maximum-size exact search.
+Oversized peer responses fail before JSON parsing. See [database limits and host
+integration](../DATABASE.md) for vector/graph, permissions and remote TLS callbacks.

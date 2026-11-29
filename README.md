@@ -26,6 +26,12 @@ The [MIT License](LICENSE) permits commercial use. The disclosure describes the 
 
 The **[RabbitHole VS Code extension](codingagentlib/vscode/README.md)** packages the native Rust worker (`codingagent-worker`) directly into a `.vsix` bundle. No Python runtime or suite server is needed.
 
+For graphical relay setup, run `./rabbithole-config.sh` (also the default for
+`./configrabbithole.sh`). This standalone TargetBuilder-style wizard provides
+stepwise configuration and provider/relay connection tests; VS Code is optional
+until applying editor settings. See the [configuration guide](docs/CONFIGRABBITHOLE.md)
+for requirements and terminal compatibility.
+
 ### Highlights
 
 - **Direct Provider or Optional Relay**: Connect to any OpenAI-compatible endpoint (API keys stored in VS Code `SecretStorage`) or an existing local suite relay.
@@ -198,3 +204,16 @@ node scripts/verify-suite.cjs
 ```
 
 Further documentation: [Coding Agent & SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Coding Agent How-to Book](docs/coding-agent-book/README.md) · [Server Guide](server/README.md) · [Shared Suite Guide](shared-suite/README.md) · [Building Guide](docs/BUILDING.md) · [Specs](specs/README.md)
+
+## Configuration backup and restore
+
+Use `./configmanager.sh collect "$HOME/tlal-settings.config.zip" --vscode --browser-origin http://127.0.0.1:8000`
+to collect suite/RabbitHole settings and API keys into one private ZIP. Use
+`./configmanager.sh restore ARCHIVE --dry-run` to review a restore, then add
+`--overwrite` and the archive's browser/editor flags to restore it. Archives
+contain plaintext credentials. See the [configuration manager guide](docs/CONFIGMANAGER.md)
+for coverage, custom paths, environment activation and maintenance requirements.
+
+Run `./localrelayinference.sh` for an optional named configuration backup followed by
+local relay + pinned Hugging Face LFM3 startup and RabbitHole configuration.
+See [all parameters and actual VS Code screenshots](LOCALRELAYINFERENCE.md).

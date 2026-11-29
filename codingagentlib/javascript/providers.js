@@ -228,4 +228,26 @@ function toolUseToReactModel(toolModel) {
   };
 }
 
-module.exports = { openAIModel, anthropicModel, geminiModel, ollamaModel, withRetry, toolSchemas, parseProviderResponse, openAIToolModel, anthropicToolModel, geminiToolModel, toolUseToReactModel };
+function bedrockModel({ region = 'us-east-1', endpoint, modelId, apiKey = '', awsHeaders = {}, maxTokens = 4096, fetch: request = globalThis.fetch } = {}) {
+  const target = endpoint || `https://bedrock-runtime.${encodeURIComponent(region)}.amazonaws.com/model/${encodeURIComponent(modelId || '')}/converse`;
+  const url = validateConfig(target, modelId, apiKey, request);
+  return async (payload, signal) => {
+    const headers = { 'Content-Type': 'application/json', ...awsHeaders, ...(apiKey ? { Authorization: 'Bearer ' + apiKey } : {}) };
+    const reply = await request(url.href, {
+      method: 'POST', signal, headers,
+      body: JSON.stringify({
+        system: [{ text: SYSTEM_PROMPT }],
+        messages: [{ role: 'user', content: [{ text: JSON.stringify(payload) }] }],
+        inferenceConfig: { maxTokens },
+      }),
+    });
+    if (!reply.ok) throw Error('Bedrock Runtime request failed (HTTP ' + reply.status + ')');
+    const value = await reply.json();
+    const blocks = value.output?.message?.content || [];
+    const text = blocks.map(b => b?.text || '').join('');
+    if (!text) throw Error('Bedrock Runtime did not return structured response text');
+    return text;
+  };
+}
+
+module.exports = { openAIModel, anthropicModel, geminiModel, ollamaModel, bedrockModel, withRetry, toolSchemas, parseProviderResponse, openAIToolModel, anthropicToolModel, geminiToolModel, toolUseToReactModel };

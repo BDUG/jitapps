@@ -49,7 +49,7 @@ test('resource browser toggles disable and applies per-session edits across memo
     skills: [{ name: 's1', description: 'One', body: 'B1', path: '.agents/skills/s1/SKILL.md' }],
     agents: [{ name: 'planner', source: 'builtin', description: 'Old', instructions: 'Old' }],
     tools: [{ name: 'run_command', description: 'Run' }],
-    workflows: [{ id: 'wf1', name: 'WF 1', description: 'Desc' }],
+    workflows: [{ id: 'wf1', name: 'WF 1', description: 'Desc', path: '.agents/workflows/wf1.json', sha256: 'hash', steps: [{ id: 's', tool: 'read_file', args: {} }] }],
     overrides: ov1,
   });
   assert.equal(catalog.memory[0].edited, true);
@@ -57,4 +57,8 @@ test('resource browser toggles disable and applies per-session edits across memo
   assert.equal(catalog.agents[0].active, true);
   assert.equal(catalog.tools[0].disabled, true);
   assert.equal(catalog.workflows.length, 1);
+  assert.equal(catalog.workflows[0].source, 'workspace');
+  assert.equal(catalog.workflows[0].path, '.agents/workflows/wf1.json');
+  assert.equal(catalog.workflows[0].expectedHash, 'hash');
+  assert.equal(catalog.workflows[0].visual, true);
 });

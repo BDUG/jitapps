@@ -65,7 +65,7 @@ def build_decision_request(request, *, candidate=None):
     }
 
 
-def normalize_decision(raw):
+def normalize_decision(raw, *, require_approval=False):
     if isinstance(raw, str):
         text = raw.strip()
         if text.startswith('```'):
@@ -97,7 +97,7 @@ def normalize_decision(raw):
         'recommendedTools': [str(t) for t in tools[:8]],
         'riskLevel': risk,
         'confidence': round(float(confidence), 3),
-        'approve': bool(raw.get('approve', True)),
+        'approve': raw.get('approve', not require_approval) is True,
         'stopRecommended': bool(raw.get('stopRecommended', False)),
         'rationale': str(raw.get('rationale', ''))[:800],
     }
@@ -105,4 +105,4 @@ def normalize_decision(raw):
 
 def consult_decision_model(decision_model, request, *, candidate=None):
     payload = build_decision_request(request, candidate=candidate)
-    return normalize_decision(decision_model(payload))
+    return normalize_decision(decision_model(payload), require_approval=candidate is not None)

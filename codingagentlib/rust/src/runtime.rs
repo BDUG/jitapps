@@ -135,18 +135,29 @@ pub(crate) fn walk(root: &Path, at: &Path, out: &mut Vec<String>) -> Result<()> 
     Ok(())
 }
 pub(crate) struct InteractiveProcess {
+    pub(crate) owner: String,
     pub(crate) child: Child,
     pub(crate) stdin: Option<ChildStdin>,
     pub(crate) stdout: Arc<Mutex<Vec<u8>>>,
     pub(crate) stderr: Arc<Mutex<Vec<u8>>>,
 }
-impl Drop for InteractiveProcess {
-    fn drop(&mut self) {
+impl InteractiveProcess {
+    pub(crate) fn stop(&mut self)->Option<i32> {
         self.stdin.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // Signal a live owned leader's process group before reaping it. Never
+        // signal a possibly recycled process-group ID after a known exit.
+        if self.child.try_wait().ok().flatten().is_none() {
+            #[cfg(unix)]
+            unsafe { libc::kill(-(self.child.id() as i32),libc::SIGKILL); }
+            let _=self.child.kill();
+        }
+        self.child.wait().ok().and_then(|status|status.code())
     }
 }
+impl Drop for InteractiveProcess {
+    fn drop(&mut self) {let _=self.stop();}
+}
+
 pub struct Runtime {
     pub root: PathBuf,
     pub state: PathBuf,
@@ -293,7 +304,7 @@ impl Runtime {
     }
 
     pub fn health(&self) -> Value {
-        json!({"terminalRetryPolicy":crate::recovery::policy(),"projectKnowledge":{"features":["ontology","source-provenance","graph-neighborhoods","annotations","history","revision-guards","query-fallback-v1"],"automatic":true,"scope":"project","format":"codingagentlib/project-knowledge-v1","ontologyFormat":"codingagentlib/project-ontology-v1"},"enabled":true,"implementation":"native-rust","requiresPython":false,"workspace":self.root,"commands":self.allowed.keys().collect::<Vec<_>>(),"protocol":"suite-coding-agent/v1","tools":tools::names().iter().map(|n|json!({"name":n,"description":tools::description(n),"args":{"type":"object"}})).collect::<Vec<_>>(),"commandIsolation":"host OS permissions; not sandboxed","sessionFormat":"codingagentlib-rust/session-v1"})
+        json!({"terminalRetryPolicy":crate::recovery::policy(),"projectKnowledge":{"features":["ontology","source-provenance","graph-neighborhoods","annotations","history","revision-guards","query-fallback-v1"],"automatic":true,"scope":"project","format":"codingagentlib/project-knowledge-v1","ontologyFormat":"codingagentlib/project-ontology-v1"},"enabled":true,"implementation":"native-rust","requiresPython":false,"workspace":self.root,"commands":self.allowed.keys().collect::<Vec<_>>(),"protocol":"suite-coding-agent/v1","tools":tools::names().iter().map(|n|json!({"name":n,"description":tools::description(n),"args":tools::schema(n),"parameters":tools::schema(n)})).collect::<Vec<_>>(),"commandIsolation":"host OS permissions; not sandboxed","sessionFormat":"codingagentlib-rust/session-v1"})
     }
     pub fn save(&self, id: &str) -> Result<()> {
         let value = self.sessions.get(id).ok_or("Unknown session")?;
@@ -335,6 +346,9 @@ impl Runtime {
             .ok_or("Invalid events")?;
         events.push(json!({"index":events.len(),"kind":kind,"value":value}));
         self.save(id)
+    }
+    pub(crate) fn pause_owned_processes(&mut self,id:&str) {
+        self.processes.retain(|_,process|process.owner!=id);
     }
     pub fn pause(&mut self, id: &str) -> Result<()> {
         let s = self.sessions.get_mut(id).ok_or("Unknown session")?;
@@ -487,6 +501,9 @@ impl Runtime {
         }
         let s = &self.sessions[id];
         if outcome == "complete" {
+            if s["delegationUncertain"]==true{return Err("Uncertain child execution requires manual inspection and a new run, or partial/blocked".into());}
+            if !s["delegationPending"].is_null(){return Err("Inspect unresolved delegation before completion; never replay uncertain work".into());}
+            if s["delegatedChanges"]==true && s["verified"]!=true {return Err("Delegated changes require current parent verification or partial/blocked".into());}
             let freshness = crate::verification::freshness(self, id);
             if ["stale", "unavailable"]
                 .iter()
@@ -660,6 +677,11 @@ impl Runtime {
         match op {
             "session" => self.session(id),
             "turn" => self.next(id, cancel),
+            "pause_session" => {
+                self.pause_owned_processes(id);
+                self.pause(id)?;
+                self.session(id)
+            }
             "cancel" => {
                 cancel.0.store(true, Ordering::SeqCst);
                 self.pause(id)?;

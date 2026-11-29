@@ -14,3 +14,44 @@ test('multipart responses preserve split structured text and never execute media
  for(const content of [[{type:'image_url',image_url:{url:'https://example.com/output.png'}}],[{type:'refusal',text:'{"status":"done"}'}]])await assert.rejects(()=>complete(config,'',request,null,async()=>Response.json({choices:[{message:{content}}]})),/no text/);
  await assert.rejects(()=>complete(config,'',request,null,async()=>Response.json({choices:[{message:{content:[{type:'text',text:'{"status":"done"}'}]},finish_reason:'length'}]})),/truncated/);
 });
+test('routed relay requests pin selection and preserve video as native input',async()=>{
+ const video={name:'clip.mp4',path:'clip.mp4',kind:'video',mimeType:'video/mp4',dataUrl:'data:video/mp4;base64,YQ=='};
+ await complete({endpoint:'http://127.0.0.1:8000/api/chat',transport:'relay',modelRoutingRevision:'pinned-selection'},'',
+  {instructions:['Inspect video'],events:[{kind:'user',value:{status:'reference_files',attachments:[video]}}]},null,async(url,options)=>{
+   const body=JSON.parse(options.body);assert.equal(body.routingRevision,'pinned-selection');
+   assert.equal(body.messages[1].content[2].type,'video_url');assert.equal(body.messages[1].content[2].video_url.url,video.dataUrl);
+   return Response.json({text:'{"status":"ask"}'});
+  });
+});
+
+test('default loopback transport bypasses global fetch and preserves cancellation',async()=>{
+ const http=require('node:http');let calls=0;
+ const server=http.createServer((req,res)=>{calls++;assert.equal(req.headers['x-architex-request'],'1');let body='';req.on('data',b=>body+=b);req.on('end',()=>{assert.ok(JSON.parse(body).messages);res.setHeader('Content-Type','application/json');res.end(JSON.stringify({text:'{"status":"ask"}'}));});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const original=global.fetch;global.fetch=()=>{throw Error('Electron/proxy fetch must not handle loopback');};
+ try{
+  const config={endpoint:`http://127.0.0.1:${server.address().port}/api/chat`,transport:'relay'};
+  assert.equal((await complete(config,'',{instructions:[]},null)).status,'ask');assert.equal(calls,1);
+  const abort=new AbortController();abort.abort();
+  await assert.rejects(()=>complete(config,'',{instructions:[]},abort.signal),e=>e.code==='request_cancelled');
+ }finally{global.fetch=original;await new Promise(resolve=>server.close(resolve));}
+});
+
+test('connection diagnostics retain only known codes and never raw network details',async()=>{
+ const Recovery=require('../src/provider-recovery.cjs');
+ for(const code of ['ECONNREFUSED','private-key']){
+  await assert.rejects(()=>complete({endpoint:'https://example.com/chat',transport:'openai'},'',{instructions:[]},null,async()=>{throw Object.assign(Error('private-host'),{cause:{code}});}),error=>{
+   const report=Recovery.from(error);assert.ok(!JSON.stringify(report).includes('private-'));
+   assert.equal(report.advice.some(a=>a.includes('ECONNREFUSED')),code==='ECONNREFUSED');return true;
+  });
+ }
+});
+
+test('relay-wrapped upstream rejections do not retry or expose response bodies',async()=>{
+ const {completeWithRetry}=require('../src/provider.cjs'),Recovery=require('../src/provider-recovery.cjs');let calls=0;
+ await assert.rejects(()=>completeWithRetry({transport:'relay',endpoint:'http://127.0.0.1:8000/api/chat'},'',{instructions:[]},null,{
+  transport:async()=>{calls++;return Response.json({code:'provider_http_error',providerStatus:400,error:'private upstream body'},{status:502});},
+  sleep:async()=>assert.fail('A deterministic rejection must not retry')
+ }),error=>{assert.equal(error.code,'provider_http');assert.equal(error.status,400);const recovery=Recovery.from(error);assert.match(recovery.title,/HTTP 400/);assert.match(recovery.advice[0],/context limit/);assert.ok(!JSON.stringify(recovery).includes('private upstream'));return true;});
+ assert.equal(calls,1);
+});

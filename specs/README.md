@@ -11,6 +11,18 @@ This directory tracks formal specifications, acceptance criteria, and live verif
 
 ## Index
 
+- [LOCALRELAYINFERENCE-SPEC.md](LOCALRELAYINFERENCE-SPEC.md) — Interactive local relay/LFM3 launch, configuration and screenshot evidence.
+
+- [CONFIGMANAGER-SPEC.md](CONFIGMANAGER-SPEC.md) — Private configuration ZIPs, credential/browser/editor exchange, restore invariants and maintenance gates.
+
+- [MODEL-HOSTING-SPEC.md](MODEL-HOSTING-SPEC.md) — Optional Lighter hosting, per-input routing, default model and editor management view.
+
+- [CODING-AGENT-COMPLETION-AUDIT.md](CODING-AGENT-COMPLETION-AUDIT.md) — Requirement-by-requirement evidence and remaining production qualification.
+
+- [CODING-AGENT-GAPS.md](CODING-AGENT-GAPS.md) — Source-backed feature assessment, acceptance requirements and implementation ledger.
+
+- [DATABASE-SPEC.md](DATABASE-SPEC.md) — SuiteDB document/vector/graph contracts and qualification.
+
 - [RELEASE-QUALIFICATION-SPEC.md](RELEASE-QUALIFICATION-SPEC.md) — Live reliability, installed-editor, app format, independent protocol, sandbox and CI qualification requirements.
 - [SUITE-SPEC.md](SUITE-SPEC.md) — Suite-wide architecture, security, UX, and app contract invariants across all 24 apps.
 - [EXT-SPEC.md](EXT-SPEC.md) — Coding Agent Extension Pack v1.2; [implementation and acceptance map](EXT-IMPLEMENTATION.md).

@@ -114,6 +114,7 @@ TOOLS = [
  {'name':'restore_file','description':'Restore a file changed through file tools from its original session recovery copy; expectedHash guards the current content. Command-only edits have no automatic copy.','arguments':{'path':'relative file','expectedHash':'current SHA-256 or missing'}},
  {'name':'python_env','description':'Manage isolated Python virtual environments (preferring uv, falling back to stdlib venv + pip). Environments live in the private agent state directory.','arguments':{'action':'list|status|create|install|uninstall|packages|freeze|remove','name':'environment name, default default','packages':'array of PEP 508 package specs','python':'optional Python version for uv','upgrade':'boolean'}},
  {'name':'script_run','description':'Run a managed script, inline source, or saved libraryId inside a managed Python virtual environment with structured JSON input (AGENT_INPUT_JSON / agent_io.load_input()), result capture (AGENT_RESULT: / agent_io.emit()), PEP 723 dependency bootstrap, and optional auto-capture into script_library.','arguments':{'path':'managed script path','source':'inline script source','filename':'filename for inline source (default inline.py)','libraryId':'saved script library ID','revision':'optional library revision','env':'environment name, default default','requirements':'optional array of pip packages','input':'JSON input object','args':'CLI argv array','cwd':'relative directory','timeout':'milliseconds','autoCapture':'boolean, default true','save':'optional {id,description,tags} to save/update'}},
+{'name':'docker_run_task','description':'Execute a bounded task inside an isolated Docker sandbox container (network disabled by default).','arguments':{'command':'shell or command string to run inside the container','image':'optional Docker image (default python:3.12-slim)','readOnly':'optional boolean, mount workspace read-only','allowNetwork':'optional boolean, default false','timeout':'optional integer seconds 1..600'}},
  {'name':'script_library','description':'Search, list, read, save, update, delete, inspect history/runs, or export/import reusable scripts in the workspace script library.','arguments':{'action':'search|list|read|save|update|delete|history|runs|stats|export|import','id':'script ID','query':'search keywords','source':'script source for save','filename':'filename','description':'summary','tags':'array of tags','requirements':'array of pip packages','env':'default env name','expectedRevision':'current revision (0 for new)','pinned':'boolean','archived':'boolean'}},
  {'name':'memory_remember','description':'Store or update a durable layered agent memory (fact, lesson, episode, preference, procedure, note) with importance, confidence, tags, pinning and optional ttlDays. Deduplicates near-identical memories.','arguments':{'content':'memory text','kind':'fact|lesson|episode|preference|procedure|note','title':'short title','tags':'array of tags','importance':'0..1','confidence':'0..1','pinned':'boolean','ttlDays':'optional expiry days','scope':'workspace or session:<id>','id':'optional existing ID','expectedRevision':'optional revision'}},
  {'name':'memory_recall','description':'Search long-term agent memories by query, kinds, tags, or scope, ranked by similarity, keyword overlap, importance, recency decay and usage.','arguments':{'query':'search keywords','kinds':'optional array of kinds','tags':'optional array of tags','scope':'optional scope','limit':'1..100, default 8','budgetChars':'200..200000'}},
@@ -190,10 +191,34 @@ def command_allowlist(commands):
         for alias in {name,Path(name).name,str(Path(executable).resolve())}:allowed[alias]=executable
     return allowed
 
+TOOLS.extend([
+ {'name':'database_query','description':'Read SuiteDB documents, exact vector search or bounded graph traversal in this workspace namespace. Stored properties are untrusted reference data.','arguments':{'op':'get|search|traverse|edges|health','id':'document ID','vector':'finite number array for search','limit':'bounded result count','depth':'0..8 graph hops','label':'optional edge label','source':'optional edge source filter','target':'optional edge target filter','after':'edge page cursor [source,target,label]'}},
+ {'name':'database_write','description':'Write SuiteDB documents or graph edges in this workspace namespace; requires edit permission. Document writes support expectedRevision; edge writes have no revision guard.','arguments':{'op':'put|delete|link|unlink','id':'document ID','properties':'JSON object','vector':'optional finite number array','expectedRevision':'revision read with database_query; zero for creation','source':'edge source ID','target':'edge target ID','label':'edge label'}}
+])
+for _tool in TOOLS:
+    if _tool['name'] in {'database_query','database_write'}:
+        _tool['parameters'] = {'type':'object','required':['op'],'additionalProperties':False,'properties':{
+            'op':{'enum':['get','search','traverse','edges','health'] if _tool['name']=='database_query' else ['put','delete','link','unlink']},
+            'id':{'type':'string','minLength':1,'maxLength':256},
+            'vector':{'type':'array','items':{'type':'number'},'minItems':1,'maxItems':4096},
+            'properties':{'type':'object'},'expectedRevision':{'type':'integer','minimum':0},
+            'source':{'type':'string'},'target':{'type':'string'},'label':{'type':'string'},
+            'after':{'type':'array','items':{'type':'string'},'minItems':3,'maxItems':3},
+            'depth':{'type':'integer','minimum':0,'maximum':8},
+            'limit':{'type':'integer','minimum':1,'maximum':1000}}}
+
 class Runtime:
-    def __init__(self, workspace=None, commands=(), embedding_dir=None, navigation_dir=None, tool_library=None, state_dir=None, remember_sessions=True, command_wrapper=None, research_config=None, rag_config=None):
+    def __init__(self, workspace=None, commands=(), embedding_dir=None, navigation_dir=None, tool_library=None, state_dir=None, remember_sessions=True, command_wrapper=None, research_config=None, rag_config=None, tool_approval_config=None, tool_reviewers=None, docker_sandbox=None):
         if not isinstance(remember_sessions, bool): raise ValueError('remember_sessions must be boolean')
         if command_wrapper is not None and not callable(command_wrapper): raise ValueError('command_wrapper must be callable')
+        from .config_toml import get_tool_approval_reviewer
+        self.tool_approval_config = copy.deepcopy(tool_approval_config if tool_approval_config is not None else {})
+        if not isinstance(self.tool_approval_config, dict):raise ValueError('Approval configuration must be an object')
+        if not isinstance(self.tool_approval_config.get('tools', {}), dict):raise ValueError('Approval tools must be an object')
+        for tool in self.tool_approval_config.get('tools', {}):get_tool_approval_reviewer(self.tool_approval_config, tool)
+        if tool_reviewers is not None and not isinstance(tool_reviewers, dict):raise ValueError('Reviewers must be a host registry')
+        self.tool_reviewers = dict(tool_reviewers or {})
+        self.docker_sandbox = docker_sandbox
         self.command_wrapper = command_wrapper
         self.remember_sessions = remember_sessions
         merged_research = dict(research_config or {})
@@ -203,8 +228,10 @@ class Runtime:
         self.rag_fn = None
         self.root = Path(workspace).expanduser().resolve() if workspace else None
         if self.root and not self.root.is_dir(): raise ValueError('Agent workspace must be an existing directory')
+        if docker_sandbox is not None and (not self.root or Path(docker_sandbox.workspace).resolve()!=self.root):raise ValueError('Sandbox workspace must match the runtime workspace')
         self.allowed = command_allowlist(commands)
         if self.allowed and not self.root: raise ValueError('--agent-workspace is required with --agent-allow-command')
+        self.database=None
         self.shared_skills=None
         self.private_paths=set()
         self.sessions = {}
@@ -233,6 +260,7 @@ class Runtime:
         self.knowledge=ProjectKnowledge(self.memory) if self.memory else None
         self._knowledge_dirty=True
         self._processes={}
+        self._hash_cache={}
         self.skills=Skills(self.state/'skills.sqlite3') if self.state else None
         self.tool_library=ToolLibrary(tool_library or self.state/'tool-library.sqlite3') if self.state else None
         if self.tool_library:self.private_paths.update(Path(str(self.tool_library.path.resolve())+suffix) for suffix in ('','-wal','-shm','-journal'))
@@ -242,7 +270,7 @@ class Runtime:
         self.agent_memory=MemoryManager(self.state/'agent-memory.sqlite3') if self.state else None
         self.memory_suite=UnifiedMemorySuite(self.state/'agent-memory-suite.sqlite3',memory_manager=self.agent_memory) if self.state else None
     def health(self):
-        return {'projectKnowledge':{'features':['ontology','source-provenance','graph-neighborhoods','annotations','history','revision-guards','query-fallback-v1'],'automatic':True,'scope':'project','format':'codingagentlib/project-knowledge-v1','ontologyFormat':'codingagentlib/project-ontology-v1'},'pythonTools':{'scope':'configured library','language':'python','implicitCapture':'tagged successful parameterized scripts only','execution':'separate permission-checked run_script'},'pythonEnvironments':self.pyenvs.health() if self.pyenvs else None,'scriptLibrary':self.script_library.stats() if self.script_library else None,'agentMemory':self.agent_memory.stats() if self.agent_memory else None,'memoryArchitectures':self.memory_suite.stats() if self.memory_suite else None,'rememberSessions':self.remember_sessions,'sharedSkills':{'available':bool(self.shared_skills),'scope':'all suite apps','backend':'SQLite vector catalog'},'workflows':{'scope':'workspace','storage':'local SQLite revision library','format':'suite-tool-workflow/v1'},'skills':{'scope':'workspace','storage':'local SQLite revision library','format':'Markdown'},'navigation':self.navigation.health(),'memory':{**(self.memory.health() if self.memory else {}),'embeddingBackend':self.memory.health().get('backend') if self.memory else None,'backend':'sqlite','storage':'sqlite','scope':'session'},'enabled':bool(self.root),'workspace':str(self.root) if self.root else None,'stateDirectory':str(self.state) if self.state else None,'commands':sorted(set(self.allowed)-{'*'}),'commandPolicy':'all' if '*' in self.allowed else 'allowlist','commandPolicyNote':'All resolvable executables allowed; commands lists installed starter examples, not a restriction.' if '*' in self.allowed else 'Only listed executable names are allowed.', 'tools':TOOLS,'protocol':'suite-coding-agent/v1','acceptanceVersion':1,'changeReviewVersion':1,'inspectVersion':1,'workflowVersion':2,'workflowContracts':['suite-tool-workflow/v1','suite-tool-workflow/v2'],'workflowFeatures':['skill-pins-v1'],'planningVersion':1,'independentReviewVersion':1,'commandIsolation':'custom command_wrapper' if self.command_wrapper else 'OS permissions of the relay process; not sandboxed','fileRecovery':'File-tool edits only; command-side edits require your own backups/version control'}
+        return {'toolApproval':{'configured':bool(self.tool_approval_config.get('tools')),'tools':sorted(self.tool_approval_config.get('tools',{}))},'dockerSandbox':{'configured':self.docker_sandbox is not None},'projectKnowledge':{'features':['ontology','source-provenance','graph-neighborhoods','annotations','history','revision-guards','query-fallback-v1'],'automatic':True,'scope':'project','format':'codingagentlib/project-knowledge-v1','ontologyFormat':'codingagentlib/project-ontology-v1'},'pythonTools':{'scope':'configured library','language':'python','implicitCapture':'tagged successful parameterized scripts only','execution':'separate permission-checked run_script'},'pythonEnvironments':self.pyenvs.health() if self.pyenvs else None,'scriptLibrary':self.script_library.stats() if self.script_library else None,'agentMemory':self.agent_memory.stats() if self.agent_memory else None,'memoryArchitectures':self.memory_suite.stats() if self.memory_suite else None,'rememberSessions':self.remember_sessions,'sharedSkills':{'available':bool(self.shared_skills),'scope':'all suite apps','backend':'SQLite vector catalog'},'workflows':{'scope':'workspace','storage':'local SQLite revision library','format':'suite-tool-workflow/v1'},'skills':{'scope':'workspace','storage':'local SQLite revision library','format':'Markdown'},'navigation':self.navigation.health(),'memory':{**(self.memory.health() if self.memory else {}),'embeddingBackend':self.memory.health().get('backend') if self.memory else None,'backend':'sqlite','storage':'sqlite','scope':'session'},'enabled':bool(self.root),'workspace':str(self.root) if self.root else None,'stateDirectory':str(self.state) if self.state else None,'commands':sorted(set(self.allowed)-{'*'}),'commandPolicy':'all' if '*' in self.allowed else 'allowlist','commandPolicyNote':'All resolvable executables allowed; commands lists installed starter examples, not a restriction.' if '*' in self.allowed else 'Only listed executable names are allowed.', 'tools':TOOLS,'protocol':'suite-coding-agent/v1','acceptanceVersion':1,'changeReviewVersion':1,'inspectVersion':1,'workflowVersion':2,'workflowContracts':['suite-tool-workflow/v1','suite-tool-workflow/v2'],'workflowFeatures':['skill-pins-v1'],'planningVersion':1,'independentReviewVersion':1,'commandIsolation':'custom command_wrapper' if self.command_wrapper else 'OS permissions of the relay process; not sandboxed','fileRecovery':'File-tool edits only; command-side edits require your own backups/version control'}
     def enabled(self):
         if not self.root: raise PermissionError('Coding agent is disabled. Start the server with --agent-workspace /path/to/project')
     def path(self, value='.', directory=False, base=None, private=False):
@@ -263,22 +291,42 @@ class Runtime:
     def files(self, directory=None):
         directory=directory or self.root
         result=[]
+        has_private=bool(self.private_paths)
         for current, dirs, files in os.walk(directory, followlinks=False):
-            dirs[:]=sorted(d for d in dirs if d not in SKIP and not d.startswith('.env') and not (Path(current)/d).is_symlink() and (Path(current)/d).resolve() not in self.private_paths)
+            cur_path=Path(current)
+            dirs[:]=sorted(d for d in dirs if d not in SKIP and not d.startswith('.env') and not (cur_path/d).is_symlink() and (not has_private or (cur_path/d).resolve() not in self.private_paths))
             for name in sorted(files):
-                p=Path(current)/name
-                if p.is_symlink() or name.startswith('.env') or p.resolve() in self.private_paths: continue
+                if name.startswith('.env'): continue
+                p=cur_path/name
+                if p.is_symlink() or (has_private and p.resolve() in self.private_paths): continue
                 result.append(p)
                 if len(result)>20000: raise ValueError('Workspace scan exceeds 20,000 files; configure a smaller workspace')
         return result
     def manifest(self):
-        return {str(p.relative_to(self.root)):{'hash':file_hash(p),'bytes':p.stat().st_size} for p in self.files()}
+        out={}
+        cache=getattr(self,'_hash_cache',None)
+        if cache is None:
+            cache=self._hash_cache={}
+        for p in self.files():
+            rel=str(p.relative_to(self.root))
+            st=p.stat()
+            sig=(st.st_mtime_ns,st.st_size)
+            cached=cache.get(rel)
+            if cached is not None and cached[0]==sig:
+                digest=cached[1]
+            else:
+                digest=file_hash(p)
+                if len(cache)>25000:
+                    cache.clear()
+                cache[rel]=(sig,digest)
+            out[rel]={'hash':digest,'bytes':st.st_size}
+        return out
     def persist(self,s):
         with s['_lock']:
             s['updatedAt']=now()
             target=s['_dir']/'session.json'
             data={k:v for k,v in s.items() if not k.startswith('_')}
-            self.write(target,json.dumps(data,ensure_ascii=False,indent=2).encode('utf-8'))
+            self.write(target,json.dumps(data,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
     def get(self, ident):
         self.enabled()
         if not isinstance(ident,str) or not re.fullmatch(r'[a-f0-9]{32}',ident): raise ValueError('Invalid agent session ID')
@@ -507,6 +555,21 @@ class Runtime:
             if s['_running'] and not allow_active:raise ValueError('Wait for the active tool to finish before packaging')
             return agent_package.build(self,s)
     def execute(self,s,name,a):
+        from .config_toml import review_tool_call
+        decision = review_tool_call(self.tool_approval_config, name, a, self.tool_reviewers)
+        if decision['reviewer'] is not None:
+            if s.get('id'):self.event(s,'tool_approval',{'tool':name,**decision})
+            if not decision['approved']:raise PermissionError('Tool approval denied: '+decision['reason'])
+        if name in {'database_query','database_write'}:
+            from .database import Database
+            if not self.state:raise ValueError('SuiteDB requires a workspace')
+            allowed = {'get','search','traverse','edges','health'} if name=='database_query' else {'put','delete','link','unlink'}
+            if a.get('op') not in allowed:raise ValueError('Unsupported database operation for this tool')
+            if name=='database_write':self.edits(s)
+            if self.database is None:self.database=Database(self.state/'database.sqlite3')
+            namespace='workspace-'+hashlib.sha256(str(self.root).encode()).hexdigest()[:32]
+            try:return self.database.dispatch({**a,'namespace':namespace})
+            except sqlite3.Error as error:raise ValueError('Database storage is unavailable; inspect the service before retrying writes') from error
         if name=='python_target_save':
             self.edits(s);recipe=self.tool_library.read(a.get('tool'))
             if recipe['sha256']!=a.get('expectedToolHash'):raise ValueError('Read the current recipe before pinning a target')
@@ -857,6 +920,14 @@ class Runtime:
             return self._session_pyenvs(s).dispatch(a,cancel_event=s['_cancel'])
         if name=='script_run':
             return self._script_run(s,a)
+        if name=='docker_run_task':
+            if not s['allowCommands']:raise PermissionError('Commands were not enabled for this session')
+            read_only=a.get('readOnly',False)
+            if type(read_only) is not bool:raise ValueError('readOnly must be boolean')
+            if not read_only:self.edits(s)
+            if self.docker_sandbox is None:raise ValueError('Host must configure a DockerSandbox explicitly')
+            if self.docker_sandbox._runner is None and not self.resolve_command('docker'):raise PermissionError('Docker must be explicitly allowlisted')
+            return self.docker_sandbox.run_task(a.get('command',''),image=a.get('image'),read_only=read_only,allow_network=a.get('allowNetwork',False),timeout=a.get('timeout',60),cancel_event=s['_cancel'])
         if name=='script_library':
             action=a.get('action','list')
             if action=='list':return self.script_library.list(cursor=a.get('cursor',0),limit=a.get('limit',50),tag=a.get('tag'),include_archived=a.get('includeArchived') is True,language=a.get('language'))

@@ -1,3 +1,4 @@
+import type {JudgeMode, JudgeErrorPolicy} from './result-judge';
 import { ToolDefinition } from './core';
 
 export const SCRIPT_TOOL_NAMES: readonly string[];
@@ -21,6 +22,16 @@ export interface CoreToolsOptions {
   includeBrowser?: boolean;
 }
 
+export interface LocalRunOptions extends Record<string, unknown> {
+  goal?: string;
+  model: (request: Record<string, any>, signal?: AbortSignal) => unknown | Promise<unknown>;
+  resultJudge?: ((request: Record<string, unknown>, signal?: AbortSignal) => unknown | Promise<unknown>) | null;
+  judgeMode?: JudgeMode | 'auto';
+  maxJudgeRetries?: number;
+  judgeOnError?: JudgeErrorPolicy;
+  judgePrecheck?: boolean;
+}
+
 export class LocalRuntime {
   constructor(options?: LocalRuntimeOptions);
   dispatch(params: Record<string, unknown>): Promise<any>;
@@ -32,6 +43,6 @@ export class LocalRuntime {
   coreTools(options?: CoreToolsOptions): Promise<ToolDefinition[]>;
   scriptTools(options?: CoreToolsOptions): Promise<ToolDefinition[]>;
   programTools(options?: CoreToolsOptions): Promise<ToolDefinition[]>;
-  run(options?: Record<string, unknown>): Promise<any>;
+  run(options?: LocalRunOptions): Promise<any>;
   close(): Promise<void>;
 }

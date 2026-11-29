@@ -140,3 +140,133 @@ images, extracted text, speaker notes and fidelity warnings. It does not use an 
 or execute uploaded scripts/macros. External linked media/documents are rejected.
 Limits and editing/export semantics are described in the
 [presentiX guide](../presentiX/README.md#import-with-the-source-appearance).
+
+## SuiteDB document/vector/graph service
+
+Back up suite configuration and API keys with the repository's
+[`configmanager.sh` guide](../docs/CONFIGMANAGER.md). It follows default/custom
+provider paths and uses SQLite backup for configuration libraries. Browser and
+RabbitHole SecretStorage settings use explicit local exchanges; archives remain
+outside served workspaces and are not encrypted.
+
+The normal server starts SuiteDB at `database/suite.sqlite3` beside `--config`.
+For local desktop/server deployments, keep `--config` in a private user data
+directory and bind to `127.0.0.1`. Existing database schema is validated before
+startup can initialize or alter it; unrelated SQLite files are rejected.
+`POST /api/database` accepts version-1 JSON document/vector/graph commands;
+`POST /api/database/mcp` exposes read-only stateless MCP 2026-07-28 discovery and
+query tools. Both require a loopback peer, the same localhost origin and
+`X-Architex-Request: 1`. Database directories and journal files are private.
+See the [SuiteDB guide](../codingagentlib/DATABASE.md) for command schemas,
+SDKs, backups, limits and qualification. The service targets the trusted local
+suite; it does not provide remote tenant authentication or distributed storage.
+
+### Local model management
+
+Open `http://127.0.0.1:8000/relay` and scroll to **Local model hosting**.
+Add a Hugging Face `owner/model` entry pinned to its full 40-character commit SHA,
+choose an explicit chat template and token limits, and save the catalogue and
+routes. Select a default local/remote model and optional input overrides there.
+Local hosting currently supports text only.
+
+Launch the server with `--lighter-executable /absolute/path/to/lighter-serve` to
+enable **Start**. Starting is explicit and may download weights; saving does not
+launch inference. Use **Refresh status** to inspect readiness/errors and process
+logs, and **Stop** before changing a running catalogue. Restarting the suite server
+does not automatically start models. A compatible Lighter executable and sufficient
+memory/cache space are required; the management UI does not install Lighter.
+
+## Optional Lighter hosting and input model selection
+
+The suite exposes same-localhost administration at `/api/model-hosting`
+(`X-Architex-Admin: 1`). Local launch is disabled unless the server is started with
+`--lighter-executable /absolute/path/to/lighter-serve`. The private catalogue and
+input routes live beside provider settings in `model-hosting.json`; override that
+location with `--model-hosting-config`. Saving never starts or downloads a model.
+
+The RabbitHole **Model Hosting** sidebar connects to the suite server, inspects a
+Hugging Face repository to pin its commit, saves local models, and explicitly
+starts/stops them. Default and text/image/audio/video/file overrides select local
+models or saved provider profiles. Profiles can point to remote APIs or locally
+running compatible services; selectors label loopback endpoints separately.
+Empty overrides inherit Default. Mixed
+inputs must fit one selected model; conflicting overrides fail. Explicit provider
+requests retain precedence. Applying routes to an idle editor agent pins their
+revision; changing routes then requires refresh rather than silent model switching.
+Remote provider credentials remain in the existing relay settings, accessible at
+`/relay/`; the sidebar does not receive keys.
+
+The managed Lighter path accepts text only. Other local input architectures can
+use a separately running compatible service saved as a provider profile, with
+its supported input capabilities. Video input is inline MP4/WebM (Gemini uses
+inlineData); no media is silently converted to text.
+
+LFM3 architecture support and pinned Hub downloads are proposed in
+[Lighter PR #16](https://github.com/BDUG/Lighter/pull/16), merged upstream. Build
+the reviewed commit explicitly for a reproducible setup:
+
+```sh
+git clone --no-checkout https://github.com/BDUG/Lighter.git /tmp/lighter-lfm3-host
+git -C /tmp/lighter-lfm3-host checkout 713be12816b52ee65d399148151d6a7d8ede8d94
+cargo build --locked --release --no-default-features --features server \
+  --manifest-path /tmp/lighter-lfm3-host/Cargo.toml --bin lighter-serve
+RAYON_NUM_THREADS=4 python3 -m server --bind 127.0.0.1 --port 8000 \
+  --lighter-executable /tmp/lighter-lfm3-host/target/release/lighter-serve
+```
+
+Open `/relay` or the editor Model Hosting view. Inspect `LiquidAI/LFM3-1.7B`, add
+the pinned catalogue entry, save a local Default, then explicitly start it. Tested
+model revision: `1da06bec6a819da10b54c67e5c90972b46d81871`; use template `lfm3`.
+The initial start downloads about 3.4 GB of weights and needs additional memory.
+No Hub Python or Jinja code is executed. This is CPU text inference without LFM3
+quantization, tool-call formatting, GPU or distributed serving. Model quality and
+throughput are separate from the observed inference smoke checks.
+
+Reproduce the real protected management/default-route/chat/stop check with:
+
+```sh
+python3 scripts/verify-lighter-hosting.py \
+  --lighter-executable /tmp/lighter-lfm3-host/target/release/lighter-serve \
+  --report /tmp/model-hosting-real.json
+```
+
+This opt-in check starts a disposable suite server and actual native inference;
+it may download model weights. Ordinary suite tests use labelled fixtures.
+
+Management actions are POST objects: `inspect` with `repository`, `save` with
+`config`, and `start`/`stop` with a saved `id`. GET returns catalogue/routes/status.
+Configuration format is `suite-model-hosting`, version 1, with `models` and
+`routes:{default:{kind:"local"|"remote",id},inputs:{text:...,image:...}}`.
+Models pin repository/revision, an explicit chat template and bounded token limits.
+In the persisted format, `kind:"remote"` selects a saved provider profile,
+including loopback services; `kind:"local"` selects a managed Lighter entry.
+Executables/launch flags cannot be supplied through these actions. Server shutdown
+stops owned hosts. Bounded host logs redact service and Hugging Face tokens.
+
+## One-command local LFM3
+
+[`localrelayinference.sh`](../LOCALRELAYINFERENCE.md) offers a named configuration ZIP,
+builds/reuses the trusted CPU host, starts an owned loopback relay/model and adapts
+RabbitHole. The managed model catalogue accepts `requestTimeoutSeconds` (1–1800,
+default 300); the launcher selects 120 for a small CPU preset (256 total context,
+64 output tokens, 4 threads). Explicit larger contexts/timeouts remain available.
+`--model-hosting-ready-timeout` controls
+server-owned download/load readiness (default 300); the launcher selects 1800.
+The Model Hosting UI exposes the model request timeout.
+
+For interactive provider and VS Code RabbitHole setup, run
+`../configrabbithole.sh` from this directory (or `./configrabbithole.sh` from the
+repository root). See [configuration guide](../docs/CONFIGRABBITHOLE.md).
+
+### Automatic web chat providers
+
+Suite coding tabs call `POST /api/web-model` on their same localhost server
+(`X-Architex-Request: 1`). The server lazily starts the fixed Node JSON-lines
+bridge, which reuses the editor browser transport for all ten predefined providers.
+Install Node.js and `npm ci --prefix codingagentlib/vscode`; install Chrome/Edge
+or run `npx --prefix codingagentlib/vscode playwright install chromium`. The host
+needs a graphical desktop. Cookies remain in temporary per-chat/provider contexts,
+never in server settings or configuration archives. Stop sends cancellation by
+request ID. Server shutdown closes the bridge/browser. Missing dependencies fail
+with an error; no manual copy/paste fallback is used. Sign-in/MFA/CAPTCHA require
+the user, and provider availability is separate from local fixture qualification.

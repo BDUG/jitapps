@@ -15,6 +15,20 @@ exports.run = async () => {
   assert.ok(extension, 'Development extension must be discoverable');
   await extension.activate();
   assert.ok(extension.isActive);
+  // Exercise the default local transport inside the real Electron extension host.
+  const http = require('node:http');
+  const relay = http.createServer((req, res) => {
+    assert.equal(req.headers['x-architex-request'], '1');
+    req.resume();
+    req.on('end', () => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({text:'{"status":"ask"}'})); });
+  });
+  await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve));
+  try {
+    const reply = await require('../src/provider.cjs').complete({transport:'relay', endpoint:`http://127.0.0.1:${relay.address().port}/api/chat`}, '', {instructions:[]}, AbortSignal.timeout(5000));
+    assert.equal(reply.status, 'ask');
+    console.log('Verified default Node loopback relay transport inside Electron extension host.');
+  } finally { await new Promise(resolve => relay.close(resolve)); }
+
   const commands = await vscode.commands.getCommands(true);
   for (const command of ['open', 'attachFile', 'attachSelection', 'reviewChanges', 'stop']) {
     assert.ok(commands.includes('codingagent.' + command));

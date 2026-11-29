@@ -2,6 +2,8 @@
 //! Model callbacks are supplied by the host. Commands require an explicit allowlist and
 //! session permission, and run with host OS permissions (not in a sandbox).
 #[cfg(feature = "coding")]
+mod delegation;
+#[cfg(feature = "coding")]
 mod handoff;
 #[cfg(feature = "coding")]
 pub use handoff::ModelHandoff;
@@ -129,6 +131,22 @@ impl Agent {
                 let id = self.start(params["goal"].as_str().ok_or("Missing goal")?, &options)?;
                 self.runtime.session(&id)
             }
+            "agent_delegate_begin" => {
+                let id=session()?;
+                match delegation::begin(&mut self.runtime,id,&params["response"],&self.cancel) {
+                    Err(error) if self.runtime.sessions.get(id).is_some_and(|s|s["delegationPending"].is_null()) => delegation::reject(&mut self.runtime,id,&params["response"],&error.to_string()),
+                    result=>result,
+                }
+            },
+            "agent_delegate_child" => delegation::child(&mut self.runtime,session()?,&params,&self.cancel),
+            "agent_delegate_finish" => delegation::finish(&mut self.runtime,session()?,&params),
+            "agent_delegate_inspect" => {
+                let id=session()?;
+                match delegation::inspect(&mut self.runtime,id,&params["response"]) {
+                    Err(error)=>delegation::reject(&mut self.runtime,id,&params["response"],&error.to_string()),
+                    result=>result,
+                }
+            },
             "agent_next" => self.next(session()?),
             "agent_submit" => self.submit(session()?, params["response"].clone()),
             "agent_project_knowledge" => {
@@ -275,3 +293,8 @@ impl Drop for Agent {
         let _ = self.runtime.pause_all();
     }
 }
+
+pub mod database;
+
+pub mod result_judge;
+pub use result_judge::{JudgeMode, JudgeErrorPolicy};

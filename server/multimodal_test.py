@@ -27,6 +27,14 @@ class MultimodalTests(unittest.TestCase):
         self.assertEqual(C.build(profile('gemini'),messages(),['text','audio'])['body']['generationConfig']['responseModalities'],['AUDIO'])
         self.assertEqual(C.build(profile(),messages(),['text','audio'])['body']['audio'],{'voice':'alloy','format':'wav'})
         self.assertNotIn('modalities',C.build(profile(),[{'role':'user','content':'Hello'}],['text'])['body'])
+    def test_video_input_and_local_text_array_adaptation(self):
+        video=[{'role':'user','content':[{'type':'text','text':'Inspect clip'},
+               {'type':'video_url','video_url':{'url':'data:video/mp4;base64,'+B64}}]}]
+        self.assertEqual(C.build(profile(),video)['body']['messages'],video)
+        self.assertEqual(C.build(profile('gemini'),video)['body']['contents'][0]['parts'][1]['inlineData']['mimeType'],'video/mp4')
+        local=profile('litellm');local['_localHosting']=True
+        self.assertEqual(C.build(local,[{'role':'user','content':[{'type':'text','text':'one'},{'type':'text','text':'two'}]}])['body']['messages'][0]['content'],'one\ntwo')
+        with self.assertRaisesRegex(ValueError,'text input only'):C.build(local,video)
     def test_input_rejections(self):
         bad=[{'type':'image_url','image_url':{'url':'https://example.com/image.png'}},{'type':'image_url','image_url':{'url':'data:image/svg+xml;base64,'+B64}},{'type':'image_url','image_url':{'url':'data:image/png;base64,broken'}},{'type':'input_audio','input_audio':{'format':'exe','data':B64}},{'type':'file','file':{'filename':'file.html','file_data':'data:text/html;base64,'+B64}},{'type':'video_url','url':'file:///etc/passwd'}]
         for part in bad:

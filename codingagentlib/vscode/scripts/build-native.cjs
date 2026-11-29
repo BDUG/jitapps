@@ -11,3 +11,5 @@ console.log('Bundled native worker for '+process.platform+'-'+process.arch);
 fs.copyFileSync(path.join(root,'../javascript/handoff.js'),path.join(root,'src/handoff.cjs'));
 
 fs.copyFileSync(path.join(root,'../javascript/executable.js'),path.join(root,'src/executable.cjs'));
+
+fs.copyFileSync(path.join(root,'../javascript/result-judge.js'),path.join(root,'src/result-judge.cjs'));

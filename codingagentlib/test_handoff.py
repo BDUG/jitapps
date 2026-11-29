@@ -34,3 +34,18 @@ class HandoffTests(unittest.TestCase):
             agent.dispatch({'op':'handoff_event','session':sid,'value':{'format':'codingagentlib/model-handoff/v1','status':'model_handoff_decision','ready':False}})
             result=agent.submit(sid,{'sessionId':sid,'step':request['step'],'status':'ask','plan':'Ask before changes','action':None,'question':'What next?'})
             self.assertEqual(result['status'],'waiting')
+
+    def test_video_cannot_be_treated_as_generic_file_for_continuation(self):
+        notes=[]
+        router=ModelHandoff(lambda request: self.fail('Incompatible continuation must not run'),
+            detector=lambda request:self.fail('Incompatible video must not be evaluated'),mode='auto',
+            primary_modalities=('text','video'),continuation_modalities=('text','file'))
+        events=[{'kind':'user','value':{'status':'reference_files','attachments':[
+                    {'mimeType':'video/mp4','dataUrl':'data:video/mp4;base64,YQ=='}]}},
+                {'kind':'observation','value':{'id':'write','tool':'write_file','ok':True,'result':{'path':'source.py','hash':'current'}}},
+                {'kind':'observation','value':{'id':'check','tool':'run_command','ok':True,'result':{'exitCode':0}}}]
+        result=router.route({'sessionId':'test','step':3,'goal':'Inspect current clip','events':events},
+                            lambda request:{'status':'ask'},notes.append)
+        self.assertEqual(result['status'],'ask')
+        self.assertFalse(any(note.get('switched') for note in notes))
+        self.assertTrue(any('lacks declared input' in note.get('reason','') for note in notes))

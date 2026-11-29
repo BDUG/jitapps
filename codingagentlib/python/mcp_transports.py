@@ -206,6 +206,65 @@ class ShellMCP:
         self.close()
 
 
+class LazyStdioMCPTransport:
+    """On-demand stdio MCP server that caches its tool list and starts lazily on first tool call."""
+
+    def __init__(self, command, args=(), *, cached_tools=None, cwd=None, env=None, timeout=30, factory=None):
+        self.command = command
+        self.args = tuple(args)
+        self.cached_tools = list(cached_tools) if cached_tools is not None else None
+        self.cwd = cwd
+        self.env = env
+        self.timeout = timeout
+        self._factory = factory
+        self._lock = threading.Lock()
+        self._client = None
+
+    @property
+    def started(self):
+        return self._client is not None
+
+    def _ensure_started(self):
+        with self._lock:
+            if self._client is None:
+                if self._factory is not None:
+                    self._client = self._factory(self.command, self.args, cwd=self.cwd, env=self.env, timeout=self.timeout)
+                else:
+                    self._client = ShellMCP(self.command, self.args, cwd=self.cwd, env=self.env, timeout=self.timeout)
+            return self._client
+
+    def list_tools(self):
+        if self.cached_tools is not None and not self.started:
+            return list(self.cached_tools)
+        client = self._ensure_started()
+        res = client.request('tools/list', {})
+        tools = res.get('tools', []) if isinstance(res, dict) else []
+        self.cached_tools = list(tools)
+        return list(tools)
+
+    def call_tool(self, name, arguments=None):
+        client = self._ensure_started()
+        return client.request('tools/call', {'name': name, 'arguments': arguments or {}})
+
+    def request(self, method, params=None):
+        if method == 'tools/list' and self.cached_tools is not None and not self.started:
+            return {'tools': list(self.cached_tools)}
+        client = self._ensure_started()
+        return client.request(method, params or {})
+
+    def close(self):
+        with self._lock:
+            if self._client is not None and hasattr(self._client, 'close'):
+                self._client.close()
+            self._client = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
 class HttpMCPTransport:
     """MCP Streamable HTTP / JSON-RPC transport using a host-provided or urllib HTTP requester."""
 
@@ -260,6 +319,65 @@ class HttpMCPTransport:
 
     def close(self):
         self.initialized = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+
+class LazyStdioMCPTransport:
+    """On-demand stdio MCP server that caches its tool list and starts lazily on first tool call."""
+
+    def __init__(self, command, args=(), *, cached_tools=None, cwd=None, env=None, timeout=30, factory=None):
+        self.command = command
+        self.args = tuple(args)
+        self.cached_tools = list(cached_tools) if cached_tools is not None else None
+        self.cwd = cwd
+        self.env = env
+        self.timeout = timeout
+        self._factory = factory
+        self._lock = threading.Lock()
+        self._client = None
+
+    @property
+    def started(self):
+        return self._client is not None
+
+    def _ensure_started(self):
+        with self._lock:
+            if self._client is None:
+                if self._factory is not None:
+                    self._client = self._factory(self.command, self.args, cwd=self.cwd, env=self.env, timeout=self.timeout)
+                else:
+                    self._client = ShellMCP(self.command, self.args, cwd=self.cwd, env=self.env, timeout=self.timeout)
+            return self._client
+
+    def list_tools(self):
+        if self.cached_tools is not None and not self.started:
+            return list(self.cached_tools)
+        client = self._ensure_started()
+        res = client.request('tools/list', {})
+        tools = res.get('tools', []) if isinstance(res, dict) else []
+        self.cached_tools = list(tools)
+        return list(tools)
+
+    def call_tool(self, name, arguments=None):
+        client = self._ensure_started()
+        return client.request('tools/call', {'name': name, 'arguments': arguments or {}})
+
+    def request(self, method, params=None):
+        if method == 'tools/list' and self.cached_tools is not None and not self.started:
+            return {'tools': list(self.cached_tools)}
+        client = self._ensure_started()
+        return client.request(method, params or {})
+
+    def close(self):
+        with self._lock:
+            if self._client is not None and hasattr(self._client, 'close'):
+                self._client.close()
+            self._client = None
 
     def __enter__(self):
         return self

@@ -9,7 +9,7 @@ class ModelHandoff:
         if mode not in {'off','shadow','auto'}:raise ValueError('Invalid handoff mode')
         if not callable(continuation) or detector is not None and not callable(detector):raise ValueError('Provide model callbacks')
         def role(identity,modalities):
-            if not isinstance(identity,str) or not identity.strip() or any(m not in {'text','image','audio','file'} for m in modalities):raise ValueError('Invalid role identity or modalities')
+            if not isinstance(identity,str) or not identity.strip() or any(m not in {'text','image','audio','video','file'} for m in modalities):raise ValueError('Invalid role identity or modalities')
             return {'id':identity,'modalities':sorted(set(['text',*modalities]))}
         self.policy={'format':FORMAT,'mode':mode,'primary':role(primary_id,primary_modalities),'continuation':role(continuation_id,continuation_modalities),'detector':role(detector_id,('text',)) if detector_id else None}
         self.continuation,self.detector=continuation,detector
@@ -57,7 +57,7 @@ class ModelHandoff:
             if event.get('kind')=='user' and value.get('status') in {'reference_files','follow_up'}:
                 for f in value.get('attachments',[]):
                     if f.get('dataUrl'):
-                        mime=f.get('mimeType','');kinds.add('image' if mime.startswith('image/') else 'audio' if mime.startswith('audio/') else 'file')
+                        mime=f.get('mimeType','');kinds.add('image' if mime.startswith('image/') else 'audio' if mime.startswith('audio/') else 'video' if mime.startswith('video/') else 'file')
         proof=self.evidence(request)
         if not transition and frozen['mode']!='off' and proof and last.get('evidenceKey')!=proof['key']:
             verdict={'ready':False,'reason':'Continuation model lacks declared input support'}

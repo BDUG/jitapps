@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const MAX_SKILL_BYTES = 64 * 1024;
 const MAX_SKILLS = 50;
@@ -103,6 +104,11 @@ async function discoverSkills(workspaceRoot) {
   const roots = [
     path.join(workspaceRoot, '.agents', 'skills'),
     path.join(workspaceRoot, '.extension', 'skills'),
+    path.join(workspaceRoot, '.claude', 'skills'),
+    path.join(workspaceRoot, '.codex', 'skills'),
+    path.join(workspaceRoot, '.cursor', 'skills'),
+    path.join(workspaceRoot, '.github', 'skills'),
+    path.join(workspaceRoot, 'skills'),
   ];
   const seen = new Set();
   const skills = [];
@@ -128,7 +134,8 @@ async function discoverSkills(workspaceRoot) {
           name,
           description: meta.description || '',
           path: path.relative(workspaceRoot, skillFile).replace(/\\/g, '/'),
-          body: body.slice(0, 4000),
+          sha256: crypto.createHash('sha256').update(raw).digest('hex'),
+          body,
         });
       } catch {
         continue;
@@ -138,12 +145,99 @@ async function discoverSkills(workspaceRoot) {
   return skills;
 }
 
+function skillMarkdown({ name, description, body }, previous = '') {
+  let fields = [];
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(previous);
+  if (match) {
+    const lines = match[1].split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      if (/^(?:name|description)\s*:/.test(lines[i])) {
+        while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) i++;
+      } else fields.push(lines[i]);
+    }
+  }
+  fields.push('name: ' + JSON.stringify(name), 'description: ' + JSON.stringify(description));
+  return `---\n${fields.filter(Boolean).join('\n')}\n---\n\n${body.trim()}\n`;
+}
+
+function validateSkillDraft({ id, description, body }) {
+  if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)) throw Error('Skill ID must use 1–80 letters, numbers, dots, underscores or hyphens.');
+  if (typeof description !== 'string' || !description.trim() || description.length > 1000) throw Error('Skill description must contain 1–1000 characters.');
+  if (typeof body !== 'string' || !body.trim() || Buffer.byteLength(body, 'utf8') > MAX_SKILL_BYTES) throw Error('Skill instructions must contain text and stay within 64 KB.');
+}
+
+async function assertWorkspacePathNoSymlinks(root, relative, { createParents = false } = {}) {
+  const rootReal = await fs.realpath(root);
+  const parts = relative.split('/');
+  if (path.isAbsolute(relative) || parts.some((part) => !part || part === '.' || part === '..')) throw Error('Invalid workspace skill path.');
+  let cursor = rootReal;
+  for (let i = 0; i < parts.length - 1; i++) {
+    cursor = path.join(cursor, parts[i]);
+    try {
+      const stat = await fs.lstat(cursor);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw Error('Skill path contains a symlink or non-directory.');
+    } catch (error) {
+      if (error.code !== 'ENOENT' || !createParents) throw error;
+      await fs.mkdir(cursor);
+    }
+  }
+  return { rootReal, target: path.join(cursor, parts.at(-1)), parent: cursor };
+}
+
+async function saveWorkspaceSkill(workspaceRoot, draft) {
+  validateSkillDraft(draft || {});
+  const known = draft.path ? (await discoverSkills(workspaceRoot)).find((skill) => skill.path === draft.path && skill.name === draft.id) : null;
+  if (draft.path && !known) throw Error('The selected skill is no longer available in this workspace. Refresh and try again.');
+  const relative = known ? known.path : `.agents/skills/${draft.id}/SKILL.md`;
+  const { target, parent } = await assertWorkspacePathNoSymlinks(workspaceRoot, relative, { createParents: !known });
+  let previous = '';
+  try {
+    previous = await fs.readFile(target, 'utf8');
+    if (!known) throw Error('A skill already exists at this path. Refresh the skill list before editing it.');
+    const actual = crypto.createHash('sha256').update(previous).digest('hex');
+    if (actual !== draft.expectedHash) throw Error('The skill changed on disk. Refresh it before saving to avoid overwriting newer work.');
+  } catch (error) {
+    if (error.code !== 'ENOENT' || known) throw error;
+  }
+  const content = skillMarkdown({ ...draft, name: draft.id }, previous);
+  if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_BYTES) throw Error('The complete SKILL.md file must stay within 64 KB.');
+  const temp = path.join(parent, `.SKILL.md-${crypto.randomBytes(8).toString('hex')}.tmp`);
+  try {
+    await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    if (known) {
+      const current = await fs.readFile(target, 'utf8');
+      if (crypto.createHash('sha256').update(current).digest('hex') !== draft.expectedHash) throw Error('The skill changed on disk while saving. Refresh it and try again.');
+    } else {
+      try { await fs.access(target); throw Error('A skill already exists at this path. Refresh the skill list before saving.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    await fs.rename(temp, target);
+  } finally {
+    await fs.rm(temp, { force: true }).catch(() => {});
+  }
+  return { path: path.relative(workspaceRoot, target).replace(/\\/g, '/'), sha256: crypto.createHash('sha256').update(content).digest('hex') };
+}
+
+async function deleteWorkspaceSkill(workspaceRoot, relative, expectedHash) {
+  const known = (await discoverSkills(workspaceRoot)).find((skill) => skill.path === relative);
+  if (!known) throw Error('The selected skill is no longer available in this workspace. Refresh and try again.');
+  const { target } = await assertWorkspacePathNoSymlinks(workspaceRoot, known.path);
+  const raw = await fs.readFile(target, 'utf8');
+  if (crypto.createHash('sha256').update(raw).digest('hex') !== expectedHash) throw Error('The skill changed on disk. Refresh it before deleting.');
+  await fs.rm(target);
+  return known.name;
+}
+
 async function discoverAgents(workspaceRoot) {
   const byName = new Map(BUILTIN_AGENTS.map(a => [a.name, { ...a }]));
   if (workspaceRoot) {
     const roots = [
       path.join(workspaceRoot, '.agents', 'agents'),
       path.join(workspaceRoot, '.extension', 'agents'),
+      path.join(workspaceRoot, '.claude', 'agents'),
+      path.join(workspaceRoot, '.codex', 'agents'),
+      path.join(workspaceRoot, '.cursor', 'agents'),
+      path.join(workspaceRoot, '.github', 'agents'),
+      path.join(workspaceRoot, 'agents'),
     ];
     for (const dir of roots) {
       let entries;
@@ -249,10 +343,136 @@ function checkDestructiveAction(candidate) {
   return null;
 }
 
+async function discoverProjectRules(workspaceRoot) {
+  if (!workspaceRoot) return [];
+  const candidates = [
+    'AGENTS.override.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    '.cursorrules',
+    '.github/copilot-instructions.md',
+  ];
+  const rules = [];
+  for (const rel of candidates) {
+    try {
+      const full = path.join(workspaceRoot, rel);
+      const raw = await safeReadBounded(workspaceRoot, full);
+      if (raw && raw.trim()) {
+        rules.push({ path: rel, body: raw.slice(0, 8000) });
+      }
+    } catch {
+      continue;
+    }
+  }
+  return rules;
+}
+
+async function discoverProjectWorkflows(workspaceRoot) {
+  if (!workspaceRoot) return [];
+  const roots = [
+    path.join(workspaceRoot, '.agents', 'workflows'),
+    path.join(workspaceRoot, '.extension', 'workflows'),
+    path.join(workspaceRoot, '.github', 'prompts'),
+    path.join(workspaceRoot, 'workflows'),
+  ];
+  const seen = new Set();
+  const workflows = [];
+  for (const dir of roots) {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !/\.(json|md)$/i.test(entry.name)) continue;
+      if (workflows.length >= MAX_SKILLS) break;
+      const full = path.join(dir, entry.name);
+      try {
+        const raw = await safeReadBounded(workspaceRoot, full);
+        if (!raw) continue;
+        const rel = path.relative(workspaceRoot, full).replace(/\\/g, '/');
+        if (entry.name.endsWith('.json')) {
+          const parsed = JSON.parse(raw);
+          const id = String(parsed.id || entry.name.replace(/\.json$/i, '')).trim();
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          workflows.push({ ...parsed, id, name: parsed.name || id, description: parsed.description || '', path: rel, sha256: crypto.createHash('sha256').update(raw).digest('hex') });
+        } else {
+          const { meta, body } = parseFrontmatter(raw);
+          const id = String(meta.id || meta.name || entry.name.replace(/\.md$/i, '')).trim();
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          workflows.push({ id, name: meta.name || id, description: meta.description || '', path: rel, sha256: crypto.createHash('sha256').update(raw).digest('hex'), content: body.slice(0, 4000) });
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+  return workflows;
+}
+
+async function saveProjectWorkflow(workspaceRoot, workflow, { sourcePath = null, expectedHash = null } = {}) {
+  if (!workflow || typeof workflow !== 'object' || !/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(String(workflow.id || ''))) throw Error('Workflow ID must use 1–100 letters, numbers, underscores or hyphens.');
+  const known = sourcePath ? (await discoverProjectWorkflows(workspaceRoot)).find((item) => item.path === sourcePath && item.id === workflow.id && item.path.endsWith('.json')) : null;
+  if (sourcePath && !known) throw Error('The selected workflow is no longer available as an editable JSON workflow. Refresh and try again.');
+  const relative = known ? known.path : `.agents/workflows/${workflow.id}.json`;
+  const { target, parent } = await assertWorkspacePathNoSymlinks(workspaceRoot, relative, { createParents: !known });
+  let previous = '';
+  try {
+    previous = await fs.readFile(target, 'utf8');
+    if (!known) throw Error('A workflow already exists at this path. Refresh the workflow list before editing it.');
+    if (crypto.createHash('sha256').update(previous).digest('hex') !== expectedHash) throw Error('The workflow changed on disk. Refresh it before saving.');
+  } catch (error) {
+    if (error.code !== 'ENOENT' || known) throw error;
+  }
+  const content = JSON.stringify(workflow, null, 2) + '\n';
+  if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_BYTES) throw Error('Workflow JSON must stay within 64 KB.');
+  const temp = path.join(parent, `.workflow-${crypto.randomBytes(8).toString('hex')}.tmp`);
+  try {
+    await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    if (known) {
+      const current = await fs.readFile(target, 'utf8');
+      if (crypto.createHash('sha256').update(current).digest('hex') !== expectedHash) throw Error('The workflow changed on disk while saving. Refresh it and try again.');
+    } else {
+      try { await fs.access(target); throw Error('A workflow already exists at this path. Refresh the workflow list before saving.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    await fs.rename(temp, target);
+  } finally {
+    await fs.rm(temp, { force: true }).catch(() => {});
+  }
+  return { path: path.relative(workspaceRoot, target).replace(/\\/g, '/'), sha256: crypto.createHash('sha256').update(content).digest('hex') };
+}
+
+async function readProjectWorkflow(workspaceRoot, sourcePath, expectedHash) {
+  const known = (await discoverProjectWorkflows(workspaceRoot)).find((item) => item.path === sourcePath && item.path.endsWith('.json'));
+  if (!known) throw Error('The selected workflow is no longer available as an editable JSON workflow.');
+  if (expectedHash && known.sha256 !== expectedHash) throw Error('The workflow changed on disk. Refresh the workflow list before loading it.');
+  return JSON.parse(await safeReadBounded(workspaceRoot, path.join(workspaceRoot, known.path)));
+}
+
+async function deleteProjectWorkflow(workspaceRoot, sourcePath, expectedHash) {
+  const known = (await discoverProjectWorkflows(workspaceRoot)).find((item) => item.path === sourcePath && item.path.endsWith('.json'));
+  if (!known) throw Error('The selected workflow is no longer available as an editable JSON workflow.');
+  const { target } = await assertWorkspacePathNoSymlinks(workspaceRoot, known.path);
+  const raw = await fs.readFile(target, 'utf8');
+  if (crypto.createHash('sha256').update(raw).digest('hex') !== expectedHash) throw Error('The workflow changed on disk. Refresh it before deleting.');
+  await fs.rm(target);
+  return known.id;
+}
+
 module.exports = {
   BUILTIN_AGENTS,
   discoverSkills,
+  saveWorkspaceSkill,
+  deleteWorkspaceSkill,
   discoverAgents,
+  discoverProjectRules,
+  discoverProjectWorkflows,
+  saveProjectWorkflow,
+  readProjectWorkflow,
+  deleteProjectWorkflow,
   matchSkills,
   selectAgent,
   checkDestructiveAction,

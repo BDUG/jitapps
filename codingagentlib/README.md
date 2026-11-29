@@ -4,11 +4,22 @@ Runnable UI: [SVG + rich text + AI chat + exportable trace](examples/two-views/R
 
 Opt-in [Extension Pack 1.2](extension_pack/README.md): durable Python-host checkpoints, verification gates, isolated worktrees, authenticated A2A, filtered MCP, sandbox actions, routing/budgets and governance. Uses public SDK hooks; no JavaScript/Rust extension-pack parity is implied.
 
+SuiteDB adds shared durable documents, exact vector search and a property graph.
+See [database integration, protocols and operations](DATABASE.md) for Python,
+JavaScript/TypeScript, Rust, apps, MCP and the VS Code native worker. The optional
+[authenticated ASGI host](DATABASE.md#authenticated-shared-server-deployment)
+adds exact namespace grants, an OAuth verifier interface and a verified-HTTPS
+RFC 7662 introspection adapter.
+
+[Coding-agent feature assessment and new integrations](FEATURES.md) documents
+result judging, tool approvals, decision gates, sandbox policies and host differences.
+
 ## Documentation map
 
 This README consolidates the library guides. Component-specific documentation
 remains in [Rust](rust/README.md) and [VS Code](vscode/README.md).
 
+- [Suite coding-agent protocol: short practical guide](SUITEAGENT.md)
 - [App views, tools and integration requirements](apps.md)
 - [HOWTO: files and integration cases](#howto)
 - [Portable SDK contracts and lifecycle](#sdk)
@@ -443,8 +454,17 @@ excluded from the file index.
 
 ### Choose an integration
 
+For the coding-model JSON loop, start with [SUITEAGENT.md](SUITEAGENT.md): messages, execution, observations and a runnable example.
+
+Ten web-chat providers are available without API keys. The VS Code extension uses a visible browser to submit prompts and read replies automatically; users handle sign-in and site challenges. Install Chrome/Edge on the extension host or run `npx playwright install chromium` from its extension directory. The host needs a graphical desktop. Before the first request in each chat/provider context, a login-only page opens; close it after signing in if needed. The request then submits automatically in a fresh page and closes after completion or cancellation. A schema-valid detected reply proceeds automatically when **Review response** is disabled. When enabled, the checkbox opens the response Quick Pick; invalid or missing reply content stays in the automatic wait when review is off. The Command Palette recovery action is also gated by this checkbox. The picker validates the per-turn response schema and current session/step, ranks valid candidates first, and disables use of invalid candidates. Each chat/provider retains temporary login state until the extension closes; subsequent turns open fresh pages automatically. Closing the whole browser causes automatic relaunch on the next request with fresh contexts. The suite browser coding tab uses the same automatic transport via the same-localhost `/api/web-model` route; the Python server lazily starts a fixed Node bridge. Install the editor dependencies with `npm ci --prefix codingagentlib/vscode` on that host. Stop cancels the owned browser request without retrying it. Browser hosts load `vscode/media/web-models.js`; the extension also loads the Node-only `vscode/src/web-browser.cjs` and its packaged Playwright dependency. Headless SDK hosts supply model callbacks. Set `codingagent.webProvider` to a list (for example `["gemini", "claude"]`); RabbitHole automatically chooses one enabled provider at random per run/resume and keeps it for that run. See [editor workflow](vscode/README.md#web-chat-models).
+
 | Case | Entry point / files you use | What you supply | Example |
 | --- | --- | --- | --- |
+| Reviewed coding runs | Python `Runtime`/`ReactAgent`, JavaScript `LocalRuntime`, Rust `CoreOptions` | Explicit reviewer/model callbacks and existing permissions | [Feature HOWTO](FEATURES.md) |
+| Local relay + LFM3 | Root `localrelayinference.sh`, RabbitHole configure bridge | Python, current editor extension, trusted CPU host or git/Cargo; optional named backup | [Runnable guide and screenshots](../LOCALRELAYINFERENCE.md) |
+| Configuration ZIPs | Root `configmanager.sh`, optional browser/editor bridges | Explicit archive path; `--vscode` and `--browser-origin` for live private stores; plaintext keys | [Archive guide](../docs/CONFIGMANAGER.md) |
+| Optional hosted input models | Server `/relay` UI, `model_hosting.py` / `model_routing.py` | Explicit suite relay, trusted Lighter executable and pinned model entries; local/remote profiles, no automatic launch | [Hosting setup](../server/README.md#optional-lighter-hosting-and-input-model-selection) |
+| SuiteDB vector/graph storage | `javascript/database.js`, Python `Database`/`DatabaseClient`, Rust `database` | Local service or injected authorized JSON transport; optional ASGI/OAuth host | [Database HOWTO](DATABASE.md) |
 | Plain HTML text chat | No agent library required | UI, conversation history and backend model call | Send messages to your authenticated `/api/chat`; render its text. |
 | HTML assistant with application tools | `javascript/embedded.js` | UI, model callback, application tool handlers | Change the selected SVG rectangle through an editor callback. See A. |
 | Generic SDK with contracts, policies and budgets | `javascript/core.js` or Python `create_agent`; Rust `core` | Model, tool registry, context and policy | Look up a customer record and return an answer. See B. |
@@ -729,9 +749,17 @@ For working examples see [model collaboration](README.md#model-collaboration),
 
 ### K. VS Code
 
+Before the first request for each chat session/provider, a login-only window opens without entering or submitting a prompt. Sign in if needed, then close that tab/window within the request timeout; the pending request proceeds in a new page using the same temporary login cookies. Later turns reuse that login. Cancellation during login sends no prompt.
+
 `vscode/` contains an extension host (`src/`), webview UI (`media/`), build scripts,
 manifest and tests. It launches the native Rust worker, not `LocalRuntime`'s Python
 worker. Follow [vscode/README.md](vscode/README.md) to build/install a platform VSIX.
+For visible web-provider turns, pass the request's `sessionId`, `step`,
+`responseSchema` and advertised `tools` in `expectedResponse` to
+`WebBrowser.complete`. Browser capture and recovery then reject replies from an
+older session/step or an unadvertised action; hosts that want free-form text can
+omit `expectedResponse`. The VS Code host supplies the native
+`suite-coding-agent/v1` turn schema automatically.
 The separate `npm run test:editor-host` command uses an installed VS Code
 executable and disposable profile to qualify real editor APIs and bundled native
 execution. Text file mentions support `#page=N`; combined previews enforce their
@@ -943,9 +971,97 @@ provider availability or compatibility with every remote protocol implementation
 
 <a id="howto-complete-source-file-index"></a>
 
+### Automatic web provider browser host
+
+Before the first request for each chat session/provider, a login-only window opens without entering or submitting a prompt. Sign in if needed, then close that tab/window within the request timeout; the pending request proceeds in a new page using the same temporary login cookies. Later turns reuse that login. Cancellation during login sends no prompt.
+
+Browser pages served by the local suite server can load
+`vscode/media/web-models.js` and call:
+
+```javascript
+const text = await SuiteWebModels.browserRequest(
+  'gemini', [{role: 'user', content: 'Hello'}], undefined,
+  {sessionId: 'my-chat'}
+);
+```
+
+This uses `/api/web-model` on the same localhost origin. `sessionId` is required
+and retains an isolated temporary browser context across turns. Pass an
+`AbortSignal` as the third argument to cancel. Optional `endpoint` and `fetcher`
+arguments support an explicitly configured local host and deterministic tests.
+The Python host owns `server/web_models.py`; its fixed Node entry point is
+`vscode/src/web-browser-bridge.cjs`, which imports `web-browser.cjs` and Playwright.
+These are host modules, not browser script tags. No API key or copy/paste dialog is
+used. The host must have Node.js, installed editor dependencies and a graphical
+desktop; credentials and security challenges remain in the provider window.
+
+VS Code automatic capture searches the newest changed assistant content for a whole JSON reply, a JSON code fence or a JSON object wrapped in provider prose. It validates each candidate against that turn’s supplied `responseSchema`, then applies the session/step identity, advertised-tool and status/action checks. It anchors to the submitted user message and compares visible DOM candidate identity and text before and after submission; unchanged historical content moved below the prompt is rejected. If provider selectors miss, it checks changed visible content inside recognized assistant containers with the same position rule; broad page text still requires explicit selection. The runtime applies the full response schema. Recovery offers code/answer blocks and visible page content, presents a schema-valid current response first, and explains the first schema issue for invalid candidates. Review candidate details in the Quick Pick, save the element reference for future automatic capture, or use the valid candidate as the current response. Invalid content cannot be returned to the agent. Candidate text stays in the Quick Pick; response selection does not open a text editor. You can also
+select an element in the provider browser or click it in a screenshot. **Refresh browser content** reads the current
+page again; **Continue waiting automatically** dismisses the picker. Automatic
+collection continues while it is open. Stop cancels both. Recovery never sends the
+request again and does not close the request page at the automatic deadline while
+you are selecting. Generic page text is accepted only after your explicit choice.
+The suite HTTP bridge has no VS Code picker and retains its bounded timeout.
+
+Node editor hosts may inject the same optional recovery contract:
+
+```javascript
+const {WebBrowser} = require('./vscode/src/web-browser.cjs');
+const {createResponsePicker} = require('./vscode/src/web-response-picker.cjs');
+const vscode = require('vscode'); // Inside a VS Code extension host.
+const browser = new WebBrowser({selectResponse: createResponsePicker(vscode)});
+const {signal} = new AbortController(); // Abort this controller when your run stops.
+const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
+  signal, {sessionId: 'my-chat'}); // signal is the host's run AbortSignal.
+// browser.requestResponseSelection() opens recovery for the submitted request.
+// selectResponse receives {provider, readCandidates, saveReference, clearReference, signal}; it returns one exact
+// untruncated candidate.text, or undefined to continue automatic waiting.
+// Optional getResultReference(providerId) / async setResultReference(providerId, reference)
+// connect persisted selectors to host storage; undefined clears a saved reference.
+// For coding-agent turns, pass expectedResponse with the request's responseSchema
+// and tools. Optional acceptAutomaticResponse(text, expectedResponse) may return
+// true/false or {valid, errors}; invalid candidates stay in recovery and cannot be
+// submitted. Without expectedResponse, the host may return free-form text.
+// Browser scripts cannot import these Node/Playwright/editor host modules.
+```
+
 ### Complete source-file index
 
-Inventory: **358 existing nonignored SDK files**, including examples, documentation,
+- [vscode/test/web-response-editor-host.cjs](vscode/test/web-response-editor-host.cjs) — Actual Electron browser-response flow for unchecked automatic capture and enabled review selection, including no-editor-preview behavior.
+
+- [vscode/test/web-response-picker.test.cjs](vscode/test/web-response-picker.test.cjs) — Picker selection, refresh, cancellation, no-editor-preview and oversized-snapshot regressions.
+
+- [vscode/src/web-response-picker.cjs](vscode/src/web-response-picker.cjs) — VS Code recovery picker with direct live-page and screenshot element selection.
+
+- [vscode/src/web-response.cjs](vscode/src/web-response.cjs) — Bounded visible DOM readers and direct provider-page result element selection.
+
+- [SUITEAGENT.md](SUITEAGENT.md) — Concise suite-coding-agent/v1 protocol and execution guide.
+
+- [vscode/src/web-browser-bridge.cjs](vscode/src/web-browser-bridge.cjs) — Fixed Node JSON-lines host for the suite server; imports the browser transport.
+- [vscode/src/web-browser.cjs](vscode/src/web-browser.cjs) — Node extension browser submission, reply collection and cancellation.
+- [vscode/test/web-browser.test.cjs](vscode/test/web-browser.test.cjs) — Real local browser fixtures for submission and cancellation.
+
+- [vscode/src/configmanager.cjs](vscode/src/configmanager.cjs) — Configuration archive exchange or isolated qualification.
+- [vscode/test/configmanager.test.cjs](vscode/test/configmanager.test.cjs) — Configuration archive exchange or isolated qualification.
+- [vscode/test/configmanager-editor-host.cjs](vscode/test/configmanager-editor-host.cjs) — Configuration archive exchange or isolated qualification.
+- [vscode/test/localrelay-editor-host.cjs](vscode/test/localrelay-editor-host.cjs) — Real local relay/LFM3 editor configuration, backup, inference and screenshot qualification.
+
+
+- [vscode/media/web-models.js](vscode/media/web-models.js) — Shared browser/editor web-provider catalogue and automatic suite HTTP client.
+- [vscode/test/web-models.test.cjs](vscode/test/web-models.test.cjs) — Web transport, identity and cancellation tests.
+- [python/database_host.py](python/database_host.py) — Configured SuiteDB deployment factory.
+
+- [python/database_oauth.py](python/database_oauth.py) — OAuth introspection adapter and strict claim tests.
+- [test_database_oauth.py](test_database_oauth.py) — OAuth introspection adapter and strict claim tests.
+
+- [python/database_asgi.py](python/database_asgi.py) — Authenticated SuiteDB deployment boundary and verification.
+- [test_database_asgi.py](test_database_asgi.py) — Authenticated SuiteDB deployment boundary and verification.
+
+
+- [vscode/test/agent-group-editor-host.cjs](vscode/test/agent-group-editor-host.cjs) — Real editor role-group verification.
+
+
+Inventory: **433 existing nonignored SDK files**, including examples, documentation,
 fixtures and tests; build/cache/session artifacts are excluded. Each is listed
 below. Counts include the optional extension pack; importing the core does not
 load all these files.
@@ -1363,7 +1479,6 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/test/pause.test.cjs](vscode/test/pause.test.cjs) | Test / fixture: pause.test |
 | [vscode/test/problem-draft.test.cjs](vscode/test/problem-draft.test.cjs) | Test / fixture: problem draft.test |
 | [vscode/test/project-instructions.test.cjs](vscode/test/project-instructions.test.cjs) | Test / fixture: project instructions.test |
-| [vscode/test/project-memory-host.test.cjs](vscode/test/project-memory-host.test.cjs) | Test / fixture: project memory host.test |
 | [vscode/test/project-memory.test.cjs](vscode/test/project-memory.test.cjs) | Test / fixture: project memory.test |
 | [vscode/test/prompt-workflows.test.cjs](vscode/test/prompt-workflows.test.cjs) | Test / fixture: prompt workflows.test |
 | [vscode/test/provider-recovery.test.cjs](vscode/test/provider-recovery.test.cjs) | Test / fixture: provider recovery.test |
@@ -1382,6 +1497,64 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/test/editor-host.cjs](vscode/test/editor-host.cjs) | Actual VS Code activation, editor context, attachment commands, native verification and ZIP qualification |
 
 <a id="howto-validate-an-integration"></a>
+| [DATABASE.md](DATABASE.md) | SuiteDB storage, client or integration checks |
+| [javascript/database-test.cjs](javascript/database-test.cjs) | SuiteDB storage, client or integration checks |
+| [javascript/database.d.ts](javascript/database.d.ts) | SuiteDB storage, client or integration checks |
+| [javascript/database.js](javascript/database.js) | SuiteDB storage, client or integration checks |
+| [javascript/internet-research-test.cjs](javascript/internet-research-test.cjs) | SDK source, documentation or verification support |
+| [javascript/internet-research.d.ts](javascript/internet-research.d.ts) | SDK source, documentation or verification support |
+| [javascript/internet-research.js](javascript/internet-research.js) | SDK source, documentation or verification support |
+| [javascript/result-judge-test.cjs](javascript/result-judge-test.cjs) | SDK source, documentation or verification support |
+| [javascript/result-judge.d.ts](javascript/result-judge.d.ts) | TypeScript declarations; corresponding API type support |
+| [javascript/result-judge.js](javascript/result-judge.js) | SDK source, documentation or verification support |
+| [python/config_toml.py](python/config_toml.py) | SDK source, documentation or verification support |
+| [python/database.py](python/database.py) | SuiteDB storage, client or integration checks |
+| [python/docker_sandbox.py](python/docker_sandbox.py) | SDK source, documentation or verification support |
+| [python/internet_research.py](python/internet_research.py) | SDK source, documentation or verification support |
+| [python/result_judge.py](python/result_judge.py) | SDK source, documentation or verification support |
+| [rust/src/database.rs](rust/src/database.rs) | SuiteDB storage, client or integration checks |
+| [rust/src/decision.rs](rust/src/decision.rs) | SDK source, documentation or verification support |
+| [rust/src/research.rs](rust/src/research.rs) | SDK source, documentation or verification support |
+| [test_database.py](test_database.py) | SuiteDB storage, client or integration checks |
+| [test_internet_research.py](test_internet_research.py) | SDK source, documentation or verification support |
+| [test_interpreter_tools.py](test_interpreter_tools.py) | SDK source, documentation or verification support |
+| [test_production_features.py](test_production_features.py) | SDK source, documentation or verification support |
+| [vscode/media/rabbithole.svg](vscode/media/rabbithole.svg) | SDK source, documentation or verification support |
+| [vscode/scripts/test-installed.cjs](vscode/scripts/test-installed.cjs) | SDK source, documentation or verification support |
+| [vscode/src/config-toml.cjs](vscode/src/config-toml.cjs) | SDK source, documentation or verification support |
+| [vscode/src/decision-model.cjs](vscode/src/decision-model.cjs) | SDK source, documentation or verification support |
+| [vscode/src/document-text.cjs](vscode/src/document-text.cjs) | SDK source, documentation or verification support |
+| [vscode/src/multi-agent-config.cjs](vscode/src/multi-agent-config.cjs) | SDK source, documentation or verification support |
+| [vscode/src/purpose-models.cjs](vscode/src/purpose-models.cjs) | SDK source, documentation or verification support |
+| [vscode/src/resource-browser.cjs](vscode/src/resource-browser.cjs) | SDK source, documentation or verification support |
+| [vscode/src/model-routes.cjs](vscode/src/model-routes.cjs) | Session-scoped provider choices and route resolution for default, OpenAI-compatible, relay and web transports |
+| [vscode/test/model-routes.test.cjs](vscode/test/model-routes.test.cjs) | Route catalogue, defaults and web provider resolution regressions |
+| [vscode/src/reviewer-agent.cjs](vscode/src/reviewer-agent.cjs) | SDK source, documentation or verification support |
+| [vscode/src/snapshots.cjs](vscode/src/snapshots.cjs) | SDK source, documentation or verification support |
+| [vscode/src/visual-workflow.cjs](vscode/src/visual-workflow.cjs) | SDK source, documentation or verification support |
+| [vscode/test/decision-model.test.cjs](vscode/test/decision-model.test.cjs) | SDK source, documentation or verification support |
+| [vscode/test/installed-ui.cjs](vscode/test/installed-ui.cjs) | SDK source, documentation or verification support |
+| [vscode/test/purpose-and-workflow.test.cjs](vscode/test/purpose-and-workflow.test.cjs) | SDK source, documentation or verification support |
+| [vscode/test/resource-browser.test.cjs](vscode/test/resource-browser.test.cjs) | SDK source, documentation or verification support |
+| [vscode/test/agent-library.test.cjs](vscode/test/agent-library.test.cjs) | Durable workspace skill and workflow editing with stale revision and symlink checks |
+| [vscode/test/reviewer-agent.test.cjs](vscode/test/reviewer-agent.test.cjs) | SDK source, documentation or verification support |
+| [vscode/test/snapshots.test.cjs](vscode/test/snapshots.test.cjs) | SDK source, documentation or verification support |
+| [python/database_mcp.py](python/database_mcp.py) | SuiteDB storage, protocol or editor verification |
+| [vscode/test/database-editor-host.cjs](vscode/test/database-editor-host.cjs) | SuiteDB storage, protocol or editor verification |
+| [vscode/test/database.test.cjs](vscode/test/database.test.cjs) | SuiteDB storage, protocol or editor verification |
+| [FEATURES.md](FEATURES.md) | Feature assessment, runtime review integration or acceptance tests |
+| [javascript/local-judge-test.cjs](javascript/local-judge-test.cjs) | Feature assessment, runtime review integration or acceptance tests |
+| [rust/src/result_judge.rs](rust/src/result_judge.rs) | Feature assessment, runtime review integration or acceptance tests |
+| [rust/tests/result_judge.rs](rust/tests/result_judge.rs) | Feature assessment, runtime review integration or acceptance tests |
+| [test_feature_gaps.py](test_feature_gaps.py) | Feature assessment, runtime review integration or acceptance tests |
+| [vscode/test/feature-gaps-editor-host.cjs](vscode/test/feature-gaps-editor-host.cjs) | Feature assessment, runtime review integration or acceptance tests |
+
+
+- [rust/src/delegation.rs](rust/src/delegation.rs) — Native delegation and editor group orchestration support.
+- [vscode/src/agent-group.cjs](vscode/src/agent-group.cjs) — Native delegation and editor group orchestration support.
+- [vscode/src/controller-delegation.cjs](vscode/src/controller-delegation.cjs) — Native delegation and editor group orchestration support.
+- [vscode/src/role-model.cjs](vscode/src/role-model.cjs) — Native delegation and editor group orchestration support.
+- [vscode/test/agent-group.test.cjs](vscode/test/agent-group.test.cjs) — Native delegation and editor group orchestration support.
 
 ### Validate an integration
 
@@ -1396,6 +1569,7 @@ need their own checks beyond deterministic SDK tests.
 ---
 
 <a id="sdk"></a>
+
 
 ## Portable SDK v1
 
@@ -2395,7 +2569,7 @@ A saved relay configuration can include:
 }
 ```
 
-Each ID must refer to a profile in the same configuration. The primary can be empty to use the active profile; continuation empty disables routing. Use explicit primary selection when regularly changing the relay's active profile. Profile `inputModalities` is an array drawn from `text`, `image`, `audio`, `file`.
+Each ID must refer to a profile in the same configuration. The primary can be empty to use the active profile; continuation empty disables routing. Use explicit primary selection when regularly changing the relay's active profile. Profile `inputModalities` is an array drawn from `text`, `image`, `audio`, `video`, `file`.
 
 <a id="model-handoff-configure-the-standalone-vs-code-extension"></a>
 
@@ -2620,3 +2794,47 @@ cargo test --locked --manifest-path codingagentlib/rust/Cargo.toml --test collab
 ```
 
 The browser regression uses controlled provider replies with the real provider-settings UI, configuration persistence, context assembly, runtime planning and a real workspace file read. It makes no live-provider quality or cost claims.
+
+Loopback HTTP model requests in the VS Code extension use Node HTTP directly,
+bypassing Electron/global-fetch proxy routing. HTTPS requests retain the host fetch
+transport. Redirects are rejected; failed POSTs never switch transports. Keep
+`localrelayinference.sh` running on the extension host while using its endpoint.
+Recovery advice includes allowlisted connection codes without raw network errors.
+
+RabbitHole recognizes the relay `provider_http_error` envelope and classifies its
+`providerStatus` instead of treating every wrapped HTTP 502 as transient. Upstream
+HTTP 400 input/context rejections are not retried; recovery titles show the HTTP
+status without exposing raw provider response bodies. The local LFM3 launcher
+defaults to 261632 input tokens to accommodate editor instructions and tool schemas.
+
+Web browser automation dismisses recognized cookie-consent banners (accepting cookies), welcome dialogs and guest-chat entry controls across all ten editor providers. It also checks consent frames and delayed overlays while waiting for replies. Only visible named controls in recognized interstitials are eligible; conversation controls are excluded. Login, MFA and CAPTCHA still require the user. Local browser fixtures establish interaction behavior, not current live-site compatibility.
+
+Before submitting, the browser waits briefly for composer hydration. If consent
+replaces the editor, it restores the full prompt before attempting submission.
+Qwen's first turn in a fresh context waits for its late cookie manager and reload;
+later turns reuse consent. Cancellation also interrupts browser startup and
+closes a browser that finishes launching after cancellation. No submitted prompt
+is automatically resent.
+
+The extension first chooses a new, stable assistant reply automatically. A valid
+response matching the current session and step is used directly by default. The
+optional **Review response** checkbox beside the session permissions opens the
+Quick Pick for a detected response; accepting it continues the same request,
+and dismissing review uses the validated detection. When review is off, the
+Quick Pick stays closed while the browser waits for a valid response; the request
+is not resubmitted.
+In VS Code, the browser checks for a new result immediately after submission,
+then scans the full provider DOM and open shadow roots every 20 ms. It continues
+collecting streamed answer changes at that interval until the response is stable
+and generation has stopped.
+The status switches from waiting as soon as a stable response is detected. A
+new assistant reply that fails the active schema is sent to native validation
+for bounded repair; it cannot execute a tool action until a valid reply arrives.
+Choose the correct answer/code block (or select its text in the browser and refresh), then choose **Use this result and remember its
+element**. That single hint finishes the pending response and stores a unique CSS
+selector plus origin per provider in globalState `webResultElements`; future turns
+use the element automatically. **Remove saved result element** clears the hint.
+Configuration ZIP editor exchange includes this state. Missing, invalid or
+wrong-origin selectors fall back to built-in detection. Site layout changes may
+require choosing a new element. References inside frames or shadow roots are not
+saved; their content remains available for manual recovery.

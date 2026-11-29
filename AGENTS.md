@@ -13,6 +13,14 @@ This repository contains 24 local-first single-page apps, shared UI/AI/agent mod
 - Preserve the distinction between standalone browser scripts, CommonJS/bundled modules and host-only filesystem/process code. Do not imply that all languages expose the same optional features or that a model callback grants filesystem access.
 - Use the repository [SDK integration documentation skill](.agents/skills/sdk-integration-docs/SKILL.md) for this work. Agent profiles in [.agents/agents/](.agents/agents/) include documentation responsibilities; they are guidance for the host, not automatic delegation or permission grants.
 
+## Configuration archive maintenance
+- When adding, removing or changing settings, API keys, environment variables,
+  persistence paths or configuration schemas, use
+  [configmanager-maintenance](.agents/skills/configmanager-maintenance/SKILL.md).
+- Keep `configmanager.sh`, its inventory and browser/editor bridges aligned with
+  the actual configuration owners. Run `node scripts/verify-configmanager.cjs`;
+  review changed persistence sources before refreshing the inventory baseline.
+
 ## Verification Gates
 - **Suite JS unit gate**: `node scripts/verify-suite.cjs`
 - **Python SDK & server**: `python3 -m unittest codingagentlib.test_core codingagentlib.test_beyond_react codingagentlib.test_react codingagentlib.test_memory_architectures codingagentlib.test_memory_manager codingagentlib.test_pyenv_harness codingagentlib.test_providers server.agent_skills_test server.skill_catalog_test desktop-tauri/scripts/test_prepare.py`

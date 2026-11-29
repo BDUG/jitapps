@@ -13,6 +13,7 @@ export function openAIModel(options: ProviderOptions & { endpoint: string }): Mo
 export function anthropicModel(options: AnthropicOptions): ModelCallback;
 export function geminiModel(options: ProviderOptions): ModelCallback;
 export function ollamaModel(options: Omit<ProviderOptions, 'apiKey'>): ModelCallback;
+export function bedrockModel(options: ProviderOptions & { region?: string; awsHeaders?: Record<string, string>; maxTokens?: number }): ModelCallback;
 export function withRetry(model: ModelCallback, options?: { maxAttempts?: number; baseDelayMs?: number }): ModelCallback;
 export interface NormalizedToolCall {
   id: string;

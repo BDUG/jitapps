@@ -48,3 +48,10 @@ available; `CHROMIUM_PATH` selects an installed Chromium-compatible executable.
 The report preserves each workflow's actual output. This qualification is separate
 from the unit gate and does not imply every feature/format or live AI integration
 has been verified.
+
+## SuiteDB shared storage
+
+[DATABASE-SPEC.md](DATABASE-SPEC.md) defines the durable document/vector/property-graph
+service, namespace/revision invariants, HTTP and MCP transports, per-language
+clients and permission-checked coding tools. Existing app formats and memory
+stores remain distinct; integration evidence is recorded in the status report.

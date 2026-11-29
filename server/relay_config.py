@@ -30,7 +30,7 @@ def normalize(data, previous=None):
             raise ValueError('Unknown provider')
         p = {k: raw.get(k) for k in preset(raw['provider'])}
         p['inputModalities']=raw.get('inputModalities',['text'])
-        if not isinstance(p['inputModalities'],list) or not p['inputModalities'] or any(not isinstance(m,str) or m not in {'text','image','audio','file'} for m in p['inputModalities']):raise ValueError('Invalid provider input modalities')
+        if not isinstance(p['inputModalities'],list) or not p['inputModalities'] or any(not isinstance(m,str) or m not in {'text','image','audio','video','file'} for m in p['inputModalities']):raise ValueError('Invalid provider input modalities')
         p['inputModalities']=sorted(set(['text',*p['inputModalities']]))
         p['tokenLimitEnabled']=raw.get('tokenLimitEnabled',True)
         if type(p['tokenLimitEnabled']) is not bool:
@@ -84,6 +84,9 @@ def endpoint(p):
 
 def build(p,messages,modalities=None):
     messages=multimodal.messages(messages)
+    if p.get('_localHosting'):
+        if multimodal.binary(messages):raise ValueError('This Lighter model accepts text input only')
+        messages=[{**message,'content':multimodal.text(message['content'])} for message in messages]
     if modalities is not None and modalities not in (['text'],['text','image'],['text','audio']):raise ValueError('Use text, text+image or text+audio response modalities')
     if p['protocol']=='eden-v2' and (multimodal.binary(messages) or modalities not in (None,['text'])):raise ValueError('Eden v2 text chat does not support multimodal input/output. Choose the OpenAI-compatible Eden v3 protocol or another multimodal provider/model.')
     if not p['apiKey'] and p['provider']!='litellm':

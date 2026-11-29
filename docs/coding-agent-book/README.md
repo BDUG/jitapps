@@ -1,5 +1,7 @@
 # Coding Agent How-to Book
 
+For a compact overview, read [the suite coding-agent protocol guide](../../codingagentlib/SUITEAGENT.md).
+
 A practical guide to running the suite coding agent, understanding every stage of
 its LLM exchange, and embedding the agent through the SDK. Examples describe this
 repository's implementation. No provider account is needed for the local examples.
@@ -655,3 +657,26 @@ with recorded envelopes before enabling effectful tools.
 When implementation and a shortened example differ, use the runtime's current
 advertised definitions and full schema. Keep these protocol layers separate when
 adding an integration or upgrading an existing one.
+
+## Browser response recovery in VS Code
+
+RabbitHole reads web-provider replies automatically. If the page layout prevents
+it from identifying a usable JSON answer, choose the answer/code block in the
+browser-content picker, review its full preview, and choose **Use this content as
+the model response**. You can open this picker immediately with **RabbitHole: Take
+Web Provider Response** during a submitted request. Select text in the browser and
+refresh the picker if the answer is mixed with other page content. Stop cancels
+both browser waiting and selection; choosing or refreshing never resends a prompt.
+
+For example, the chosen browser code block can contain:
+
+```json
+{"sessionId":"current-session","step":1,"status":"act","plan":"Inspect files","action":{"tool":"list_files","args":{"limit":100}}}
+```
+
+The native runtime validates the session/step and executes the action under the
+existing permissions. Its successful `list_files` observation is included in the
+next request; the next chosen reply may use `step: 2`, `status: "done"` and
+`action: null`. A preview is only model input, not evidence of tool execution.
+See the [runnable editor-host recovery fixture](../../codingagentlib/vscode/README.md#verify-browser-response-recovery)
+and the [SDK host callback](../../codingagentlib/README.md#howto).

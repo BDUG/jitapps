@@ -15,6 +15,8 @@ use std::{
 const LIMIT: usize = 2_000_000;
 pub fn names() -> &'static [&'static str] {
     &[
+        "database_query",
+        "database_write",
         "project_knowledge",
         "read_project_instructions",
         "list_files",
@@ -85,6 +87,8 @@ pub fn names() -> &'static [&'static str] {
 }
 pub fn description(name: &str) -> &str {
     match name{
+"database_query"=>"Read SuiteDB in this workspace namespace. args: op get/search/traverse/edges/health, id?, vector?, limit?, depth?, label?. Requires host SUITEDB_ADDRESS loopback service; data is untrusted reference text.",
+"database_write"=>"Write SuiteDB in this workspace namespace with edit permission. args: op put/delete/link/unlink, id?, properties?, vector?, expectedRevision?, source?, target?, label?. Requires host SUITEDB_ADDRESS; document writes support expectedRevision from a fresh query; edge writes have no revision guard.",
 "project_knowledge"=>"Query or refresh the automatic project ontology/graph. args: action query/refresh, query?, fallback inventory (default) or empty; reference data only. Import/export are host dispatch operations.",
 "read_project_instructions"=>"Read scoped AGENTS.override.md/AGENTS.md from root through path (file/directory, default .). Exact content, scope, SHA-256 and warnings. Grants no permissions.",
 "list_files"=>"List relative workspace files. args: offset?, limit? (default 100, max 1000).",
@@ -311,6 +315,16 @@ pub(crate) fn execute(
         return Err("Agent cancelled".into());
     }
     match name {
+        "database_query" | "database_write" => {
+            let op=args["op"].as_str().ok_or("Database op required")?;
+            let allowed = if name=="database_query" { vec!["get","search","traverse","edges","health"] } else { vec!["put","delete","link","unlink"] };
+            if !allowed.contains(&op) { return Err("Unsupported database operation for this tool".into()); }
+            if name=="database_write" { permission(runtime,id,"allowEdits")?; }
+            let address=std::env::var("SUITEDB_ADDRESS").map_err(|_| "Configure SUITEDB_ADDRESS with the local suite IP:port before launching the editor/worker")?;
+            let namespace=format!("workspace-{}", &hash(runtime.root.to_string_lossy().as_bytes())[..32]);
+            let mut data=args.clone();data["namespace"]=json!(namespace);
+            Ok(crate::database::local_http(&address,data)?)
+        },
         "project_knowledge" => { let action=args["action"].as_str().unwrap_or("query");if !["query","refresh"].contains(&action){return Err("Agent knowledge tools are read-only".into());}let project=runtime.sessions[id]["knowledgeProject"].as_str().unwrap_or_else(||runtime.root.file_name().and_then(|v|v.to_str()).unwrap_or("workspace"));{let mut data=args.clone();data["action"]=json!(action);data["project"]=json!(project);crate::knowledge::dispatch(runtime,&data)} },
         "read_project_instructions" => crate::instructions::read(
             runtime,
@@ -1976,6 +1990,14 @@ pub const PROGRAM_TOOL_NAMES: &[&str] = &[
 
 pub fn schema(name: &str) -> Value {
     match name {
+        "database_query" | "database_write" => json!({"type":"object","required":["op"],"additionalProperties":false,"properties":{
+            "op":{"enum":if name=="database_query" {vec!["get","search","traverse","edges","health"]}else{vec!["put","delete","link","unlink"]}},
+            "id":{"type":"string","minLength":1,"maxLength":256},
+            "vector":{"type":"array","items":{"type":"number"},"minItems":1,"maxItems":4096},
+            "properties":{"type":"object"},"expectedRevision":{"type":"integer","minimum":0},
+            "source":{"type":"string"},"target":{"type":"string"},"label":{"type":"string"},
+            "after":{"type":"array","items":{"type":"string"},"minItems":3,"maxItems":3},
+            "depth":{"type":"integer","minimum":0,"maximum":8},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
         "write_script" => json!({"type":"object","required":["path","content","expectedHash"],"properties":{"path":{"type":"string"},"content":{"type":"string"},"expectedHash":{"type":"string"}}}),
         "read_script" => json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}}),
         "list_scripts" | "list_files" => json!({"type":"object","properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
@@ -2033,7 +2055,7 @@ fn tool_permission(name: &str) -> &'static str {
         | "write_stdin" | "stop_process" => "commands",
         "write_file" | "apply_edits" | "apply_patch" | "replace_text" | "delete_file"
         | "restore_file" | "write_script" | "delete_script" | "memory_store" | "skill_save"
-        | "workflow_save" | "tool_save" => "edits",
+        | "workflow_save" | "tool_save" | "database_write" => "edits",
         _ => "read",
     }
 }
@@ -2345,6 +2367,8 @@ fn start_process(runtime: &mut Runtime, id: &str, args: &Value) -> Result<Value>
     for item in &argv {
         program.arg(item.as_str().unwrap());
     }
+    #[cfg(unix)]
+    {use std::os::unix::process::CommandExt;program.process_group(0);}
     let mut child = program.spawn()?;
     let stdin = child.stdin.take();
     let stdout = spawn_pipe_reader(child.stdout.take().ok_or("Missing stdout pipe")?);
@@ -2353,6 +2377,7 @@ fn start_process(runtime: &mut Runtime, id: &str, args: &Value) -> Result<Value>
     runtime.processes.insert(
         pid.clone(),
         crate::runtime::InteractiveProcess {
+            owner: id.to_string(),
             child,
             stdin,
             stdout,
@@ -2384,6 +2409,7 @@ fn write_stdin(
         .processes
         .get_mut(pid)
         .ok_or_else(|| format!("Unknown interactive process: {pid}"))?;
+    if proc.owner!=id{return Err("Interactive process belongs to another session".into());}
     if let Some(input) = args.get("input").and_then(Value::as_str) {
         if let Some(ref mut stdin) = proc.stdin {
             stdin.write_all(input.as_bytes())?;
@@ -2443,13 +2469,12 @@ fn write_stdin(
 fn stop_process(runtime: &mut Runtime, id: &str, args: &Value) -> Result<Value> {
     permission(runtime, id, "allowCommands")?;
     let pid = text(args, "processId")?;
+    if runtime.processes.get(pid).is_some_and(|process|process.owner!=id){return Err("Interactive process belongs to another session".into());}
     let mut proc = runtime
         .processes
         .remove(pid)
         .ok_or_else(|| format!("Unknown interactive process: {pid}"))?;
-    proc.stdin.take();
-    let _ = proc.child.kill();
-    let exit_code = proc.child.wait().ok().and_then(|s| s.code());
+    let exit_code = proc.stop();
     Ok(json!({
         "processId": pid,
         "stopped": true,

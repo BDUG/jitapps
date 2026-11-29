@@ -20,6 +20,7 @@ htmlcov/
 # Rust build output (keep Cargo.lock tracked)
 /codingagentlib/rust/target/
 /desktop-tauri/src-tauri/target/
+/tools/rabbithole-config/target/
 
 # Generated Tauri resources and sidecar executables
 /desktop-tauri/build-bin/

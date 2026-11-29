@@ -360,3 +360,234 @@ review/recovery and import/export paths. Consult the
 [current evidence](../../specs/APPS-STATUS-REPORT.md) for actual commands and
 coverage; browser checks, editor-host checks, live model quality and external
 protocol interoperability remain separate qualification steps.
+
+## SuiteDB vector and graph storage
+
+See the [SuiteDB integration guide](../../codingagentlib/DATABASE.md) for explicit service setup,
+SDK usage, app endpoint access, agent edit permissions and native VS Code worker
+configuration. Existing app document storage is not automatically migrated.
+
+For the local desktop/server profile, start the relay on `127.0.0.1` with a
+private configuration directory, then launch the native editor with
+`SUITEDB_ADDRESS=127.0.0.1:8000 code .`. HTTP JSON and MCP share the transactional
+store; vector embeddings come from the caller. Startup and operator checks reject
+unrelated or incomplete SQLite schemas before accepting the file. The guide
+includes a runnable launch command, backup procedure and real-editor smoke test.
+
+## Evidence review and per-tool approvals
+
+See [the feature cookbook](../../codingagentlib/FEATURES.md) for complete Node,
+Python and Rust integration choices. `LocalRuntime.run` now forwards independent
+judge options; Rust `CoreOptions.result_judge` reviews completion through a host
+callback. Reviewer errors fail closed by default, and repeated decision vetoes
+pause rather than execute an unapproved proposal.
+
+A deterministic Python approval example uses only a temporary workspace:
+
+```python
+import tempfile
+from codingagentlib import Runtime
+with tempfile.TemporaryDirectory() as workspace:
+    runtime = Runtime(workspace, remember_sessions=False,
+        tool_approval_config={'tools': {'write_file': {'approval_reviewer': 'paths'}}},
+        tool_reviewers={'paths': lambda request: request['args'].get('path') == 'approved.txt'})
+    try:
+        session = runtime.dispatch({'op': 'start', 'goal': 'Review paths', 'allowEdits': True})
+        denied = runtime.dispatch({'op': 'tool', 'session': session['id'], 'callId': 'denied',
+            'tool': 'write_file', 'args': {'path': 'blocked.txt', 'content': 'blocked', 'expectedHash': 'missing'}})
+        assert denied['ok'] is False
+        approved = runtime.dispatch({'op': 'tool', 'session': session['id'], 'callId': 'approved',
+            'tool': 'write_file', 'args': {'path': 'approved.txt', 'content': 'reviewed', 'expectedHash': 'missing'}})
+        assert approved['ok'] is True
+    finally:
+        runtime.close()
+```
+
+The reviewer only restricts paths: the session still needs edit permission and
+the current file revision. These receipts prove dispatch/approval behavior,
+not live-model quality. Native tool discovery now retains JSON Schema parameter
+types, and MCP forwards them instead of replacing arrays/integers with placeholders.
+
+## VS Code role-group execution
+
+Enable the group toggle, open the role drawer and save enabled roles, approved model
+IDs and budgets before starting a run. A group plan can request:
+
+```json
+{"tool":"spawn_agents","args":{"tasks":[{"id":"inspect","role":"architect","goal":"Inspect the implementation"},{"id":"implement","role":"implementer","goal":"Apply the reviewed change","dependsOn":["inspect"],"allowEdits":true}]}}
+```
+
+The host resolves roles and models; the task cannot choose an endpoint or raise
+permissions. Edits additionally require role and parent edit permission. Plan mode
+keeps every child read-only. Child sessions return native receipts and tagged progress
+without replacing the root session. Dependencies wait for successful completion;
+independent successes survive a sibling failure. Parent checks must be rerun after
+child edits. Concurrency applies to model requests, while native workspace operations
+remain serialized. See [limits and configuration](../../codingagentlib/vscode/README.md#bounded-role-groups).
+
+
+## Shared-server SuiteDB boundary
+
+For a shared service, use `DatabaseASGI` with a production ASGI server, verified
+TLS and a host OAuth verifier that returns exact namespace grants. The ordinary
+local suite endpoint remains unchanged. The boundary authorizes all members of
+an atomic batch before storage work; MCP remains query-only. In-flight writes may
+finish after disconnect, so inspect revisions before retrying. See the runnable
+host integration pattern and TLS smoke test in the
+[deployment guide](../../codingagentlib/DATABASE.md#authenticated-shared-server-deployment).
+
+For RFC 7662 issuers, `IntrospectionVerifier` supplies verified-HTTPS token
+introspection with host client credentials, strict issuer/audience/expiry checks
+and explicit scope grants. It is passed as `verify_token` to `DatabaseASGI`; see
+[the runnable configuration](../../codingagentlib/DATABASE.md#built-in-oauth-introspection-verifier).
+The TLS verification script covers the adapter against a disposable issuer fixture.
+
+
+VS Code completion judging is configured using `codingagent.judgeMode`
+(auto/off/complete/strict) and `codingagent.judgeModel`, or the higher-priority
+`codingagent.purposeModels.judge` provider. This gate can reject completion and
+request repair; the separate parallel reviewer does not substitute for it.
+For shared SuiteDB deployment without custom Python glue, use the
+[configuration-based ASGI factory](../../codingagentlib/DATABASE.md#configuration-based-host-factory).
+
+
+SuiteDB relationship properties can be inspected using `db.edges({source:'a'})` in
+JavaScript or `command('edges', ...)` in Python/Rust hosts. Pass `nextCursor` as
+`after` with the same filters to page live results. `unlink` removes one exact
+source/target/label edge without deleting documents; it requires database write
+and agent edit permission. Edge writes have no document-style revision guard.
+
+
+## Web chat models
+
+In VS Code User Settings, search `codingagent.webProvider` and add one or more predefined providers to **Codingagent: Web Provider**. For example, `["gemini", "claude"]` enables both. At each run or resume, RabbitHole automatically selects one enabled provider at random; a single enabled provider is used directly. The choice stays active for that run. An empty list uses the underlying transport/endpoint/model settings. Explicit role overrides remain independent. Configure Model Provider offers a checkbox picker for the primary web-provider list. Legacy single-string values remain readable; save the list to convert them. VS Code executes each model turn through a visible browser; enabling multiple providers does not broadcast requests. Saving settings never starts work.
+
+The coding-agent app tab and VS Code **Configure Model Provider** picker include
+ChatGPT, Gemini, Claude, Microsoft Copilot, Grok, Meta AI, Mistral Le Chat,
+DeepSeek, Kimi and Qwen by default. API/relay settings remain available.
+
+In VS Code, select a web provider and start a run. RabbitHole opens a visible
+Chrome/Edge or Playwright Chromium window for login only before the first request
+for each chat session/provider. No prompt is entered or sent in that window.
+Sign in if needed, then close the login tab/window to continue within the request
+timeout. RabbitHole opens a fresh request page in the same temporary context,
+fills and submits the complete request, and reads the new assistant reply. ChatGPT reply collection accepts assistant message and assistant turn containers, extracts the answer body without toolbar labels, and tolerates detached consent frames while the request page remains open.
+Later turns for that session/provider proceed automatically using the login cookies. The request window closes automatically
+after success, failure or cancellation; the next turn opens a fresh page. Providers
+that require login or site challenges still require completion in the provider
+window before the request timeout. No API key or request/reply copying is required.
+The suite coding tab uses the same automation through its same-localhost
+`/api/web-model` server bridge. The server host needs Node.js, the Playwright
+dependency installed in `codingagentlib/vscode`, and a graphical desktop. The
+standalone browser script calls this guarded HTTP route; it cannot access provider
+DOM directly. Stop cancels the owned browser request without resubmitting it.
+
+Install Chrome/Edge on the extension host, or run `npx playwright install chromium`
+from the installed RabbitHole extension directory. A graphical desktop on that
+host is required, including for SSH/remote extension hosts. The runtime dependency
+is bundled in the VSIX. Browser login state stays in temporary contexts isolated by chat session ID and provider
+until the extension closes; it is not saved or exported. Later model turns reuse
+the same isolated temporary context, including when the chat is resumed.
+Restarting the extension clears login state. Closing the browser manually causes
+the next request to launch it again with fresh temporary contexts. Stop closes the pending page and discards late replies.
+Request timeouts do not resend a prompt. Site DOM changes, account limits or
+unsupported response layouts may fail the request; live provider compatibility
+is separate from local browser-fixture verification.
+Sign-in, free usage limits, geographic availability and web search are controlled
+by the provider/account; the host does not force search or select a site's model.
+There is no cookie scraping, browser login automation or private API integration.
+The app still needs its local workspace runtime. Browser web mode requires
+mosaic to be off and bypasses relay handoff/collaboration; it uses direct whole replies
+rather than relay paging. Attachments appear as request data; upload originals
+on the provider site when needed. Imported replies follow normal agent parsing,
+identity/schema validation, tool permissions and action review. Cancellation
+discards late replies. Headless SDK users supply their own model callbacks.
+
+Example: in VS Code choose **Gemini · web (browser, no API key)** and request
+an SVG edit. Sign in in the first window if needed, then close it. RabbitHole submits the
+request and returns the reply with its original `sessionId` and numeric `step`.
+The native runtime validates that response before applying an allowed tool action.
+
+When automatic reply detection cannot identify an answer, VS Code opens a browser
+content picker after 15 seconds without a recognized answer or generation control,
+or at the automatic request deadline. You can also run **RabbitHole: Take Web
+Provider Response** from the Command Palette during a submitted request. Choose a
+code block, answer block, browser text selection, conversation block or visible
+page text. Review the preview and use its element to remember the result, or choose
+a direct browser click/screenshot selection. Direct selection applies the response
+and saves its element reference. **Refresh browser content** re-reads the page without
+resending;
+**Continue waiting automatically** dismisses the picker. Automatic completion closes
+the picker. Stop, closing the request page or disposing the extension cancels it.
+Keep the request page open while choosing; the automatic deadline does not close
+it during manual recovery. Oversized/truncated previews cannot be used: select a
+smaller block or highlight the required text in the browser and refresh. Selected
+text follows the same JSON parsing, session checks and tool permissions as an
+automatically collected reply. Generic page content is never used automatically.
+This picker is a VS Code host feature; the suite HTTP bridge retains its timeout.
+
+## Optional hosted input models
+
+Use the repository [configuration manager](../CONFIGMANAGER.md) to collect or
+restore suite/RabbitHole settings and API keys in one private ZIP. Browser origins
+and editor SecretStorage use explicit exchanges; imported settings never launch
+an agent, model or workflow. Follow the guide's overwrite, environment activation
+and private-storage instructions.
+
+The suite server `/relay/` page configures an explicit server-owned default plus optional
+text/image/audio/video/file overrides. Saving does not start inference; model start
+is separate. The VS Code Model Hosting view has been removed; configure the editor through its provider command or settings.
+Remote profiles/keys remain server-side. See the [server hosting guide](../../server/README.md#optional-lighter-hosting-and-input-model-selection)
+and [editor setup](../../codingagentlib/vscode/README.md#server-model-hosting).
+Managed Lighter hosts accept text; capable saved profiles may use local or remote
+services for other inputs. LFM3 CPU inference is verified with the pinned build in
+[Lighter PR #16](https://github.com/BDUG/Lighter/pull/16). The server guide includes
+the exact build revision and an opt-in real inference script. Video is a distinct
+handoff capability, not a generic file. Smoke requests establish execution, while
+model quality and throughput require separate evaluation.
+
+## Local relay and LFM3 startup
+
+From the checkout run `./localrelayinference.sh`, answer the optional backup question,
+and, if yes, give the ZIP filename. Leave the terminal open for the owned local relay
+and Hugging Face LFM3 CPU host. RabbitHole settings are adapted and verified through
+the current installed extension. See [the complete runnable guide and screenshots](../../LOCALRELAYINFERENCE.md)
+for limits, all parameters, backup/restore and a real short-prompt example. Standalone
+SDK hosts still supply a relay model callback; their tool permissions remain explicit.
+
+For local RabbitHole inference, the launcher defaults to 261632 input tokens:
+repository guidance and tool schemas can exceed 8192 tokens even for “hello”.
+A short startup probe verifies availability, not full editor context capacity.
+RabbitHole classifies the relay’s wrapped upstream HTTP status, so an HTTP 400
+input rejection is shown without automatic retries or raw provider error bodies.
+See [launcher limits and options](../../LOCALRELAYINFERENCE.md).
+
+Web browser automation dismisses recognized cookie-consent banners (accepting cookies), welcome dialogs and guest-chat entry controls across all ten editor providers. It also checks consent frames and delayed overlays while waiting for replies. Only visible named controls in recognized interstitials are eligible; conversation controls are excluded. Login, MFA and CAPTCHA still require the user. Local browser fixtures establish interaction behavior, not current live-site compatibility.
+
+For a same-localhost suite browser integration, load
+`codingagentlib/vscode/media/web-models.js`, then call
+`SuiteWebModels.browserRequest('gemini', [{role:'user', content:'Hello'}], signal,
+{sessionId:'my-chat'})`. The required session ID isolates temporary cookies by
+chat/provider; cancellation calls the host without retrying the prompt. The
+Python server uses `server/web_models.py` and the fixed Node-only
+`web-browser-bridge.cjs` entry point. Browser code never imports Playwright or
+accesses the provider DOM across origins.
+
+Before submitting, the browser waits briefly for composer hydration. If consent
+replaces the editor, it restores the full prompt before attempting submission.
+Qwen's first turn in a fresh context waits for its late cookie manager and reload;
+later turns reuse consent. Cancellation also interrupts browser startup and
+closes a browser that finishes launching after cancellation. No submitted prompt
+is automatically resent.
+
+The extension first chooses a new, stable assistant reply automatically. It offers
+result candidates in VS Code only when the reply is missing or cannot be parsed as
+the agent response. Choose a listed answer/code block, click **Select an element in
+the provider browser** to hover-highlight the live page, or use **Select an element
+from a screenshot** and click the result in that view. Direct selection applies the
+response and stores a unique CSS selector plus origin per provider in globalState
+`webResultElements`; future turns use the element automatically. **Remove saved result element** clears the hint.
+Configuration ZIP editor exchange includes this state. Missing, invalid or
+wrong-origin selectors fall back to built-in detection. Site layout changes may
+require choosing a new element. References inside frames or shadow roots are not
+saved; their content remains available for manual recovery.

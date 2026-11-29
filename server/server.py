@@ -24,6 +24,8 @@ from server import github_rst, projects, agent_state, presentation_render
 SLOTS=threading.BoundedSemaphore(3)
 class Handler(relay.Handler):
     def end_headers(self):
+        if self.path.startswith(('/api/database','/api/model-hosting')):
+            self.send_header('Cache-Control','no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'SAMEORIGIN')
         self.send_header('Referrer-Policy', 'same-origin')
@@ -34,6 +36,9 @@ class Handler(relay.Handler):
         if settings and (Path(self.translate_path(self.path)).resolve()==settings.path or Path(self.translate_path(self.path)).name.startswith('.server-settings-')):
             self.send_error(404);return None
         target=Path(self.translate_path(self.path)).resolve()
+        hosting=getattr(self.server,'model_hosting',None)
+        if hosting and (target == hosting.path or target.name.startswith('.model-hosting-')):
+            self.send_error(404);return None
         storage=getattr(self.server,'projects',None)
         if storage and target.is_relative_to(storage.root):
             self.send_error(404);return None
@@ -46,6 +51,9 @@ class Handler(relay.Handler):
             self.send_error(404);return None
 
         if any(p in {'.suite-agent','.suite-skills','.codingagentlib-rust','.suite-wormhole'} for p in Path(self.translate_path(self.path)).parts):
+            self.send_error(404);return None
+        database=getattr(self.server,'database',None)
+        if database and (str(target) in {str(database.path)+suffix for suffix in ('','-wal','-shm','-journal')} or (database.path.parent != ROOT and target.is_relative_to(database.path.parent))):
             self.send_error(404);return None
         catalog=getattr(self.server,'skill_catalog',None)
         if catalog and str(Path(self.translate_path(self.path)).resolve()) in {str(catalog.path.resolve())+suffix for suffix in ('','-wal','-shm','-journal')}:
@@ -68,6 +76,11 @@ class Handler(relay.Handler):
         mcp_http.send(self,200 if removed else 404,{})
 
     def do_GET(self):
+        if self.path=='/api/model-hosting':
+            from server.model_hosting_api import handle
+            handle(self);return
+        if self.path=='/api/database/mcp':
+            self.send_response(405);self.send_header('Allow','POST');self.end_headers();return
         if self.path=='/api/mcp':
             from server import mcp_http
             mcp_http.send(self,405,{'error':'Server-initiated MCP streams are not advertised; use POST'});return
@@ -126,6 +139,15 @@ class Handler(relay.Handler):
                 with settings.lock: settings.active_requests -= 1
 
     def _do_POST(self):
+        if self.path=='/api/web-model':
+            from server.web_models import handle
+            handle(self);return
+        if self.path=='/api/model-hosting':
+            from server.model_hosting_api import handle
+            handle(self);return
+        if self.path in {'/api/database','/api/database/mcp'}:
+            from server.database_api import handle
+            handle(self);return
         if self.path=='/api/presentix/render':
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Use the local suite origin to render a presentation'});return
             try:
@@ -306,6 +328,9 @@ def main(default_port=8000, shutdown_event=None):
     parser.add_argument('--skills-offline', action='store_true', help='Use bundled/cached skill index without remote refresh')
     parser.add_argument('--port', type=int, default=default_port)
     parser.add_argument('--bind', default='127.0.0.1')
+    parser.add_argument('--lighter-executable', help='Trusted absolute lighter-serve executable; local model launch is disabled when omitted')
+    parser.add_argument('--model-hosting-ready-timeout', type=int, default=300, help='Owned Lighter readiness deadline in seconds (1..1800)')
+    parser.add_argument('--model-hosting-config', help='Private local-model catalogue and input-route configuration file')
     parser.add_argument('--config', default=str(config_home/'architex-relay/providers.json'), help='Private AI provider configuration file')
     parser.add_argument('--search-config', default=str(config_home/'reportix/search.json'), help='Private Google search configuration file')
     parser.add_argument('--allow-origin', action='append', default=[], help='Exact trusted app origin permitted to use the AI relay; repeat as needed')
@@ -337,12 +362,18 @@ def main(default_port=8000, shutdown_event=None):
     except ValueError as error:
         parser.error(str(error))
     server = ThreadingHTTPServer((args.bind, args.port), lambda *a, **kw: Handler(*a, directory=str(ROOT), **kw))
+    from server.web_models import Bridge
+    server.web_models = Bridge()
     try:
         server.workflow_commands = workflow_commands.Commands(args.allow_workflow_command,args.workflow_cwd)
         agent_commands = args.agent_allow_command if args.agent_allow_command is not None else ([sys.executable] if not getattr(sys,'frozen',False) else [name for name in ('python3','python') if shutil.which(name)]) + [name for name in ('node','npm','git','sh') if shutil.which(name)]
         server.agent_runtime = agent_runtime.Runtime(None if args.disable_agent else args.agent_workspace, [] if args.disable_agent or args.agent_no_commands else agent_commands, tool_library=args.agent_tool_library,embedding_dir=args.agent_embedding_dir,navigation_dir=args.agent_navigation_dir or str(Path(__file__).with_name('code-navigation')),state_dir=None if args.disable_agent else agent_state.location(args.agent_workspace,args.config,args.agent_state_dir))
     except ValueError as error:
         parser.error(str(error))
+    from codingagentlib.python.database import Database
+    server.database = Database(Path(args.config).expanduser().parent/'database/suite.sqlite3')
+    server.agent_runtime.database = server.database
+    server.agent_runtime.private_paths.update({Path(str(server.database.path)+suffix) for suffix in ('','-wal','-shm','-journal')})
     server.projects = projects.Projects(args.projects_root or Path(args.config).expanduser().parent/'projects')
     server.agent_runtime.private_paths.add(server.projects.root)
     server.wormhole_share = wormhole_share.Sharing(Path(args.config).expanduser().parent/'.suite-wormhole')
@@ -351,6 +382,9 @@ def main(default_port=8000, shutdown_event=None):
     server.skill_catalog.start()
     server.allowed_origins = origins
     server.store = relay.relay_config.Store(args.config)
+    from server.model_hosting import Hosting
+    server.model_hosting = Hosting(args.model_hosting_config or Path(args.config).expanduser().parent/'model-hosting.json',server.store,executable=args.lighter_executable,ready_timeout=args.model_hosting_ready_timeout)
+    server.agent_runtime.private_paths.add(server.model_hosting.path)
     server.search_store = google_search.Store(args.search_config)
     server.agent_runtime.private_paths.update({server.store.path.resolve(),server.search_store.path.resolve(),server.skill_catalog.path.resolve(),image_provider.config_path(server).resolve()})
     default_commands = ([sys.executable] if not getattr(sys,'frozen',False) else [name for name in ('python3','python') if shutil.which(name)]) + [name for name in ('node','npm','git','sh') if shutil.which(name)]
@@ -369,6 +403,8 @@ def main(default_port=8000, shutdown_event=None):
     except KeyboardInterrupt:
         pass
     finally:
+        server.web_models.close()
+        server.model_hosting.close()
         server.wormhole_share.close()
         server.skill_catalog.close()
         server.agent_runtime.close()

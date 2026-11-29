@@ -67,7 +67,8 @@ pub fn build_decision_request(request: &Value, candidate: Option<&Value>) -> Val
     payload
 }
 
-pub fn normalize_decision(raw: Value) -> Result<Value> {
+pub fn normalize_decision(raw: Value) -> Result<Value> { normalize_with_approval(raw,false) }
+fn normalize_with_approval(raw: Value, require_approval: bool) -> Result<Value> {
     let value = if let Some(text) = raw.as_str() {
         serde_json::from_str::<Value>(text)?
     } else {
@@ -76,7 +77,7 @@ pub fn normalize_decision(raw: Value) -> Result<Value> {
     let obj = value
         .as_object()
         .ok_or("Decision model must return a JSON object")?;
-    let approve = obj.get("approve").and_then(Value::as_bool).unwrap_or(true);
+    let approve = obj.get("approve").and_then(Value::as_bool).unwrap_or(!require_approval);
     let stop = obj
         .get("stopRecommended")
         .and_then(Value::as_bool)
@@ -127,5 +128,5 @@ pub fn consult_decision_model(
 ) -> Result<Value> {
     let payload = build_decision_request(request, candidate);
     let raw = model(&payload, cancel)?;
-    normalize_decision(raw)
+    normalize_with_approval(raw,candidate.is_some())
 }

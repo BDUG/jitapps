@@ -329,3 +329,27 @@ def tool_use_to_react_model(tool_model):
             'usage': turn.get('usage'),
         })
     return model
+
+
+def bedrock_model(*, region='us-east-1', endpoint=None, model_id, request, api_key='', aws_headers=None, max_tokens=4096):
+    """Amazon Bedrock Runtime Converse API adapter."""
+    url = endpoint or f'https://bedrock-runtime.{region}.amazonaws.com/model/{model_id}/converse'
+    _validate_config(url, model_id, api_key, request)
+
+    def model(payload):
+        body = {
+            'system': [{'text': SYSTEM_PROMPT}],
+            'messages': [{'role': 'user', 'content': [{'text': json.dumps(payload)}]}],
+            'inferenceConfig': {'maxTokens': max_tokens},
+        }
+        headers = {'Content-Type': 'application/json', **(aws_headers or {})}
+        if api_key:
+            headers.setdefault('Authorization', 'Bearer ' + api_key)
+        result = request(url, body, headers)
+        blocks = ((result.get('output') or {}).get('message') or {}).get('content') or []
+        text = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict) and isinstance(b.get('text'), str))
+        if not text:
+            raise ValueError('Bedrock Runtime did not return structured response text')
+        return text
+
+    return model

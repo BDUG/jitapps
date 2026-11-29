@@ -7,6 +7,7 @@ import wave
 import urllib.parse
 
 IMAGE_TYPES={'image/png','image/jpeg','image/webp','image/gif'}
+VIDEO_TYPES={'video/mp4','video/webm'}
 AUDIO={'wav':'audio/wav','mp3':'audio/mpeg','ogg':'audio/ogg','pcm16':'audio/L16','flac':'audio/flac','aac':'audio/aac','opus':'audio/ogg'}
 
 def encoded(value):
@@ -40,6 +41,9 @@ def messages(value):
                 image=part['image_url'];inline(image.get('url'),IMAGE_TYPES)
                 if image.get('detail','auto') not in {'auto','low','high'}:raise ValueError('Invalid image detail')
                 parts.append({'type':kind,'image_url':dict(image)})
+            elif kind=='video_url' and set(part)=={'type','video_url'} and isinstance(part['video_url'],dict) and set(part['video_url'])=={'url'}:
+                inline(part['video_url']['url'],VIDEO_TYPES)
+                parts.append({'type':kind,'video_url':dict(part['video_url'])})
             elif kind=='input_audio' and set(part)=={'type','input_audio'} and isinstance(part['input_audio'],dict) and set(part['input_audio'])=={'data','format'}:
                 audio=part['input_audio']
                 if audio['format'] not in {'wav','mp3'}:raise ValueError('Audio input must be WAV or MP3')
@@ -48,7 +52,7 @@ def messages(value):
                 file=part['file'];inline(file['file_data'],{'application/pdf'})
                 if not isinstance(file['filename'],str) or not file['filename']:raise ValueError('PDF needs a file name')
                 parts.append({'type':kind,'file':{'filename':name(file['filename']),'file_data':file['file_data']}})
-            else:raise ValueError('Unsupported multimodal content part. Use text, inline PNG/JPEG/WebP/GIF, WAV/MP3 audio, or PDF.')
+            else:raise ValueError('Unsupported multimodal content part. Use text, inline PNG/JPEG/WebP/GIF, WAV/MP3 audio, inline MP4/WebM video, or PDF.')
         result.append({'role':message['role'],'content':parts})
     return result
 
@@ -60,6 +64,7 @@ def gemini_parts(content):
     for p in content:
         if p['type']=='text':result.append({'text':p['text']});continue
         if p['type']=='image_url':mime,data=inline(p['image_url']['url'])
+        elif p['type']=='video_url':mime,data=inline(p['video_url']['url'],VIDEO_TYPES)
         elif p['type']=='file':mime,data=inline(p['file']['file_data'])
         else:mime,data=AUDIO[p['input_audio']['format']],p['input_audio']['data']
         result.append({'inlineData':{'mimeType':mime,'data':data}})

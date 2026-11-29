@@ -29,7 +29,7 @@ function buildDecisionRequest(request, candidate = null) {
   return payload;
 }
 
-function normalizeDecision(raw) {
+function normalizeDecision(raw, requireApproval = false) {
   let value = raw;
   if (typeof value === 'string') {
     let text = value.trim();
@@ -44,7 +44,7 @@ function normalizeDecision(raw) {
     throw Error('Decision model must return a JSON object');
   }
   return {
-    approve: value.approve === undefined ? true : Boolean(value.approve),
+    approve: Object.hasOwn(value,'approve') ? value.approve === true : !requireApproval,
     stopRecommended: Boolean(value.stopRecommended),
     strategy: typeof value.strategy === 'string' ? value.strategy.trim() : '',
     focus: typeof value.focus === 'string' ? value.focus.trim() : '',
@@ -58,7 +58,7 @@ function normalizeDecision(raw) {
 async function consultDecisionModel(decisionModel, request, candidate = null, signal = undefined) {
   const payload = buildDecisionRequest(request, candidate);
   const raw = await decisionModel(payload, signal);
-  return normalizeDecision(raw);
+  return normalizeDecision(raw, candidate !== null);
 }
 
 module.exports = {

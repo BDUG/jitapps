@@ -3,6 +3,7 @@ import argparse
 import json
 import sys
 from . import Runtime
+from .python.runtime_tools import tool_definition
 
 
 class MCPService:
@@ -24,7 +25,7 @@ class MCPService:
         if method=='ping':return {}
         definitions=[dict(name='project_graph',description='Query, refresh or download this project knowledge graph/ontology',inputSchema=dict(type='object',properties=dict(project=dict(type='string'),action=dict(enum=['query','refresh','export','ontology','stats','history']),query=dict(type='string',maxLength=4000),nodeIds=dict(type='array',items=dict(type='string'),maxItems=12),hops=dict(type='integer',minimum=0,maximum=4),limit=dict(type='integer',minimum=1,maximum=50),direction=dict(enum=['in','out','both']),fallback=dict(enum=['inventory','empty']),relations=dict(type='array',items=dict(type='string'),maxItems=200)),additionalProperties=False)),dict(name='python_library',description='Read project-independent Python recipes and named targets; never executes',inputSchema=dict(type='object',properties=dict(action=dict(enum=['list','read','export']),id=dict(type='string'),kind=dict(enum=['tool','target'])),additionalProperties=False)),dict(name='skills',description='List local skills and their revisions',inputSchema=dict(type='object',properties=dict(query=dict(type='string')),additionalProperties=False))]
         for tool in self.runtime.health()['tools']:
-            definitions.append(dict(name=tool['name'],description=tool['description'],inputSchema=dict(type='object')))
+            definitions.append(dict(name=tool['name'],description=tool['description'],inputSchema=tool.get('parameters') or tool_definition(tool)['parameters']))
         if method=='tools/list':return dict(tools=definitions)
         if method!='tools/call':raise LookupError('Unknown JSON-RPC method')
         name=params.get('name');arguments=params.get('arguments',{})

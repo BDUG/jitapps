@@ -164,6 +164,59 @@ class ReactAgentTests(unittest.TestCase):
                 self.assertEqual(res['status'], 'complete')
                 self.assertEqual(res['summary'], 'Delegated and verified')
 
+    def test_result_judge_precheck_cache_and_retry_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / 'app.py').write_text('x = 1\n', encoding='utf-8')
+            judge_calls = []
+            events = []
+
+            def judge(jreq):
+                judge_calls.append(jreq)
+                if len(judge_calls) == 1:
+                    return {
+                        'verdict': 'revise',
+                        'score': 0.35,
+                        'summary': 'Missing explicit verification evidence in summary.',
+                        'issues': [{'severity': 'error', 'message': 'Summary lacks test details', 'suggestion': 'Mention read_file observation'}],
+                    }
+                return {
+                    'verdict': 'pass',
+                    'score': 0.95,
+                    'summary': 'Goal satisfied with observed evidence.',
+                    'criteria': [{'name': 'goal_alignment', 'passed': True}],
+                }
+
+            def model(req):
+                if req['step'] == 1:
+                    return {'sessionId': req['sessionId'], 'step': 1, 'status': 'act', 'plan': 'Read app.py', 'action': {'tool': 'read_file', 'args': {'path': 'app.py'}}}
+                if req.get('repairHint', {}).get('source') == 'result_judge':
+                    return {'sessionId': req['sessionId'], 'step': req['step'], 'status': 'done', 'plan': 'Incorporate judge feedback', 'action': None, 'outcome': 'complete', 'summary': 'Read app.py (verified x = 1)'}
+                return {'sessionId': req['sessionId'], 'step': req['step'], 'status': 'done', 'plan': 'Finish', 'action': None, 'outcome': 'complete', 'summary': 'Done'}
+
+            with ReactAgent(ws, result_judge=judge, judge_mode='complete') as agent:
+                res = agent.run('Inspect app.py', model, on_event=events.append)
+                self.assertEqual(res['status'], 'complete')
+                self.assertEqual(res['judgment']['verdict'], 'pass')
+                self.assertEqual(len(judge_calls), 2)
+                self.assertTrue(any(e['kind'] == 'judge_result' and e['judgment']['verdict'] == 'revise' for e in events))
+
+    def test_result_judge_retry_exhaustion_pauses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+
+            def always_fail_judge(_jreq):
+                return {'verdict': 'fail', 'score': 0.1, 'summary': 'Output does not meet bar.'}
+
+            def model(req):
+                return {'sessionId': req['sessionId'], 'step': req['step'], 'status': 'done', 'plan': 'Finish', 'action': None, 'outcome': 'complete', 'summary': f'Attempt {req["step"]}'}
+
+            with ReactAgent(ws, result_judge=always_fail_judge, max_judge_retries=1) as agent:
+                res = agent.run('Do task', model)
+                self.assertEqual(res['status'], 'paused')
+                self.assertEqual(res['reason'], 'judge_rejected')
+                self.assertEqual(res['judgment']['verdict'], 'fail')
+
 
 if __name__ == '__main__':
     unittest.main()

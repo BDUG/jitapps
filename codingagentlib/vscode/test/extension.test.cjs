@@ -1,21 +1,51 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),vm=require('node:vm'),{createRequire}=require('node:module');
 const root=path.resolve(__dirname,'..');
 test('VS Code command/panel host approves writes, runs native worker, exports ZIP, and reads settings',async t=>{
-const workspace=await fs.mkdtemp(path.join(os.tmpdir(),'vscode-host-')),frames=[],commands=new Map(),calls=[],secrets=new Map(),provider={endpoint:'http://127.0.0.1:3000/chat',model:'fake',transport:'openai',apiKey:'settings-api-key',executionMode:'build',allowEdits:true,allowCommands:false,allowedCommands:[process.execPath,'nonexistent-command-xyz'],maxSteps:4,requestTimeoutSeconds:10};let receive,approval=false,contentProvider,terminalChoice,largeProposal=false;const terminalDialogs=[],runDialogs=[];
+const workspace=await fs.mkdtemp(path.join(os.tmpdir(),'vscode-host-')),frames=[],commands=new Map(),calls=[],secrets=new Map(),provider={endpoint:'https://provider.example.test/chat',model:'fake',transport:'openai',apiKey:'settings-api-key',executionMode:'build',allowEdits:true,allowCommands:false,allowedCommands:[process.execPath,'nonexistent-command-xyz'],maxSteps:4,requestTimeoutSeconds:10};let receive,approval=false,contentProvider,terminalChoice,largeProposal=false;const terminalDialogs=[],runDialogs=[];
 const uri=file=>({scheme:'file',fsPath:file,toString:()=>file});const window={createOutputChannel:()=>({appendLine(){},dispose(){}}),createStatusBarItem:()=>({show(){},dispose(){}}),showWarningMessage:async(title,options,...buttons)=>{if(title==='Review terminal action before execution'){terminalDialogs.push({options,buttons});return terminalChoice;}if(title.startsWith('Reset '))return 'Reset';if(title.startsWith('Roll back '))return 'Rollback';if(title.includes('not in allowedCommands'))return 'Add and retry';if(title.startsWith('Start coding agent in '))runDialogs.push(options.detail);return approval?'Start run':undefined;},showInputBox:async options=>options.value||'ok',showErrorMessage:text=>calls.push({error:text}),showInformationMessage:async()=>{},showOpenDialog:async()=>[uri(path.join(workspace,'reference.txt'))],showSaveDialog:async options=>uri(path.join(workspace,options?.filters?.Markdown?'tasks.md':'result.zip')),showQuickPick:async(items,options)=>options?.canPickMany?[items[0]]:items[0],createWebviewPanel:()=>({webview:{cspSource:'https://extension.test',asWebviewUri:u=>u.fsPath,postMessage:m=>frames.push(m),onDidReceiveMessage:fn=>{receive=fn;return {dispose(){}};}},onDidDispose(){},reveal(){}})};
 window.showTextDocument=async document=>calls.push({preview:document});
 const vscode={window,workspace:{isTrusted:true,workspaceFolders:[{name:'Test',uri:uri(workspace)}],textDocuments:[],openTextDocument:async uri=>({uri,getText:()=>contentProvider.provideTextDocumentContent(uri)}),saveAll:async()=>true,getConfiguration:()=>({get:(key,fallback)=>provider[key]??fallback,update:async(k,v)=>provider[k]=v}),registerTextDocumentContentProvider:(_scheme,content)=>{contentProvider=content;return {dispose(){}};}},commands:{registerCommand:(name,fn)=>{commands.set(name,fn);return {dispose(){}};},executeCommand:async(...args)=>calls.push(args)},Uri:{file:uri,parse:value=>({scheme:'codingagent-snapshot',toString:()=>value}),joinPath:(base,...parts)=>uri(path.join(base.fsPath,...parts))},ViewColumn:{Beside:2},StatusBarAlignment:{Right:1},ConfigurationTarget:{Global:1}};
 const storage=new Map();const context={workspaceState:{get:(key,fallback)=>storage.get(key)??fallback,update:async(key,value)=>storage.set(key,value)},subscriptions:[],extensionUri:uri(root),asAbsolutePath:p=>path.join(root,p),secrets:{get:async k=>secrets.get(k),store:async(k,v)=>secrets.set(k,v),delete:async k=>secrets.delete(k)}};
-const workers=[],local=createRequire(path.join(root,'src/extension.cjs')),NativeWorker=local('./worker.cjs').Worker;class TrackedWorker extends NativeWorker{constructor(...args){super(...args);workers.push(this);}}const source=await fs.readFile(path.join(root,'src/extension.cjs'),'utf8'),module={exports:{}};vm.runInNewContext(source,{require:name=>name==='vscode'?vscode:name==='./worker.cjs'?{Worker:TrackedWorker}:local(name),module,exports:module.exports,process,AbortSignal,URL,console},{filename:'extension.cjs'});
+let webOptions;
+const workers=[],local=createRequire(path.join(root,'src/extension.cjs')),NativeWorker=local('./worker.cjs').Worker;class TrackedWebBrowser extends local('./web-browser.cjs').WebBrowser{constructor(options){super(options);webOptions=options;}}class TrackedWorker extends NativeWorker{constructor(...args){super(...args);workers.push(this);}}const source=await fs.readFile(path.join(root,'src/extension.cjs'),'utf8'),module={exports:{}};vm.runInNewContext(source,{require:name=>name==='vscode'?vscode:name==='./worker.cjs'?{Worker:TrackedWorker}:name==='./web-browser.cjs'?{WebBrowser:TrackedWebBrowser}:local(name),module,exports:module.exports,process,AbortSignal,URL,console},{filename:'extension.cjs'});
 await fs.writeFile(path.join(workspace,'reference.txt'),'explicit reference marker');
 vscode.languages={getDiagnostics:()=>[[uri(path.join(workspace,'reference.txt')),[{message:'Current editor diagnostic',severity:1,range:{start:{line:0,character:1},end:{line:0,character:2}}}]]]};
 const previous=global.fetch;global.fetch=async(_url,options)=>{assert.equal(options.headers.Authorization,'Bearer settings-api-key');const request=JSON.parse(JSON.parse(options.body).messages[1].content);if(request.goal.startsWith('Inspect paged mention')){const refs=request.events.filter(e=>e.kind==='user'&&e.value?.status==='reference_files').flatMap(e=>e.value.attachments||[]),paged=refs.filter(a=>a.path==='large.txt');if(request.goal.includes('#page=2')){assert.equal(paged.length,1);assert.equal(paged[0].page,1);assert.equal(paged[0].content,'B'.repeat(12000));assert.equal(paged[0].totalPages,3);}else{assert.equal(paged.length,0);assert.match(request.goal,/Could not attach/);}return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({sessionId:request.sessionId,step:request.step,status:'done',plan:'Inspected reference',summary:'Reference checked without edits',action:null})},finish_reason:'stop'}]}));}if(request.goal==='Run unallowlisted sh'){const observed=request.events.some(e=>e.kind==='observation');return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({sessionId:request.sessionId,step:request.step,status:observed?'done':'act',plan:'Run sh',summary:'Sh ran',action:observed?null:{tool:'run_command',args:{command:'sh',args:['-c','echo allowlist-ok']}}})},finish_reason:'stop'}]}));}
 if(request.goal==='Generate retained output'){const observed=request.events.some(e=>e.kind==='observation');return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({sessionId:request.sessionId,step:request.step,status:observed?'done':'act',plan:'Generate one output',summary:'Output retained',action:observed?null:{tool:'run_command',args:{command:process.execPath,args:['-e',"process.stdout.write('host output marker')"+(largeProposal?';/*'+'x'.repeat(6500)+'*/':'')]}}})},finish_reason:'stop'}],usage:{prompt_tokens:1,completion_tokens:1}}));}assert.equal(request.ideContext.diagnostics[0].path,'reference.txt');assert.equal(request.ideContext.diagnostics[0].message,'Current editor diagnostic');const observed=request.events.some(e=>e.kind==='observation');return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({sessionId:request.sessionId,step:request.step,status:observed?'done':'act',plan:'Write requested file',tasks:[{id:'write',title:'Write greeting',status:observed?'done':'in_progress'}],summary:'Written',action:observed?null:{tool:'write_file',args:{path:'hello.txt',content:'VS Code native run',expectedHash:'missing'}}})},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15}}));};
 t.after(async()=>{global.fetch=previous;await module.exports.deactivate();await fs.rm(workspace,{recursive:true,force:true});});
 module.exports.activate(context);await commands.get('codingagent.open')();receive({command:'ready'});
-assert.equal(commands.size,8);
+assert.equal(commands.size,12);
+assert.ok(commands.has('codingagent.attachFile'));
+assert.ok(commands.has('codingagent.attachSelection'));
+assert.equal(typeof webOptions.selectResponse,'function');
+const expectedWebResponse={sessionId:'result-picking-session',step:4,responseSchema:{type:'object',required:['sessionId','step','status','plan','action'],properties:{sessionId:{const:'result-picking-session'},step:{const:4},status:{enum:['act','ask','done']},plan:{type:'string'},action:{type:['object','null']},summary:{type:'string'}}}},validWebResponse=JSON.stringify({sessionId:'result-picking-session',step:4,status:'done',plan:'Summarize observed results',action:null,summary:'Finished'});
+assert.equal(webOptions.acceptAutomaticResponse(validWebResponse,expectedWebResponse).valid,true);
+assert.equal(webOptions.acceptAutomaticResponse(JSON.stringify({...expectedWebResponse,sessionId:'stale-session',status:'done',plan:'Summarize',action:null,summary:'Finished'}),expectedWebResponse).valid,false);
+assert.equal(webOptions.acceptAutomaticResponse('Response header\n'+validWebResponse,expectedWebResponse).valid,false);
+assert.ok(commands.has('codingagent.takeWebResponse'));
+await commands.get('codingagent.takeWebResponse')();
+assert.ok(frames.some(frame=>frame.text==='Enable Review response in the panel before opening web response selection.'));
+assert.ok(!commands.has('codingagent.models'));
+const manifest=require('../package.json');
+assert.ok(!manifest.contributes.views.codingagentModels);
+assert.ok(!manifest.contributes.viewsContainers.activitybar.some(v=>v.id==='codingagentModels'));
+assert.ok(!manifest.contributes.configuration.properties['codingagent.modelHosting.serverUrl']);
 assert.ok(commands.has('codingagent.compressContext'));
+assert.ok(commands.has('codingagent.reviewChanges'));
 await commands.get('codingagent.settings')();
+const previousPicker=window.showQuickPick;
+window.showQuickPick=async(items,options)=>options?.title==='RabbitHole · Enabled web providers'?items.slice(0,2):previousPicker(items,options);
+await commands.get('codingagent.provider')();
+assert.deepEqual(Array.from(provider.webProvider),['chatgpt','gemini']);
+assert.equal(provider.transport,'openai');
+provider.webProvider=[];
+window.showQuickPick=previousPicker;
+receive({command:'setSessionModelProvider',providerId:'web:gemini'});
+await waitFor(()=>frames.filter(f=>f.kind==='state').at(-1).selectedModelProviderId==='web:gemini');
+assert.equal(storage.get('session-model-routes:'+workspace).pending,'web:gemini');
+receive({command:'setSessionModelProvider',providerId:'default'});
+await waitFor(()=>frames.filter(f=>f.kind==='state').at(-1).selectedModelProviderId==='default');
+
 assert.ok(calls.some(c=>Array.isArray(c)&&c[0]==='workbench.action.openSettings'&&c[1]==='codingagent'));
 
 // Attach a file via the chat attachFile message, run, and verify attachments clear per run.
@@ -40,6 +70,10 @@ receive({command:'saveDraft',workspaceKey,text:'Unsent follow-up'});
 const savedUntil=Date.now()+2000;while(storage.get('native-drafts')?.[workspaceKey]!=='Unsent follow-up'){if(Date.now()>savedUntil)throw Error('Draft did not persist');await new Promise(r=>setTimeout(r,10));}
 receive({command:'ready'});await new Promise(r=>setTimeout(r,10));
 assert.equal(frames.filter(f=>f.kind==='state').at(-1).savedDrafts[workspaceKey],'Unsent follow-up');
+receive({command:'setWebResponseReview',enabled:true});await new Promise(r=>setTimeout(r,10));
+assert.equal(frames.filter(f=>f.kind==='state').at(-1).webResponseReview,true);
+receive({command:'setWebResponseReview',enabled:false});await new Promise(r=>setTimeout(r,10));
+assert.equal(frames.filter(f=>f.kind==='state').at(-1).webResponseReview,false);
 
 // Per-action terminal review and preview.
 provider.commandReview='per-action';provider.maxRunSeconds=30;
@@ -137,4 +171,42 @@ receive({command:'run',goal:'/snapshots'});
 await waitFor(()=>frames.some(f=>f.kind==='info'&&String(f.text).includes('Saved snapshots:'))&&!frames.filter(f=>f.kind==='state').at(-1).preparing);
 receive({command:'run',goal:'/new'});
 await waitFor(()=>frames.filter(f=>f.kind==='state').at(-1).session===''&&!frames.filter(f=>f.kind==='state').at(-1).preparing);
+// The real settings reader must forward the completion judge, including explicit off.
+let judgeCalls=0;
+const routedFetch=global.fetch;
+global.fetch=async(url,options)=>{
+ const body=JSON.parse(options.body);
+ if(body.model==='configured-judge'){
+  judgeCalls++;
+  return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({verdict:'revise',score:0,
+   summary:'Missing required evidence',criteria:[{name:'evidence',passed:false,detail:'Not demonstrated'}],issues:[],repairInstructions:'Provide evidence'})}}]}));
+ }
+ return routedFetch(url,options);
+};
+provider.judgeMode='complete';provider.judgeModel={model:'configured-judge'};
+receive({command:'run',goal:'Inspect paged mention @file:large.txt#page=2',executionMode:'plan'});
+await waitFor(()=>frames.some(f=>f.kind==='status'&&f.text==='paused · judge_rejected')&&!frames.filter(f=>f.kind==='state').at(-1).preparing);
+assert.ok(judgeCalls>=1);
+const callsBeforeOff=judgeCalls,completeBeforeOff=frames.filter(f=>f.kind==='status'&&f.text==='complete').length;
+provider.judgeMode='off';
+receive({command:'run',goal:'Inspect paged mention @file:large.txt#page=2',executionMode:'plan'});
+await waitFor(()=>frames.filter(f=>f.kind==='status'&&f.text==='complete').length>completeBeforeOff&&!frames.filter(f=>f.kind==='state').at(-1).preparing);
+assert.equal(judgeCalls,callsBeforeOff);
+
+// Session provider changes persist without rewriting global model settings and reload with the saved session.
+const pinnedSession=frames.filter(f=>f.kind==='state').at(-1).session,configuredTransport=provider.transport;
+receive({command:'setSessionModelProvider',providerId:'web:gemini'});
+await waitFor(()=>frames.filter(f=>f.kind==='state').at(-1).selectedModelProviderId==='web:gemini');
+assert.equal(provider.transport,configuredTransport);
+assert.equal(storage.get('session-model-routes:'+workspace).sessions[pinnedSession],'web:gemini');
+receive({command:'selectSession',id:pinnedSession});
+await waitFor(()=>frames.filter(f=>f.kind==='state').at(-1).selectedModelProviderId==='web:gemini'&&!frames.filter(f=>f.kind==='state').at(-1).preparing);
+const stableSessionState=frames.filter(f=>f.kind==='state').at(-1),priorErrors=frames.filter(f=>f.kind==='error').length;
+receive({command:'selectSession',id:'missing-session-do-not-switch'});
+await waitFor(()=>frames.filter(f=>f.kind==='error').length>priorErrors&&!frames.filter(f=>f.kind==='state').at(-1).sessionLoading);
+const afterMissing=frames.filter(f=>f.kind==='state').at(-1);
+assert.equal(afterMissing.session,stableSessionState.session);
+assert.equal(afterMissing.selectedModelProviderId,stableSessionState.selectedModelProviderId);
+assert.equal(afterMissing.sessionStatus,stableSessionState.sessionStatus);
+
 });

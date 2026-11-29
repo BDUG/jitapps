@@ -178,3 +178,35 @@ class CodeActAgent:
             return {'status': 'paused', 'reason': 'step_budget', 'sessionId': sid, 'steps': max_steps, 'history': history}
         finally:
             repl.close()
+
+
+class GrpcCodeModeTransport:
+    """gRPC transport adapter for Code Mode host connections."""
+
+    def __init__(self, target, *, channel=None, method='/codingagent.CodeMode/Execute'):
+        self.target = target
+        self.method = method
+        self._owns_channel = channel is None
+        if channel is not None:
+            self.channel = channel
+        else:
+            import grpc  # optional host dependency
+            self.channel = grpc.insecure_channel(target)
+        self._rpc = self.channel.unary_unary(
+            self.method,
+            request_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode('utf-8'),
+            response_deserializer=lambda b: json.loads(b.decode('utf-8')),
+        )
+
+    def execute(self, code, *, session_id=None, cwd=None):
+        return self._rpc({'code': code, 'sessionId': session_id, 'cwd': cwd})
+
+    def close(self):
+        if self._owns_channel and hasattr(self.channel, 'close'):
+            self.channel.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()

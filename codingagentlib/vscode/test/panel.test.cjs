@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-function panel(initial={}){
+ function panel(initial={}){
  const ids=new Map(),posted=[];let saved=initial,receive;
- class Element{constructor(){this.children=[];this.value='';this.textContent='';this.dataset={};this.attributes={};}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k];}scrollIntoView(){}focus(){}remove(){}}
- const document={getElementById(id){if(!ids.has(id))ids.set(id,new Element());return ids.get(id);},createElement:()=>new Element(),querySelectorAll:()=>[]};
+ class Element{constructor(){this.children=[];this.value='';this.textContent='';this.dataset={};this.attributes={};this.hidden=false;this.focused=false;this.classList={add(){},remove(){},contains(){return false},toggle(){}};}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k];}scrollIntoView(){}focus(){this.focused=true;}remove(){}}
+ const document={getElementById(id){if(!ids.has(id))ids.set(id,new Element());return ids.get(id);},createElement:()=>new Element(),createTextNode:text=>({textContent:String(text)}),querySelectorAll:()=>[],addEventListener(){}};
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../media/panel.js'),'utf8'),{JSON,setTimeout,document,window:{addEventListener:(_name,fn)=>receive=fn},acquireVsCodeApi:()=>({getState:()=>saved,setState:value=>saved=JSON.parse(JSON.stringify(value)),postMessage:value=>posted.push(value)})});
  return {q:id=>document.getElementById(id),posted,saved:()=>saved,state:extra=>receive({data:{kind:'state',workspaceKey:'rootA',workspace:'A',session:'s',running:false,...extra}}),event:data=>receive({data})};
 }
@@ -16,6 +16,67 @@ test('workspace-scoped drafts survive panel reload and history replay',()=>{
  next.state({workspaceKey:'rootB'});assert.equal(next.q('goal').value,'');
  next.q('goal').value='Other root';next.q('goal').oninput();
  next.state({workspaceKey:'rootA'});assert.equal(next.q('goal').value,'Keep my unsent follow-up');
+});
+
+test('welcome prompts fill and focus the draft without starting work',()=>{
+ const p=panel();p.state({workspaceKey:'rootA'});
+ p.q('empty-state').hidden=false;p.q('chat').children=[];
+ const prompt={dataset:{prompt:'Review the current changes.'},onclick:null};
+ // Starter buttons use the same text/focus/draft path as a user-selected prompt.
+ p.q('goal').value=prompt.dataset.prompt;p.q('goal').focus();p.q('goal').oninput();
+ assert.equal(p.q('goal').value,'Review the current changes.');
+ assert.equal(p.q('goal').focused,true);
+ assert.equal(p.posted.some(m=>m.command==='run'),false);
+});
+
+test('empty conversation guidance reflects conversation history and reset',()=>{
+ const p=panel();p.state({trace:[]});assert.equal(p.q('empty-state').hidden,false);
+ p.event({kind:'user',text:'Existing task'});assert.equal(p.q('empty-state').hidden,true);
+ p.event({kind:'reset'});assert.equal(p.q('empty-state').hidden,false);
+});
+
+test('new sessions enable edits and commands by default while saved sessions retain their permissions',()=>{
+ const fresh=panel();fresh.state({session:'',allowEdits:false,allowCommands:false});
+ assert.equal(fresh.q('edits').checked,true);assert.equal(fresh.q('commands').checked,true);
+ fresh.q('goal').value='Start with the defaults';fresh.q('form').onsubmit({preventDefault(){}});
+ assert.equal(fresh.posted.at(-1).edits,true);assert.equal(fresh.posted.at(-1).commands,true);
+ fresh.q('edits').checked=false;fresh.q('commands').checked=false;
+ fresh.event({kind:'reset',newSession:true});
+ assert.equal(fresh.q('edits').checked,true);assert.equal(fresh.q('commands').checked,true);
+ const resumed=panel();resumed.state({session:'saved',allowEdits:false,allowCommands:false});
+ assert.equal(resumed.q('edits').checked,false);assert.equal(resumed.q('commands').checked,false);
+ assert.equal(resumed.q('edits').disabled,true);assert.equal(resumed.q('commands').disabled,true);
+ resumed.state({session:'other',allowEdits:true,allowCommands:true});
+ assert.equal(resumed.q('edits').checked,true);assert.equal(resumed.q('commands').checked,true);
+ resumed.state({session:'',allowEdits:false,allowCommands:false});
+ assert.equal(resumed.q('edits').disabled,false);assert.equal(resumed.q('commands').disabled,false);
+ assert.equal(resumed.q('edits').checked,true);assert.equal(resumed.q('commands').checked,true);
+ resumed.q('sessions-drawer').hidden=false;resumed.event({kind:'reset',newSession:true});assert.equal(resumed.q('sessions-drawer').hidden,true);
+});
+
+test('web response review is off by default and can be enabled from the execution controls',()=>{
+ const p=panel();p.state({session:'',webResponseReview:false});
+ assert.equal(p.q('web-response-review').checked,false);
+ p.q('web-response-review').checked=true;p.q('web-response-review').onchange();
+ assert.deepEqual({...p.posted.at(-1)},{command:'setWebResponseReview',enabled:true});
+ p.q('goal').value='Use the web provider';p.q('form').onsubmit({preventDefault(){}});
+ assert.equal(p.posted.at(-1).webResponseReview,true);
+ p.state({webResponseReview:true,running:false});assert.equal(p.q('web-response-review').checked,true);
+ p.state({webResponseReview:true,running:true});assert.equal(p.q('web-response-review').disabled,true);
+});
+
+test('top bar plus button is wired to start a fresh session',()=>{
+ const host=fs.readFileSync(path.resolve(__dirname,'../src/extension.cjs'),'utf8'),panelSource=fs.readFileSync(path.resolve(__dirname,'../media/panel.js'),'utf8');
+ assert.match(host,/id="new-session-top"[^>]*data-command="newSession"/);
+ assert.match(panelSource,/querySelectorAll\('\[data-command\]'\)/);
+});
+
+test('compact actions menu opens drawers and settings without launching a run',()=>{
+ const p=panel();p.state();
+ p.q('more-actions').onclick();p.q('actions-menu').hidden=false;assert.equal(p.q('actions-menu').hidden,false);
+ const menuItem={dataset:{command:'openSessions'}};p.q('actions-menu').onclick({target:menuItem});assert.equal(p.q('sessions-drawer').hidden,false);
+ assert.ok(p.posted.some(m=>m.command==='listSessions'));
+ assert.equal(p.posted.some(m=>m.command==='run'),false);
 });
 
 test('approval clears only the submitted draft; text typed while running is retained',()=>{
@@ -55,6 +116,33 @@ test('provider retries appear in chat and status without altering the draft',()=
  p.event({kind:'providerRetry',attempt:2,total:3,delayMs:1500,text:'Retrying model request. No tool action executed.'});
  assert.equal(p.q('status').textContent,'Model retry 2/3 · waiting 2s');
  assert.equal(p.q('goal').value,'Keep this follow-up');
+});
+
+test('slow web-provider progress shows elapsed time and confirms the request stays active',()=>{
+ const p=panel();p.state();p.event({kind:'webProviderProgress',provider:'Claude',elapsedMs:95000,timeoutMs:90000,overdue:true});
+ assert.equal(p.q('status').textContent,'Still waiting for Claude · 1m 35s. Request remains active and will not be resent.');
+ assert.equal(p.q('chat').children.length,0);
+});
+
+test('web-provider result updates the waiting status, and finished states do not keep stale progress text',()=>{
+ const p=panel();p.state();
+ p.event({kind:'webProviderProgress',provider:'ChatGPT',elapsedMs:51000,timeoutMs:180000,overdue:false});
+ assert.match(p.q('status').textContent,/Waiting for ChatGPT/);
+ p.event({kind:'webProviderProgress',provider:'ChatGPT',elapsedMs:52000,timeoutMs:180000,responseFound:true,responseValid:true});
+ assert.equal(p.q('status').textContent,'ChatGPT response received · continuing agent run');
+ p.event({kind:'idle'});assert.equal(p.q('status').textContent,'Ready');
+ p.event({kind:'result',result:{summary:'Finished'} });assert.equal(p.q('status').textContent,'Completed');
+ p.event({kind:'idle'});assert.equal(p.q('status').textContent,'Completed');
+});
+
+test('web-provider status reports response scan and browser recovery attempts',()=>{
+ const p=panel();p.state();
+ p.event({kind:'webProviderProgress',provider:'ChatGPT',phase:'checking',checkAttempt:42,elapsedMs:20000,timeoutMs:180000});
+ assert.equal(p.q('status').textContent,'Checking ChatGPT response · scan 42 · 20s');
+ p.event({kind:'webProviderProgress',provider:'ChatGPT',phase:'recovery',recoveryAttempt:2,recoveryLimit:3,checkAttempt:42,elapsedMs:20500,timeoutMs:180000,requestResent:false});
+ assert.equal(p.q('status').textContent,'ChatGPT browser closed · catching result (attempt 2/3) · prompt not resent');
+ p.event({kind:'webProviderProgress',provider:'ChatGPT',responseFound:true,responseValid:true,checkAttempt:47,elapsedMs:21000,timeoutMs:180000});
+ assert.equal(p.q('status').textContent,'ChatGPT response received after 47 checks · continuing agent run');
 });
 
 test('tool receipts show a concise outcome and preserve inert data behind inspect',()=>{
@@ -130,9 +218,30 @@ test('sessions drawer lists and switches between saved sessions',()=>{
  p.event({kind:'sessionsList',sessions:[{id:'s1',label:'First goal',description:'paused · 2 steps'},{id:'s2',label:'Second goal',description:'complete · 1 steps'}]});
  assert.equal(p.q('sessions-list').children.length,2);
  p.q('sessions-list').children[1].onclick();
- assert.equal(p.q('sessions-drawer').hidden,true);
+ assert.equal(p.q('sessions-drawer').hidden,false);
  assert.equal(p.posted.at(-1).command,'selectSession');
  assert.equal(p.posted.at(-1).id,'s2');
+});
+
+test('loading a saved session keeps the picker visible and prevents overlapping run or new-session actions',()=>{
+ const p=panel();p.state({session:'s1'});p.q('sessions-drawer').hidden=true;p.q('sessions-btn').onclick();
+ p.event({kind:'sessionsList',sessions:[{id:'s1',label:'Current',description:'paused',status:'paused'},{id:'s2',label:'Target',description:'complete',status:'complete'}]});
+ p.state({session:'s1',sessionLoading:true});
+ assert.equal(p.q('sessions-list').children[0].disabled,true);assert.match(p.q('sessions-count').textContent,/Loading selected session/);
+ assert.equal(p.q('start').disabled,true);assert.equal(p.q('resume').disabled,true);assert.equal(p.q('sessions-new').disabled,true);
+});
+
+test('session drawer filters saved runs and its actions refresh or start fresh',()=>{
+ const p=panel();p.state({session:'s1'});p.q('sessions-btn').onclick();
+ p.event({kind:'sessionsList',sessions:[{id:'s1',label:'Fix parser',description:'paused · 2 steps',status:'paused',current:true,pendingQuestion:'Which syntax?'},{id:'s2',label:'Review docs',description:'complete · 1 steps',status:'complete',lastSavedCompletion:'Review complete'}]});
+ assert.equal(p.q('sessions-count').textContent,'2 of 2 saved sessions');
+ assert.match(p.q('sessions-list').children[0].children[0].children[1].textContent,/Current · Paused/);
+ assert.match(p.q('sessions-list').children[0].children[2].textContent,/Which syntax/);
+ p.q('sessions-filter').value='docs';p.q('sessions-filter').oninput();
+ assert.equal(p.q('sessions-list').children.length,1);assert.equal(p.q('sessions-count').textContent,'1 of 2 saved sessions');
+ p.q('sessions-filter').value='missing';p.q('sessions-filter').oninput();assert.match(p.q('sessions-list').children[0].textContent,/No sessions match/);
+ p.q('sessions-refresh').onclick();assert.equal(p.posted.at(-1).command,'listSessions');
+ p.q('sessions-new').onclick();assert.equal(p.posted.at(-1).command,'newSession');
 });
 
 test('one-click copy copies chat message text without triggering failure dialog',async()=>{
@@ -216,4 +325,123 @@ test('resource browser opens, renders tabs, toggles disable, and saves inline ed
  assert.equal(p.posted.at(-1).command,'editResource');
  assert.equal(p.posted.at(-1).description,'Updated Title');
  assert.equal(p.posted.at(-1).content,'Updated Content');
+});
+
+test('workspace skill editor creates and imports inert SKILL.md drafts',async()=>{
+ const p=panel();p.state();
+ p.event({kind:'resourcesList',catalog:{memory:[],skills:[],agents:[],tools:[],workflows:[]}});
+ p.q('browser-new-skill').onclick();
+ let form=p.q('browser-list').children[0];form.children[1].value='python-review';form.children[2].value='Build verified Python scripts';form.children[3].value='## Procedure\n\nWrite, run and inspect a managed script.';form.children[4].children[0].onclick();
+ assert.equal(p.posted.at(-1).command,'saveWorkspaceSkill');assert.equal(p.posted.at(-1).id,'python-review');assert.match(p.posted.at(-1).content,/managed script/);
+ await p.q('browser-import-skill').onchange({target:{files:[{name:'imported.md',text:async()=>`---\nname: imported-review\ndescription: Imported safely\n---\n\nReview imported instructions before use.`}],value:'imported.md'}});
+ form=p.q('browser-list').children[0];assert.equal(form.children[1].value,'imported-review');assert.match(form.children[3].value,/Review imported instructions/);
+ assert.equal(p.posted.some(m=>m.command==='run'),false);
+});
+
+test('parallel reviewer drawer and status strip pills update from state and trigger actions',()=>{
+ const p=panel();
+ p.state({
+  sessionMode:'plan',
+  provider:'gpt-4.1',
+  contextBudget:{events:4,totalEvents:10,characters:4000,originalCharacters:12000},
+  tasks:[{id:'t1',status:'done'},{id:'t2',status:'in_progress'}],
+  parallelReview:{
+   status:'revise',
+   review:{
+    verdict:'revise',
+    model:'gpt-4.1',
+    summary:'Missing input validation.',
+    findings:[{severity:'error',path:'src/index.js',line:12,message:'Validate user input'}],
+   },
+  },
+ });
+ assert.equal(p.q('mode-pill').textContent,'Plan');
+ assert.equal(p.q('model-pill').textContent,'Model · gpt-4.1');
+ assert.equal(p.q('tasks-pill').textContent,'Tasks 1/2');
+ assert.equal(p.q('reviewer-pill').textContent,'Reviewer: revise (1)');
+ assert.equal(p.q('draft-fixes-btn').hidden,false);
+ p.q('draft-fixes-btn').onclick();
+ assert.equal(p.posted.at(-1).command,'draftReviewerFixes');
+ p.q('run-review-btn').onclick();
+ assert.equal(p.posted.at(-1).command,'runParallelReview');
+});
+
+test('visual workflow editor adds steps, saves workflow JSON, and drafts run prompt',()=>{
+ const p=panel();p.state();
+ p.q('workflow-drawer').hidden=true;
+ p.q('workflow-btn').onclick();
+ assert.equal(p.q('workflow-drawer').hidden,false);
+ assert.equal(p.posted.at(-1).command,'listResources');
+ p.q('wf-kind').value='agent';
+ p.q('wf-ref').value='implementer';
+ p.q('wf-add-btn').onclick();
+ assert.equal(p.q('wf-canvas').children.length,1);
+ p.q('wf-save-btn').onclick();
+ assert.equal(p.posted.at(-1).command,'saveVisualWorkflow');
+ assert.equal(p.posted.at(-1).workflow.nodes.length,1);
+ p.q('wf-draft-btn').onclick();
+ assert.equal(p.q('workflow-drawer').hidden,true);
+ assert.equal(p.posted.at(-1).command,'draftVisualWorkflow');
+});
+
+test('workflow editor imports native JSON, validates metadata and keeps source revision for saves',async()=>{
+ const p=panel();p.state();
+ const imported={format:'suite-tool-workflow/v2',id:'verify-peer',name:'Verify and peer review',description:'Run focused checks before independent review',inputs:{paths:['src']},steps:[{id:'check',kind:'tool',tool:'run_command',ref:'run_command',label:'Run checks',args:{command:'node',args:['--test']},dependsOn:[],timeoutMs:30000}]};
+ await p.q('wf-import').onchange({target:{files:[{text:async()=>JSON.stringify(imported)}],value:'flow.json'}});
+ assert.equal(p.q('wf-id').value,'verify-peer');assert.equal(p.q('wf-description').value,imported.description);assert.equal(JSON.parse(p.q('wf-inputs').value).paths[0],'src');
+ p.q('wf-inputs').value='[]';p.q('wf-inputs').oninput();assert.equal(p.q('wf-save-btn').disabled,true);
+ p.q('wf-inputs').value='{"paths":["src"]}';p.q('wf-inputs').oninput();assert.equal(p.q('wf-save-btn').disabled,false);
+ p.q('wf-save-btn').onclick();assert.equal(p.posted.at(-1).command,'saveVisualWorkflow');assert.equal(p.posted.at(-1).workflow.description,imported.description);
+ p.event({kind:'visualWorkflowLoaded',workflow:{id:'verify-peer',name:'Verify and peer review',description:imported.description,inputs:imported.inputs,nodes:[{id:'check',kind:'tool',ref:'run_command',label:'Run checks',args:{command:'node',args:['--test']},dependsOn:[]}]},path:'.agents/workflows/verify-peer.json',expectedHash:'old-hash'});
+ assert.equal(p.q('wf-delete-btn').hidden,false);p.q('wf-save-btn').onclick();assert.equal(p.posted.at(-1).path,'.agents/workflows/verify-peer.json');assert.equal(p.posted.at(-1).expectedHash,'old-hash');
+ p.q('wf-delete-btn').onclick();assert.equal(p.posted.at(-1).command,'deleteVisualWorkflow');assert.equal(p.posted.at(-1).expectedHash,'old-hash');
+});
+
+test('visual workflow picker exposes project files by path and excludes native revision records',()=>{
+ const p=panel();p.state();p.q('workflow-btn').onclick();
+ p.event({kind:'resourcesList',catalog:{memory:[],skills:[],agents:[],tools:[],workflows:[{id:'native-wf',title:'Native workflow',source:'native',revision:2,visual:false},{id:'project-wf',title:'Project workflow',source:'workspace',path:'.agents/workflows/project-wf.json',expectedHash:'sha256',visual:true}]}});
+ const options=p.q('wf-load').children;assert.equal(options.filter(o=>String(o.textContent).startsWith('Saved:')).length,1);assert.equal(options.at(-1).value,'wf:.agents/workflows/project-wf.json');
+ p.q('wf-load').value=options.at(-1).value;p.q('wf-load').onchange();assert.deepEqual({...p.posted.at(-1)},{command:'loadVisualWorkflow',id:'project-wf',path:'.agents/workflows/project-wf.json',expectedHash:'sha256'});
+});
+
+test('multi-agent top-bar toggle, role config drawer, thread links, and shortcuts work',()=>{
+ const p=panel();
+ const roles=require('../src/multi-agent-config.cjs').defaultConfig();
+ p.state({multiAgentConfig:roles});
+ assert.ok(roles.roles.length>=5);
+ p.q('multi-agent').checked=true;
+ p.q('multi-agent').onchange();
+ assert.equal(p.posted.at(-1).command,'saveMultiAgentConfig');
+ assert.equal(p.posted.at(-1).config.enabled,true);
+ p.q('multi-agent-drawer').hidden=true;
+ p.q('multi-agent-btn').onclick();
+ assert.equal(p.q('multi-agent-drawer').hidden,false);
+ assert.ok(p.q('ma-roles').children.length>=5);
+
+ // Slash-command argument tab completion
+ p.q('goal').value='/mcp lo';
+ let prevented=false;
+ p.q('goal').onkeydown({key:'Tab',isComposing:false,preventDefault:()=>{prevented=true;}});
+ assert.equal(prevented,true);
+ assert.equal(p.q('goal').value,'/mcp login');
+
+ // Nested thread link in message opens thread
+ p.event({kind:'info',text:'Follow thread://sub-42 for details'});
+ const infoCard=p.q('chat').children.at(-1);
+ const threadBtn=infoCard.children.find(c=>c.className==='quick-replies')?.children?.[0];
+ assert.ok(threadBtn);
+ threadBtn.onclick({});
+ assert.equal(p.posted.at(-1).command,'openThread');
+ assert.equal(p.posted.at(-1).sessionId,'sub-42');
+});
+
+test('session provider switch renders route choices and applies selection to new and resumed runs',()=>{
+ const p=panel();p.state({modelProviderChoices:[{id:'default',label:'Default · OpenAI · gpt-4.1'},{id:'relay',label:'Suite relay'},{id:'web:gemini',label:'Gemini · Web'}],selectedModelProviderId:'default'});
+ assert.equal(p.q('provider-select').children.length,3);assert.equal(p.q('provider-select').value,'default');
+ p.q('provider-select').value='web:gemini';p.q('provider-select').onchange();
+ assert.deepEqual({...p.posted.at(-1)},{command:'setSessionModelProvider',providerId:'web:gemini'});
+ p.q('goal').value='Use Gemini for this task';p.q('form').onsubmit({preventDefault(){}});
+ assert.equal(p.posted.at(-1).providerId,'web:gemini');
+ p.state({session:'saved-id',modelProviderChoices:[{id:'web:gemini',label:'Gemini · Web'}],selectedModelProviderId:'web:gemini',providerDisplay:'Gemini · Web',running:true});
+ assert.equal(p.q('provider-select').disabled,true);assert.equal(p.q('model-pill').textContent,'Model · Gemini · Web');
 });

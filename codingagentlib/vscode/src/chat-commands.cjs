@@ -107,12 +107,43 @@ const REVIEW_MODE_INSTRUCTIONS = [
   '2. Trace concrete code paths and report prioritized findings with file/line references and suggested fixes.',
 ].join('\n');
 
+const SLASH_ARG_COMPLETIONS = {
+  mcp: ['login', 'logout', 'status', 'list', 'restart'],
+  review: ['changes', 'staged', 'diagnostics'],
+  snapshots: ['create', 'list'],
+  goal: ['--multi-agent', '--verify'],
+};
+
+function completeSlashCommand(rawText, catalog = {}) {
+  const text = String(rawText || '');
+  const m = /^\/([a-z][a-z0-9_-]*)\s+([^\s]*)$/i.exec(text);
+  if (!m) {
+    const cmdOnly = /^\/([a-z0-9_-]*)$/i.exec(text.trim());
+    if (!cmdOnly) return null;
+    const prefix = cmdOnly[1].toLowerCase();
+    const match = SLASH_COMMANDS.find((c) => c.name.startsWith(prefix));
+    return match ? '/' + match.name + ' ' : null;
+  }
+  const cmd = m[1].toLowerCase();
+  const argPrefix = m[2].toLowerCase();
+  let candidates = SLASH_ARG_COMPLETIONS[cmd] || [];
+  if (cmd === 'agents' && Array.isArray(catalog.agents)) {
+    candidates = catalog.agents.map((a) => a.id || a.name).filter(Boolean);
+  } else if (cmd === 'skills' && Array.isArray(catalog.skills)) {
+    candidates = catalog.skills.map((s) => s.id || s.name).filter(Boolean);
+  }
+  const match = candidates.find((c) => String(c).toLowerCase().startsWith(argPrefix));
+  return match ? `/${cmd} ${match}` : null;
+}
+
 module.exports = {
   SLASH_COMMANDS,
+  SLASH_ARG_COMPLETIONS,
   BUILTIN_MENTIONS,
   GOAL_MODE_INSTRUCTIONS,
   PLAN_MODE_INSTRUCTIONS,
   REVIEW_MODE_INSTRUCTIONS,
   parseChatInput,
+  completeSlashCommand,
   formatHelpText,
 };
