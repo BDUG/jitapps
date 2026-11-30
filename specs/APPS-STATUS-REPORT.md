@@ -117,6 +117,31 @@ Observed verification:
 - `node --test codingagentlib/vscode/test/web-browser.test.cjs`: 36 passed, 0 failed,
   including assistant-turn JSON extraction and detached consent-frame regression.
 - `node scripts/verify-suite.cjs`: 165 checks, 0 failures.
+
+# Web-provider result capture and browser recovery — 2026-11-29
+
+The VS Code web-provider transport reports the response scan count in the panel
+once per second. If the provider tab or browser closes after submission, the
+extension reports each recovery attempt, reopens the provider conversation up to
+three times, and continues checking it without resending the prompt. The response
+picker is reopened after page recovery when review mode is enabled. If sign-in is
+needed in a newly opened browser window, the status continues to show that the
+existing request remains under review. Automatic collection also accepts a fresh,
+schema-valid answer from a provider-origin frame when it has no copy of the user
+prompt. Frame content joins the pre-submit baseline; unchanged responses and
+cross-origin frames remain excluded.
+
+Observed verification (local fixture pages; no provider sign-in):
+
+- `node --test --test-name-pattern='closing the request page recovers|closed provider page|closed browser window|status reports response scan' codingagentlib/vscode/test/web-browser.test.cjs codingagentlib/vscode/test/panel.test.cjs`: 4 passed, 0 failed.
+- `node scripts/verify-web-provider-browser.cjs`: passed through the real Python/Node bridge with local provider fixtures, two automatic browser turns and run completion.
+- `node --check` for `codingagentlib/vscode/src/web-browser.cjs` and `codingagentlib/vscode/media/panel.js`: passed.
+- A response-review race was fixed: the picker now waits until the Send/Enter interaction finishes before it reads result candidates. The single-shot submission state is still set before interaction, so an ambiguous close never resends the prompt.
+- Focused provider-frame capture/privacy, stale-frame content, and reordered-answer cases: 4 passed, 0 failed.
+- `npm test --prefix codingagentlib/vscode`: 317 passed, 0 failed.
+- `env -u SNAP -u SNAP_REVISION VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code CODINGAGENT_HOST_TEST_MODULE=web-response-editor-host.cjs CODINGAGENT_HOST_TEST_TIMEOUT_MS=90000 node codingagentlib/vscode/scripts/test-editor-host.cjs`: passed in VS Code 1.147.0 using local fixture pages; two submissions, one reviewed response, zero text-editor previews.
+- `python3 codingagentlib/scripts/check_docs_index.py`: 433 existing nonignored SDK files indexed, inventory matched, 0 broken links.
+- `./node_modules/.bin/vsce ls` in `codingagentlib/vscode`: exit 0; the package file list includes `media/panel.js`, `src/web-browser.cjs` and `src/web-response.cjs`. Installed transport, DOM reader, panel and README match the verified sources (`cmp`, exit 0).
 - Required Python SDK/server unittest command: 51 tests, OK.
 - `cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml --test core --test beyond_react`: 7 passed across the two targets.
 - Installed transport at `/home/dirk/.vscode/extensions/bdug.rabbithole-0.30.0/src/web-browser.cjs`
@@ -124,6 +149,25 @@ Observed verification:
 
 Browser checks use local fixtures; live ChatGPT and the user's running editor
 handoff were not verified.
+
+# Web-provider all-visible-element response scan — 2026-11-30
+
+When provider-specific selectors, assistant-turn extraction and prompt-relative
+checks do not find the response, automatic capture now scans every visible
+element in the provider page and same-origin provider frames, including open
+shadow roots. It accepts only a complete response for the active session and
+step, rejects objects already present in the pre-submit scan, and ranks
+below-prompt results over above-prompt matches. The scan excludes hidden nodes,
+user-message containers and editable inputs. Collection stays bounded by text,
+candidate and aggregate-size limits.
+
+Observed verification (local provider fixtures; no provider sign-in):
+
+- `node --check` for `codingagentlib/vscode/src/web-response.cjs` and `codingagentlib/vscode/src/web-browser.cjs`: passed.
+- Focused scanner, stale-response, frame, and ranking checks: 5 passed, 0 failed.
+- `npm test --prefix codingagentlib/vscode`: 319 passed, 0 failed.
+- `env -u SNAP -u SNAP_REVISION VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code CODINGAGENT_HOST_TEST_MODULE=web-response-editor-host.cjs CODINGAGENT_HOST_TEST_TIMEOUT_MS=90000 node codingagentlib/vscode/scripts/test-editor-host.cjs`: passed in VS Code 1.147.0; two fixture submissions, one picker use, zero response editor opens, and no sign-in.
+- The editor-host fixture covers host flow and preview suppression; all-visible DOM capture is covered by local browser fixtures, not live provider websites.
 
 # Login-only window before first web-provider request — 2026-11-29
 

@@ -244,8 +244,17 @@ session, step and full protocol checks, can complete a turn. DOM order handles
 providers that visually reorder or virtualize turns. Baseline DOM identity and
 text still exclude unchanged historical replies.
 Refresh updates candidates without submitting the prompt again; dismissing the picker continues automatic waiting.
-Automatic completion, Stop, page closure and extension disposal close the picker;
-late selections cannot complete a cancelled or different request. The automatic
+Automatic completion, Stop and extension disposal close the picker; late selections
+cannot complete a cancelled or different request. Closing the submitted provider
+page or browser window aborts its picker, reports each bounded recovery attempt,
+reopens the provider page up to three times and resumes checking the existing
+conversation without resubmitting the prompt. If sign-in is required after reopening,
+the user can sign in and the extension continues checking that conversation. The
+panel reports elapsed time, response scan counts and recovery attempts. Manual
+response review becomes available after the send interaction completes, preventing
+candidate reads from racing the provider's initial response render; the request is
+marked submitted before that interaction so an ambiguous close never causes a resend.
+The automatic
 deadline marks the request as overdue but does not open the picker or resubmit it;
 manual waiting remains cancellable.
 While a VS Code web request is pending, the panel reports elapsed time and whether
@@ -275,8 +284,20 @@ automatic capture requires the complete protocol response to match the current
 session and step. If provider-specific selectors miss,
 it checks changed visible content inside recognized assistant containers, then new
 visible Answer, Code and Conversation blocks after the submitted prompt when provider
-markup has no assistant marker. Other broad page text still requires explicit
-selection. Recovery ranks schema-valid current responses first and shows the first validation
+markup has no assistant marker. Fresh schema-valid content from a provider-origin
+frame can also complete the current turn when the frame does not contain a copy of
+the submitted prompt; provider-frame text is included in the pre-submit baseline so
+unchanged historical content remains stale. Cross-origin frames remain excluded.
+If selector, DOM-order and prompt-position detection miss, the browser scans every
+visible element in the provider page and provider-origin frames, including open
+shadow roots, for an object with the exact current session ID and step, then
+applies the complete response schema. It excludes hidden elements, user-message
+containers and editable controls, and bounds text size, candidate count and total
+scan size. The pre-submit visible-element scan also rejects unchanged historical
+objects in this fallback. When fresh matches appear both above and below the
+prompt, the below-prompt match is preferred.
+Other broad page text still requires explicit selection. Recovery ranks schema-valid
+current responses first and shows the first validation
 issue for other candidates. Only valid candidates can be used as the current model
 response; missing or invalid matches open recovery. The user may also click a live provider element or select
 it from a screenshot. The user may save its unique CSS selector and origin per

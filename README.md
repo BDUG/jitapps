@@ -4,13 +4,26 @@
 
 # Coding Agent Platform · VS Code Extension, Multi-Language SDKs & Exemplary Apps
 
-A local-first coding-agent platform consisting of:
+A local-first coding-agent platform and app suite. This repository brings together:
 
 1. **[RabbitHole VS Code Extension (`codingagentlib/vscode/`)](#vscode-extension--rabbithole)** — A standalone native coding agent for VS Code powered by a bundled Rust worker (`codingagent-worker`), requiring neither Python nor an external server.
 2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Feature-parity **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents with guarded workspace execution, layered memory, research/RAG pipelines, and MCP/A2A/OTel interoperability.
-3. **[24 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-24-local-first-apps)** — Twenty-four local-first browser/Tauri applications demonstrating how to embed the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
+3. **[24 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-24-local-first-apps)** — Twenty-four local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
 
-[VS Code Extension](#vscode-extension--rabbithole) · [Coding Agent SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Exemplary Apps (24)](#exemplary-implementations--the-24-local-first-apps) · [Build & Verify](#build-and-verification) · [SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Specs](specs/README.md)
+[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-24-local-first-apps) · [Build & Verify](#build-and-verification) · [SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Specs](specs/README.md)
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| `codingagentlib/` | Python, JavaScript/TypeScript and Rust SDKs, CLI, examples and RabbitHole VS Code extension. |
+| `shared-suite/`, `shared-ai/`, `shared-agent/` | Shared browser app shell, AI interfaces and coding-agent UI/integration. |
+| `server/` | Local Python server and relay used by the browser suite and optional integrations. |
+| `*iX/` app directories | The 24 standalone suite applications. Each app has its own README. |
+| `desktop-tauri/` | Optional Tauri 2 shell and packaged server sidecar. |
+| `docs/`, `specs/` | Build/configuration guides, SDK handbook, specifications and observed status reports. |
+
+The browser apps can run from the local server without installing the desktop shell. RabbitHole is also distributed as a separate VS Code extension with its own native worker.
 
 ---
 
@@ -31,6 +44,12 @@ For graphical relay setup, run `./rabbithole-config.sh` (also the default for
 stepwise configuration and provider/relay connection tests; VS Code is optional
 until applying editor settings. See the [configuration guide](docs/CONFIGRABBITHOLE.md)
 for requirements and terminal compatibility.
+
+New to the extension? Follow [RabbitHole for VS Code: get started](VSCODEGETSTARTED.md)
+for installation and provider setup. Use the graphical configuration wizard
+for relay files, model profiles, connection checks, optional local inference,
+and configuration backup/restore. The wizard can also be launched without a
+graphical session with `./configrabbithole.sh --cli`.
 
 ### Highlights
 
@@ -124,6 +143,11 @@ python3 server/server.py
 
 Open **http://127.0.0.1:8000/** for the desktop launcher and **http://127.0.0.1:8000/relay** to configure AI providers.
 
+The server and relay run locally; configure a provider in `/relay` before using
+features that send requests to an AI service. The suite can be explored without
+the optional Tauri package. See the [server guide](server/README.md) for relay
+configuration and operation details.
+
 | App | Open | Main capabilities |
 | --- | --- | --- |
 | **[codeiX](codeiX/README.md)** | [/codeiX/](codeiX/) | Project files, code search/editing, local-workspace integration, coding-agent execution (`nodejs`, `python3`, `run_command`), and source/Tauri 2 ZIP export. |
@@ -201,7 +225,15 @@ python3 -m unittest discover -s server -t . -p '*_test.py'
 node --test codingagentlib/javascript/internet-research-test.cjs
 node codingagentlib/javascript/core-test.cjs
 node scripts/verify-suite.cjs
+
+# Configuration archive and integration inventory
+node scripts/verify-configmanager.cjs
 ```
+
+For the repository's focused verification gates and complete commands, see
+[AGENTS.md](AGENTS.md). These commands cover automated checks; they do not by
+themselves establish live provider compatibility, desktop rendering or
+installed-extension behavior.
 
 Further documentation: [Coding Agent & SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Coding Agent How-to Book](docs/coding-agent-book/README.md) · [Server Guide](server/README.md) · [Shared Suite Guide](shared-suite/README.md) · [Building Guide](docs/BUILDING.md) · [Specs](specs/README.md)
 

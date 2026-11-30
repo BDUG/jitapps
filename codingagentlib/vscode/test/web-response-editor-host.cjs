@@ -32,7 +32,7 @@ exports.run=async()=>{
   context.once('page',page=>page.once('domcontentloaded',()=>setTimeout(()=>page.close(),10)));
   return context;
  };
- const expected={sessionId:'electron-review-check',step:1};
+ const expected={sessionId:'electron-review-check',step:1,responseSchema:{type:'object',required:['sessionId','step','status','plan','action','summary'],properties:{sessionId:{const:'electron-review-check'},step:{const:1},status:{const:'done'},plan:{type:'string',minLength:1},action:{type:'null'},summary:{type:'string',minLength:1}}}};
  const transport=new WebBrowser({
   chromium:{launch:async()=>browser},pollMs:10,readyMs:10,stableMs:30,
   consentWaitMs:0,consentSettleMs:0,

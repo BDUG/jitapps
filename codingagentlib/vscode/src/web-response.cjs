@@ -2,6 +2,7 @@
 // Node/Playwright DOM readers. Only provider-owned visible content is inspected;
 // generic candidates require an explicit host selection and are never model tools.
 const MAX_TEXT=512000,MAX_CANDIDATES=40;
+const MAX_VISIBLE_ELEMENT_MATCHES=256,MAX_VISIBLE_SCAN_BYTES=4*1024*1024;
 const USER='[data-message-author-role="user"], [data-role="user"], [data-turn="user"], [data-testid="user-message"], .chat-user, .segment-user, .user-message';
 async function readReplies(page,selector,requestText=''){
  return page.evaluate(({selector,user,max,requestText})=>{
@@ -131,12 +132,66 @@ async function collectBrowserContent(page,isProviderOrigin,requestText=''){
    for(const value of values){
     if(seen.has(value.text))continue;seen.add(value.text);
     const pageTail=value.afterRequestText?value:wholePage;
-    candidates.push({...value,...(pageTail?{afterRequestText:pageTail.afterRequestText,afterRequestTruncated:pageTail.afterRequestTruncated}:{}),reference:main?value.reference:undefined,id:String(candidates.length),url:frameUrl});
+    candidates.push({...value,...(pageTail?{afterRequestText:pageTail.afterRequestText,afterRequestTruncated:pageTail.afterRequestTruncated}:{}),reference:main?value.reference:undefined,id:String(candidates.length),url:frameUrl,isMainFrame:main});
     if(candidates.length>=MAX_CANDIDATES)return candidates;
    }
   }catch(error){if(page.isClosed()||!frame.isDetached())throw error;}
  }
  return candidates;
+}
+// Search every visible element in each provider-owned frame for a response
+// carrying the active turn identity. This fallback is independent of answer,
+// article, code and prompt-position markup; the host still performs full
+// protocol validation and rejects any response present in the pre-submit scan.
+async function scanVisibleElements(page,isProviderOrigin,expectedResponse,requestText=''){
+ if(page.isClosed()||!isProviderOrigin(page.url()))throw Error('The provider request page is no longer available');
+ const sessionId=expectedResponse?.sessionId,step=expectedResponse?.step;
+ if(typeof sessionId!=='string'||!Number.isInteger(step))return [];
+ const matches=[];
+ for(const frame of page.frames()){
+  const main=frame===page.mainFrame();
+  let frameUrl='';
+  try{frameUrl=typeof frame.url==='function'?frame.url():main?page.url():'';}catch(error){if(frame.isDetached?.())continue;throw error;}
+  if(!main&&(!frameUrl||!isProviderOrigin(frameUrl)))continue;
+  try{
+   const values=await frame.evaluate(({user,sessionId,step,requestText,maxText,maxMatches,maxBytes})=>{
+    const query=(root,selector)=>{
+     const values=[...root.querySelectorAll(selector)];
+     for(const node of root.querySelectorAll('*'))if(node.shadowRoot)values.push(...query(node.shadowRoot,selector));
+     return values;
+    };
+    const esc=value=>String(value).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const identity=new RegExp(`["']sessionId["']\\s*:\\s*["']${esc(sessionId)}["']`);
+    const stepField=new RegExp(`["']step["']\\s*:\\s*${step}(?=\\s*[,}])`);
+    const compact=value=>String(value||'').replace(/\\s+/g,' ').trim();
+    const expected=compact(requestText),requestAnchor=expected.length>160?expected.slice(0,160):expected;
+    const visibleUsers=expected?query(document,user).filter(node=>node.checkVisibility({checkVisibilityCSS:true})):[];
+    const requestNodes=visibleUsers.filter(node=>{const value=compact(node.innerText||node.textContent);return value.includes(expected)||value.includes(requestAnchor);});
+    const requestNode=requestNodes.at(-1)||visibleUsers.at(-1);
+    const belowRequest=node=>{
+     if(!requestNode)return false;
+     const requestBottom=requestNode.getBoundingClientRect().bottom,nodeTop=node.getBoundingClientRect().top;
+     return Number.isFinite(requestBottom)&&Number.isFinite(nodeTop)&&nodeTop>=requestBottom-2;
+    };
+    const followsRequestInDom=node=>!!requestNode&&requestNode.getRootNode()===node.getRootNode()&&!!(requestNode.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING);
+    const blocked=user+', input, textarea, select, [contenteditable="true"], button, [role="button"], nav, script, style, [aria-hidden="true"], [hidden]';
+    const contaminated=new Set();
+    for(const excluded of query(document,blocked))for(let parent=excluded.parentElement||excluded.getRootNode().host;parent;parent=parent.parentElement||parent.getRootNode().host)contaminated.add(parent);
+    const values=[],seen=new Set();let bytes=0;
+    for(const node of query(document,'*')){
+     if(!node.checkVisibility({checkVisibilityCSS:true})||node.matches(blocked)||contaminated.has(node))continue;
+     const text=String(node.innerText||'').trim();
+     if(!text||text.length>maxText||!identity.test(text)||!stepField.test(text)||seen.has(text))continue;
+     const size=new TextEncoder().encode(text).length;
+     if(values.length>=maxMatches||bytes+size>maxBytes)break;
+     seen.add(text);bytes+=size;values.push({text,tag:node.localName,afterRequest:belowRequest(node),afterRequestDomOrder:followsRequestInDom(node)});
+    }
+    return values;
+   },{user:USER,sessionId,step,requestText,maxText:MAX_TEXT,maxMatches:MAX_VISIBLE_ELEMENT_MATCHES,maxBytes:MAX_VISIBLE_SCAN_BYTES});
+   for(const value of values)matches.push({...value,url:frameUrl,isMainFrame:main});
+  }catch(error){if(page.isClosed()||!frame.isDetached())throw error;}
+ }
+ return matches;
 }
 function detectResponseTemplate(candidates){
  const eligible=candidates.filter(candidate=>candidate&&!candidate.truncated&&candidate.text?.trim());
@@ -255,4 +310,4 @@ async function pickBrowserElementAt(page,xRatio,yRatio){
   return selector?{text:(node.innerText||'').trim(),reference:{version:1,origin:location.origin,selector}}:null;
  },{xRatio,yRatio,user:USER});
 }
-module.exports={readReplies,collectBrowserContent,detectResponseTemplate,responseTextCandidates,validateResponseSchema,validateAgentResponse,findAutomaticResponse,pickBrowserElement,pickBrowserElementAt,MAX_TEXT};
+module.exports={readReplies,collectBrowserContent,scanVisibleElements,detectResponseTemplate,responseTextCandidates,validateResponseSchema,validateAgentResponse,findAutomaticResponse,pickBrowserElement,pickBrowserElementAt,MAX_TEXT};

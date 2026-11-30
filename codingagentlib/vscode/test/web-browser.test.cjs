@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {WebBrowser}=require('../src/web-browser.cjs');
-const {pickBrowserElement,pickBrowserElementAt}=require('../src/web-response.cjs');
+const {pickBrowserElement,pickBrowserElementAt,scanVisibleElements}=require('../src/web-response.cjs');
 const {validateAgentResponse}=require('../src/web-response.cjs');
 const W=require('../media/web-models.js');
 const parseReply=require('../src/provider.cjs').parseReply;
@@ -111,13 +111,57 @@ test('delayed provider replies are found at a configured response polling interv
  assert.deepEqual(parseReply(result),reply);assert.ok(Date.now()-started>=1000,'A result that appears after the initial check should be found at the next polling interval');
  assert.deepEqual(transport.submissions,['sent']);
 });
+test('a closed provider page is reopened to collect its existing reply without resending the prompt',async t=>{
+ const expected={sessionId:'recover-closed-provider-page',step:3},reply=protocolReply(expected.sessionId,expected.step,{summary:'Recovered from provider history'});
+ const html=`<textarea></textarea><button aria-label="Send">Send</button><main></main><script>
+ const render=saved=>{const user=document.createElement('div');user.dataset.role='user';user.textContent=saved.prompt;const answer=document.createElement('div');answer.dataset.role='assistant';answer.textContent=saved.reply;document.querySelector('main').append(user,answer);};
+ const saved=localStorage.getItem('recovery-response');if(saved)render(JSON.parse(saved));
+ document.querySelector('button').onclick=()=>{const prompt=document.querySelector('textarea').value;window.recordSubmission('sent');localStorage.setItem('recovery-response',JSON.stringify({prompt,reply:${JSON.stringify(JSON.stringify(reply))}}));window.closeProviderPage();};
+ </script>`;
+ const transport=await setup(t,html,{manualLogin:true});transport.acceptAutomaticResponse=acceptsExpected;
+ const progress=[],notifications=[];transport.onProgress=value=>progress.push(value);transport.notify=value=>notifications.push(value);
+ const pending=transport.complete('chatgpt','inspect',undefined,{timeoutMs:5000,sessionId:expected.sessionId,expectedResponse:expected});
+ let context;const loginUntil=Date.now()+2000;while((!context||!context.pages().length)&&Date.now()<loginUntil){context=transport.contexts.get(JSON.stringify([expected.sessionId,'chatgpt']));await new Promise(resolve=>setTimeout(resolve,5));}
+ assert.ok(context?.pages().length,'login window opened');const readyUntil=Date.now()+2000;while(!notifications.some(value=>value.includes('Sign in to ChatGPT'))&&Date.now()<readyUntil)await new Promise(resolve=>setTimeout(resolve,5));assert.ok(notifications.some(value=>value.includes('Sign in to ChatGPT')),'login page finished loading');await context.pages()[0].close();
+ const result=await pending;
+ assert.deepEqual(parseReply(result),reply);assert.deepEqual(transport.submissions,['sent']);
+ assert.ok(progress.some(value=>value.phase==='recovery'&&value.recoveryAttempt===1));
+ assert.ok(progress.some(value=>value.responseFound&&value.responseValid===true));
+ assert.ok(notifications.some(value=>value.includes('prompt will not be resent')));
+});
+test('a closed browser window is relaunched and the existing provider response is recovered',async t=>{
+ const expected={sessionId:'recover-closed-browser',step:5},reply=protocolReply(expected.sessionId,expected.step,{summary:'Recovered after browser relaunch'});
+ let savedResponse,launches=0;const submissions=[],notifications=[],progress=[];
+ const html=`<textarea></textarea><button aria-label="Send">Send</button><main></main><script>
+ const render=saved=>{const user=document.createElement('div');user.dataset.role='user';user.textContent=saved.prompt;const answer=document.createElement('div');answer.dataset.role='assistant';answer.textContent=saved.reply;document.querySelector('main').append(user,answer);};
+ window.loadSavedResponse().then(saved=>{if(saved)render(saved);});
+ document.querySelector('button').onclick=()=>{const prompt=document.querySelector('textarea').value;window.recordSubmission('sent');window.closeBrowserWithReply({prompt,reply:${JSON.stringify(JSON.stringify(reply))}});};
+ </script>`;
+ const launch=async()=>{
+  launches++;const browser=await chromium.launch({headless:true}),newContext=browser.newContext.bind(browser);
+  browser.newContext=async()=>{const context=await newContext();await context.exposeBinding('recordSubmission',(_source,text)=>submissions.push(text));await context.exposeBinding('loadSavedResponse',()=>savedResponse);await context.exposeBinding('closeBrowserWithReply',async(_source,value)=>{savedResponse=value;await browser.close();});await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:html}));return context;};
+  return browser;
+ };
+ const transport=new WebBrowser({chromium:{launch},notify:value=>notifications.push(value),onProgress:value=>progress.push(value),pollMs:10,responsePollMs:10,stableMs:25,readyMs:20,pageRecoveryDelayMs:20});
+ transport.acceptAutomaticResponse=acceptsExpected;t.after(()=>transport.dispose());
+ const pending=transport.complete('chatgpt','inspect',undefined,{timeoutMs:5000,sessionId:expected.sessionId,expectedResponse:expected});
+ const key=JSON.stringify([expected.sessionId,'chatgpt']);let context,until=Date.now()+2000;
+ while((!context||!context.pages().length)&&Date.now()<until){context=transport.contexts.get(key);await new Promise(resolve=>setTimeout(resolve,5));}
+ assert.ok(context?.pages().length,'login window opened');
+ until=Date.now()+2000;while(!notifications.some(value=>value.includes('Sign in to ChatGPT'))&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,5));
+ assert.ok(notifications.some(value=>value.includes('Sign in to ChatGPT')),'login page finished loading');await context.pages()[0].close();
+ const result=await pending;
+ assert.deepEqual(parseReply(result),reply);assert.deepEqual(submissions,['sent']);assert.equal(launches,2);
+ assert.ok(progress.some(value=>value.phase==='recovery'&&value.recoveryAttempt===1));
+ assert.ok(notifications.some(value=>value.includes('Reopened ChatGPT to check the existing conversation')));
+});
 async function setup(t,html=fixture,{manualLogin=false}={}){
  const browser=await chromium.launch({headless:true});
  const transport=new WebBrowser({chromium:{launch:async()=>browser},pollMs:10,responsePollMs:10,stableMs:30,readyMs:30,consentWaitMs:100,consentSettleMs:30});
  transport.submissions=[];
  const newContext=browser.newContext.bind(browser);
  transport.genericDomScans=0;transport.genericDomScansAfterFinal=0;
- browser.newContext=async()=>{const context=await newContext();await context.exposeBinding('recordSubmission',(_source,text)=>transport.submissions.push(text));await context.exposeBinding('recordDomScan',(_source,afterFinal)=>{transport.genericDomScans++;if(afterFinal)transport.genericDomScansAfterFinal++;});await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:html}));if(!manualLogin)context.once('page',page=>page.once('domcontentloaded',()=>setTimeout(()=>page.close(),10)));return context;};
+ browser.newContext=async()=>{const context=await newContext();await context.exposeBinding('recordSubmission',(_source,text)=>transport.submissions.push(text));await context.exposeBinding('recordDomScan',(_source,afterFinal)=>{transport.genericDomScans++;if(afterFinal)transport.genericDomScansAfterFinal++;});await context.exposeBinding('closeProviderPage',source=>source.page.close());await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:html}));if(!manualLogin)context.once('page',page=>page.once('domcontentloaded',()=>setTimeout(()=>page.close(),10)));return context;};
  t.after(async()=>{await transport.dispose();await browser.close();});return transport;
 }
 async function openPicker(transport){const until=Date.now()+3000;while(!transport.requestResponseSelection()){if(Date.now()>until)assert.fail('Response review was not available');await new Promise(resolve=>setTimeout(resolve,5));}}
@@ -438,14 +482,17 @@ test('Stop cancels response selection and ignores a late selected snapshot',asyn
  assert.equal(transport.contexts.values().next().value.pages().length,0);
 });
 
-test('closing the request page cancels the picker without retrying',async t=>{
- const transport=await setup(t,'<textarea></textarea><button aria-label="Send">Send</button>');
- let pickerSignal;
- transport.selectResponse=async({signal})=>{pickerSignal=signal;return new Promise(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}));};
- const pending=transport.complete('chatgpt','inspect',undefined,{timeoutMs:5000,sessionId:'close-picker',reviewResponse:true});
- await openPicker(transport);const until=Date.now()+3000;while(!pickerSignal){if(Date.now()>until)assert.fail('Picker callback did not start');await new Promise(resolve=>setTimeout(resolve,10));}
- await transport.contexts.values().next().value.pages()[0].close();
- await assert.rejects(pending,/page was closed/);assert.ok(pickerSignal.aborted);
+test('closing the request page recovers the browser and continues response review without resubmitting',async t=>{
+ const transport=await setup(t,'<textarea></textarea><button aria-label="Send">Send</button><main></main><script>document.querySelector("button").onclick=()=>window.recordSubmission(document.querySelector("textarea").value);</script>');transport.fallbackMs=0;
+ const pickerSignals=[];transport.selectResponse=async({signal})=>{pickerSignals.push(signal);return new Promise(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}));};
+ const progress=[],pendingAbort=new AbortController();transport.onProgress=value=>progress.push(value);
+ const pending=transport.complete('chatgpt','inspect',pendingAbort.signal,{timeoutMs:5000,sessionId:'close-picker',reviewResponse:true});
+ await openPicker(transport);const until=Date.now()+3000;while(!pickerSignals.length){if(Date.now()>until)assert.fail('Picker callback did not start');await new Promise(resolve=>setTimeout(resolve,10));}
+ const context=transport.contexts.values().next().value,closedPage=context.providerPage;await closedPage.close();
+ const recoveredUntil=Date.now()+3000;while((context.providerPage===closedPage||pickerSignals.length<2)&&Date.now()<recoveredUntil)await new Promise(resolve=>setTimeout(resolve,10));
+ assert.notEqual(context.providerPage,closedPage);assert.ok(pickerSignals.length>=2);assert.ok(pickerSignals[0].aborted);
+ assert.ok(progress.some(value=>value.phase==='recovery'));
+ pendingAbort.abort();await assert.rejects(pending,/cancelled/);
 });
 
 test('a response callback cannot inject text absent from browser snapshots',async t=>{
@@ -484,6 +531,36 @@ test('review candidates omit cross-origin frames and editor values, but include 
  assert.equal(await pending,'selected response');
 });
 
+test('automatic capture accepts a fresh schema-valid answer from an unmarked provider frame',async t=>{
+ const expected={sessionId:'provider-frame-answer',step:4},reply=protocolReply(expected.sessionId,expected.step,{summary:'Captured from the provider frame'});
+ const html=`<textarea></textarea><button aria-label="Send">Send</button><main></main><iframe src="about:blank"></iframe><script>document.querySelector('button').onclick=()=>{window.recordSubmission('sent');const user=document.createElement('div');user.dataset.role='user';user.textContent=document.querySelector('textarea').value;document.querySelector('main').append(user);document.querySelector('iframe').src='https://chatgpt.com/frame?answer=ready';};</script>`;
+ const transport=await setup(t,html),launch=transport.launch.bind(transport);transport.acceptAutomaticResponse=acceptsExpected;
+ transport.launch=async()=>{const browser=await launch(),create=browser.newContext.bind(browser);browser.newContext=async()=>{const context=await create();await context.route('https://chatgpt.com/frame**',route=>route.fulfill({contentType:'text/html',body:'<main>'+JSON.stringify(reply)+'</main>'}));return context;};return browser;};
+ assert.deepEqual(parseReply(await transport.complete('chatgpt','inspect the frame',undefined,{timeoutMs:5000,sessionId:expected.sessionId,expectedResponse:expected})),reply);
+ assert.deepEqual(transport.submissions,['sent']);
+});
+
+test('automatic capture scans every visible element for a new response above the prompt',async t=>{
+ const expected={sessionId:'all-visible-elements',step:6};
+ const oldReply=protocolReply(expected.sessionId,expected.step,{summary:'Already visible before submission'});
+ const newReply=protocolReply(expected.sessionId,expected.step,{summary:'Found in an unmarked element above the prompt'});
+ const html=`<textarea></textarea><button aria-label="Send">Send</button><main><div><span>${JSON.stringify(oldReply)}</span></div></main><script>document.querySelector('button').onclick=()=>{window.recordSubmission('sent');const user=document.createElement('div');user.dataset.role='user';user.textContent=document.querySelector('textarea').value;const answer=document.createElement('div');answer.innerHTML='<section><span></span></section>';answer.querySelector('span').textContent=${JSON.stringify(JSON.stringify(newReply))};document.querySelector('main').insertBefore(answer,document.querySelector('main').firstChild);document.querySelector('main').append(user);};</script>`;
+ const transport=await setup(t,html);transport.acceptAutomaticResponse=acceptsExpected;
+ const captured=await transport.complete('chatgpt','inspect every visible element',undefined,{timeoutMs:5000,sessionId:expected.sessionId,expectedResponse:expected});
+ assert.deepEqual(parseReply(captured),newReply);assert.deepEqual(transport.submissions,['sent']);
+});
+
+test('all-visible scan excludes user messages, hidden DOM, and editable values',async t=>{
+ const browser=await chromium.launch({headless:true}),context=await browser.newContext(),page=await context.newPage();
+ t.after(async()=>{await browser.close();});
+ const expected={sessionId:'visible-scan-safety',step:3};
+ const text=summary=>JSON.stringify(protocolReply(expected.sessionId,expected.step,{summary}));
+ await page.setContent(`<main><div data-role="user">${text('user supplied object')}</div><div hidden>${text('hidden object')}</div><div aria-hidden="true">${text('aria hidden object')}</div><textarea>${text('editable value')}</textarea><div class="answer"><span>${text('visible model answer')}</span></div></main>`);
+ const values=await scanVisibleElements(page,url=>url==='about:blank',expected,'user prompt');
+ assert.ok(values.some(value=>value.text.includes('visible model answer')));
+ assert.ok(!values.some(value=>/user supplied object|hidden object|editable value/.test(value.text)));
+});
+
 test('response template detector favors response blocks over whole-page candidates',async t=>{
  const {detectResponseTemplate}=require('../src/web-response.cjs');
  const wholePage={label:'Visible page',text:'page '.repeat(500),templateScore:-10,reference:{version:1,origin:'https://chatgpt.com',selector:'body'}};
@@ -504,7 +581,7 @@ test('automatic capture extracts a fenced current protocol reply from provider-a
 test('automatic capture ignores a valid result above the request and auto-selects the one below it',async t=>{
  const expected={sessionId:'position-session',step:9},above=protocolReply(expected.sessionId,expected.step,{summary:'Stale result above request'}),below=protocolReply(expected.sessionId,expected.step,{summary:'Fresh result below request'});
  const html=`<textarea></textarea><button aria-label="Send">Send</button><main></main><script>document.querySelector('button').onclick=()=>{window.recordSubmission('sent');const add=value=>{const node=document.createElement('div');node.dataset.role='assistant';node.textContent=JSON.stringify(value);document.querySelector('main').append(node);};add(${JSON.stringify(above)});const user=document.createElement('div');user.dataset.role='user';user.innerHTML='<h2>You</h2><p></p>';user.querySelector('p').textContent=document.querySelector('textarea').value;document.querySelector('main').append(user);setTimeout(()=>add(${JSON.stringify(below)}),140);};</script>`;
- const transport=await setup(t,html);transport.acceptAutomaticResponse=acceptsExpected;transport.genericReadMs=20;transport.fallbackMs=20;
+ const transport=await setup(t,html);transport.acceptAutomaticResponse=acceptsExpected;transport.genericReadMs=20;transport.fallbackMs=20;transport.stableMs=250;
  let pickerOpened=0;transport.selectResponse=async()=>{pickerOpened++;};
  const result=await transport.complete('chatgpt','inspect',undefined,{timeoutMs:5000,sessionId:expected.sessionId,expectedResponse:expected});
  assert.deepEqual(parseReply(result),below);assert.equal(pickerOpened,0);assert.deepEqual(transport.submissions,['sent']);

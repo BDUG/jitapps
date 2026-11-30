@@ -1,6 +1,6 @@
 'use strict';
 const WebModels=require('../media/web-models.js');
-const {readReplies,collectBrowserContent,detectResponseTemplate,responseTextCandidates,validateAgentResponse,findAutomaticResponse,pickBrowserElement,pickBrowserElementAt,MAX_TEXT}=require('./web-response.cjs');
+const {readReplies,collectBrowserContent,scanVisibleElements,detectResponseTemplate,responseTextCandidates,validateAgentResponse,findAutomaticResponse,pickBrowserElement,pickBrowserElementAt,MAX_TEXT}=require('./web-response.cjs');
 // Public DOM only. Login remains under the user's control; cookies stay in the
 // temporary browser context and are never exported to extension storage.
 const INPUT='#prompt-textarea, textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"]';
@@ -95,7 +95,7 @@ async function dismissInterstitials(page,id,signal){
  return acted;
 }
 class WebBrowser{
- constructor({chromium,notify=()=>{},onProgress=()=>{},progressIntervalMs=10000,responsePollMs=20,selectResponse,getResultReference=()=>undefined,setResultReference,acceptAutomaticResponse,pollMs=500,stableMs=3000,readyMs=1500,consentWaitMs=10000,consentSettleMs=4000,fallbackMs=15000,genericReadMs=20,maxPageRecoveryAttempts=3,pageRecoveryDelayMs=500}={}){Object.assign(this,{chromium,notify,onProgress,progressIntervalMs,responsePollMs,selectResponse,getResultReference,setResultReference,acceptAutomaticResponse,pollMs,stableMs,readyMs,consentWaitMs,consentSettleMs,fallbackMs,genericReadMs,maxPageRecoveryAttempts,pageRecoveryDelayMs});this.contexts=new Map();this.busy=false;this.closed=false;}
+ constructor({chromium,notify=()=>{},onProgress=()=>{},progressIntervalMs=1000,responsePollMs=20,selectResponse,getResultReference=()=>undefined,setResultReference,acceptAutomaticResponse,pollMs=500,stableMs=3000,readyMs=1500,consentWaitMs=10000,consentSettleMs=4000,fallbackMs=15000,genericReadMs=20,visibleScanMs=100,maxPageRecoveryAttempts=3,pageRecoveryDelayMs=500}={}){Object.assign(this,{chromium,notify,onProgress,progressIntervalMs,responsePollMs,selectResponse,getResultReference,setResultReference,acceptAutomaticResponse,pollMs,stableMs,readyMs,consentWaitMs,consentSettleMs,fallbackMs,genericReadMs,visibleScanMs,maxPageRecoveryAttempts,pageRecoveryDelayMs});this.contexts=new Map();this.busy=false;this.closed=false;}
  async launch(signal){
   const chromium=this.chromium||require('playwright').chromium;
   // Prefer an installed desktop browser, then Playwright's installed Chromium.
@@ -112,7 +112,7 @@ class WebBrowser{
   const contextKey=JSON.stringify([sessionId,id]);
   if(this.closed)throw Error('Web browser transport is closed');
   if(this.busy)throw Error('Web browser is serving another model request; retry after it finishes');
-  this.busy=true;let page,watchedPage,timer,onPageClosed,submitted=false,timedOut=false,pageClosed=false,selection,selectionAbort,offered=false,deadlineOffered=false,reviewDismissed=false,pageRecoveryAttempts=0,responseCheckAttempts=0,lastProviderUrl='';
+  this.busy=true;let page,watchedPage,timer,onPageClosed,submitted=false,submissionAttemptFinished=false,timedOut=false,pageClosed=false,selection,selectionAbort,offered=false,deadlineOffered=false,reviewDismissed=false,pageRecoveryAttempts=0,responseCheckAttempts=0,lastProviderUrl='';
   const end=Date.now()+Math.max(1000,timeoutMs);
   const deadline=new AbortController();const abort=()=>deadline.abort();
   signal?.addEventListener('abort',abort,{once:true});
@@ -162,7 +162,7 @@ class WebBrowser{
    };
    watchRequestPage(page);
    const offer=()=>{
-    if(!submitted||current.aborted||page.isClosed()||!reviewResponse||!this.selectResponse)return false;
+    if(!submitted||!submissionAttemptFinished||current.aborted||page.isClosed()||!reviewResponse||!this.selectResponse)return false;
     if(selection&&!selection.done)return true;
     selectionAbort?.abort();selectionAbort=new AbortController();
     const state={done:false};selection=state;offered=true;
@@ -278,34 +278,44 @@ class WebBrowser{
     }
    };
    const normalize=value=>value.replace(/\s+/g,' ').trim();
-   let baselineContent=new Set(),baselineDom=new Set();
+   let baselineContent=new Set(),baselineDom=new Set(),baselineVisibleResponses=new Set();
    const domSignature=candidate=>[candidate.reference?.origin||candidate.url||'',candidate.reference?.selector||candidate.label||'unknown',normalize(candidate.text)].join('\u0000');
    const captureBaseline=async()=>{
     const items=[...(await readReplies(page,replySelector)),...(await read())];
     const candidates=await collectBrowserContent(page,url=>providerOrigin(id,url),text);
-    const responseCandidates=candidates.filter(candidate=>candidate.responseLike);
-    baselineContent=new Set(responseCandidates.map(candidate=>normalize(candidate.text)));
-    baselineDom=new Set(responseCandidates.map(domSignature));
+    // Baseline every visible provider-owned frame candidate, not only marked
+    // assistant blocks. Some providers render their answer in an unmarked
+    // same-origin frame with no copy of the submitted prompt to anchor to.
+    baselineContent=new Set(candidates.map(candidate=>normalize(candidate.text)));
+    baselineDom=new Set(candidates.map(domSignature));
+    const visible=await scanVisibleElements(page,url=>providerOrigin(id,url),expectedResponse,text);
+    baselineVisibleResponses=new Set(visible.flatMap(item=>responseTextCandidates(item.text)).map(normalize));
     return new Map(items.map(item=>[item.id,item.text]));
    };
    const promptText=normalize(text);
    const newReply=items=>items.filter(item=>(!expectedResponse||item.afterRequest)&&baseline.get(item.id)!==item.text&&normalize(item.text)!==promptText).at(-1)?.text||'';
-   let genericReadAt=0,genericReply='';
+   let genericReadAt=0,genericReply='',genericReplyRank=-1,visibleReadAt=0,visibleReply='',visibleReplyRank=-1;
    const selectedReply=async(items,refreshGeneric=false)=>{
     if(expectedResponse){
      const accept=candidate=>validateCandidate(candidate,expectedResponse).valid===true;
+     const responseRank=item=>(item?.afterRequest?4:item?.afterRequestDomOrder?2:item?.isMainFrame===false||item?.responseLike?1:0);
      const known=findAutomaticResponse(items,baseline,accept);
+     const knownItem=known&&[...items].reverse().find(item=>item?.text&&(item.afterRequest||item.afterRequestDomOrder)&&baseline.get(item.id)!==item.text&&normalize(item.text)!==promptText&&responseTextCandidates(item.text).includes(known));
+     const knownRank=responseRank(knownItem);
      if(refreshGeneric||Date.now()-genericReadAt>=this.genericReadMs){
-      genericReply='';
+      genericReply='';genericReplyRank=-1;
       const candidates=await collectBrowserContent(page,url=>providerOrigin(id,url),text);
       genericReadAt=Date.now();
       // Inspect fresh answer/code/conversation blocks that follow this turn in
       // DOM order or on screen. Provider redesigns can remove those markers, so
       // the visible page tail is also checked; all paths require the current
       // session/step schema before automatic acceptance.
-      const eligible=candidates.filter(item=>(item.afterRequest||item.afterRequestDomOrder)&&!item.truncated&&
-       ['Answer block','Code block','Conversation block'].includes(item.label)&&
-       !baselineContent.has(normalize(item.text))&&!baselineDom.has(domSignature(item)));
+      const eligible=candidates.filter(item=>{
+       const providerFrame=item.isMainFrame===false;
+       return (item.afterRequest||item.afterRequestDomOrder||providerFrame)&&!item.truncated&&
+       (providerFrame||['Answer block','Code block','Conversation block'].includes(item.label))&&
+       !baselineContent.has(normalize(item.text))&&!baselineDom.has(domSignature(item));
+      });
       // Prefer provider-marked assistant content and blocks after the prompt,
       // but don't make visual position a hard requirement: providers can
       // reorder or virtualize the chat after streaming a fresh answer.
@@ -313,9 +323,27 @@ class WebBrowser{
       for(const item of eligible){
        // Require fresh DOM identity and new visible text. This rejects
        // historical assistant content that is moved/reparented below the prompt.
-       for(const candidate of responseTextCandidates(item.text))try{if(accept(candidate)){genericReply=candidate;break;}}catch{}
+       for(const candidate of responseTextCandidates(item.text))try{if(accept(candidate)){genericReply=candidate;genericReplyRank=responseRank(item)+(item.responseLike?1:0);break;}}catch{}
        if(genericReply)break;
       }
+      // If provider-specific blocks and prompt-relative candidates miss the
+      // reply, inspect every visible element in the main page and provider
+      // frames. Only a new object with the exact current identity and complete
+      // schema may be returned, regardless of its screen or DOM position.
+      if(expectedResponse&&(refreshGeneric||Date.now()-visibleReadAt>=this.visibleScanMs)){
+       visibleReadAt=Date.now();visibleReply='';visibleReplyRank=-1;
+       const visible=await scanVisibleElements(page,url=>providerOrigin(id,url),expectedResponse,text);
+       const visibleMatches=[];
+       for(const item of visible){
+        for(const candidate of responseTextCandidates(item.text)){
+         if(baselineVisibleResponses.has(normalize(candidate)))continue;
+         try{if(accept(candidate)){visibleMatches.push({...item,response:candidate});break;}}catch{}
+        }
+       }
+       visibleMatches.sort((a,b)=>responseRank(b)-responseRank(a)||a.response.length-b.response.length);
+       visibleReply=visibleMatches[0]?.response||'';visibleReplyRank=responseRank(visibleMatches[0]);
+      }
+      if(visibleReply&&visibleReplyRank>genericReplyRank){genericReply=visibleReply;genericReplyRank=visibleReplyRank;}
       // Some provider redesigns render the answer in anonymous nested elements
       // that match none of the assistant selectors. Search the visible page
       // suffix after the latest rendered user turn; the strict session/step
@@ -323,7 +351,7 @@ class WebBrowser{
       if(!genericReply){
        for(const item of candidates){
         if(!item.afterRequestText||item.afterRequestTruncated)continue;
-        for(const candidate of responseTextCandidates(item.afterRequestText))try{if(accept(candidate)){genericReply=candidate;break;}}catch{}
+        for(const candidate of responseTextCandidates(item.afterRequestText))try{if(accept(candidate)){genericReply=candidate;genericReplyRank=Math.max(genericReplyRank,4);break;}}catch{}
         if(genericReply)break;
        }
       }
@@ -332,11 +360,12 @@ class WebBrowser{
       // container or page text into the protocol repair path.
       if(!genericReply){
        const malformed=eligible.find(item=>item.responseLike||item.afterRequest);
-       if(malformed)genericReply=malformed.text;
+       if(malformed){genericReply=malformed.text;genericReplyRank=responseRank(malformed)+(malformed.responseLike?1:0);}
       }
      }
-     if(known)return known;
+     if(known&&knownRank>=genericReplyRank)return known;
      if(genericReply)return genericReply;
+     if(known)return known;
     }
     return newReply(items);
    };
@@ -376,8 +405,8 @@ class WebBrowser{
      const sends=await page.locator(SEND).all();
      let send;
      for(const candidate of sends)if(await candidate.isEnabled()){send=candidate;break;}
-     if(send){baseline=await captureBaseline();submitted=true;try{await send.click({timeout:10000});}catch(error){check(current);if(!pageClosed&&!page?.isClosed())throw error;}break prepare;}
-     if(!sends.length){baseline=await captureBaseline();submitted=true;try{await input.press('Enter',{timeout:10000});}catch(error){check(current);if(!pageClosed&&!page?.isClosed())throw error;}break prepare;}
+     if(send){baseline=await captureBaseline();submitted=true;try{await send.click({timeout:10000});}catch(error){check(current);if(!pageClosed&&!page?.isClosed())throw error;}finally{submissionAttemptFinished=true;}break prepare;}
+     if(!sends.length){baseline=await captureBaseline();submitted=true;try{await input.press('Enter',{timeout:10000});}catch(error){check(current);if(!pageClosed&&!page?.isClosed())throw error;}finally{submissionAttemptFinished=true;}break prepare;}
      await delay(this.pollMs,current);
     }
    }
@@ -446,7 +475,7 @@ class WebBrowser{
    }
    throw Error('Web provider timed out before finishing a reply; the request was not retried automatically');
   }catch(error){
-   if(current.aborted){if(signal?.aborted||this.closed)throw cancelled();if(pageClosed)throw Error('Provider request page was closed before a response was selected. Keep it open until RabbitHole receives the answer. The request was not retried.');throw Error('Web provider timed out; it may already have received the request. The request was not retried automatically.');}
+   if(current.aborted){if(signal?.aborted||this.closed)throw cancelled();if(pageClosed)throw Error('Web provider wait timed out after the browser closed. RabbitHole tried to reopen the existing conversation, but the response was not recovered. The prompt was not resent.');throw Error('Web provider timed out; it may already have received the request. The request was not retried automatically.');}
    throw error;
   }finally{
    clearTimeout(timer);signal?.removeEventListener('abort',abort);current.removeEventListener('abort',close);

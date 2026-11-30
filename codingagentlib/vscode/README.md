@@ -656,6 +656,15 @@ an SVG edit. Sign in in the first window if needed, then close it. RabbitHole su
 request and returns the reply with its original `sessionId` and numeric `step`.
 RabbitHole extracts the current session and step response from a whole JSON reply, a JSON code fence or provider-added surrounding text. Automatic capture anchors to the submitted user message and prefers results visibly below it. If a provider reorders or virtualizes visible turns, fresh changed assistant content that follows the prompt in DOM order can still be captured, but only when it matches the active session, step and full protocol. Broad page text still needs an explicit picker selection. The native runtime validates the response before applying any allowed tool action.
 
+Fresh schema-valid replies inside provider-origin frames are also eligible for
+automatic capture, even when the frame does not repeat the submitted prompt.
+Unchanged frame content is part of the pre-submit baseline, and unrelated
+cross-origin frames remain excluded. If provider selectors and prompt-relative
+checks miss, RabbitHole scans every visible element in the provider page and its
+provider-origin frames for a complete reply with the active session ID and step.
+The full response schema is still required; existing matching replies from the
+pre-submit scan are rejected as stale.
+
 With **Review response** enabled, VS Code opens the browser content picker when a
 response is detected, so you can inspect and choose the valid current reply. With
 the checkbox disabled, a schema-valid detected reply proceeds automatically and
@@ -669,9 +678,13 @@ agent, save its element reference for future automatic capture, or select an
 element in the provider browser or from a screenshot. **Refresh browser content** re-reads the page without
 resending;
 **Continue waiting automatically** dismisses the picker. Automatic completion closes
-the picker. Stop, closing the request page or disposing the extension cancels it.
-Keep the request page open while choosing; the automatic deadline does not close
-it during manual recovery. Oversized/truncated content cannot be used: refresh
+the picker. Stop and disposing the extension cancel the request. If the submitted
+provider page or browser window closes, RabbitHole reports each recovery attempt,
+reopens the provider page up to three times and keeps checking the existing
+conversation without resending the prompt. If the provider asks for sign-in, sign
+in in the reopened window and leave it open. The panel reports response scan counts
+and recovery attempts. Keep the request page open while choosing; the automatic
+deadline does not close it during manual recovery. Oversized/truncated content cannot be used: refresh
 after the page contains a smaller response block. Selected
 text follows the same JSON parsing, session checks and tool permissions as an
 automatically collected reply. Generic page content is never used automatically.
