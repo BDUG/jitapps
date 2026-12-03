@@ -13,7 +13,8 @@ test("extension memory bridge configures and persists workspace-scoped notes wit
   const extension = path.resolve(__dirname, ".."),
     commands = new Map(),
     frames = [],
-    saved = new Map();
+    saved = new Map(),
+    secrets = new Map();
   let receive, panel;
   const uri = (fsPath) => ({ fsPath, scheme: "file", toString: () => fsPath });
   const vscode = {
@@ -55,6 +56,15 @@ test("extension memory bridge configures and persists workspace-scoped notes wit
     workspaceState: {
       get: (k, f) => saved.get(k) ?? f,
       update: async (k, v) => saved.set(k, v),
+    },
+    globalState: {
+      get: (k, f) => saved.get(k) ?? f,
+      update: async (k, v) => saved.set(k, v),
+    },
+    secrets: {
+      get: async (k) => secrets.get(k),
+      store: async (k, v) => secrets.set(k, v),
+      delete: async (k) => secrets.delete(k),
     },
   };
   const local = createRequire(path.join(extension, "src/extension.cjs")),
