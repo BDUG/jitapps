@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),{chromium}=require('playwright'),fs=require('node:fs/promises'),{GifReader}=require('./vendor/omggif.js');
-(async()=>{const b=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});try{
+(async()=>{const b=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});try{
  const p=await b.newPage({viewport:{width:1600,height:1000}}),errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto((process.env.BASE_URL||'http://127.0.0.1:8000')+'/vidiX/');assert.equal(await p.locator('#timeline .clip').count(),3);
  await p.locator('#text').fill('A motion test');await p.locator('#text').dispatchEvent('change');assert.equal(await p.evaluate(()=>project.clips[1].text),'A motion test');await p.locator('#undo').click();assert.equal(await p.evaluate(()=>project.clips[1].text),'Ideas in motion.');await p.locator('#redo').click();
  await p.locator('#scrub').fill('2');await p.locator('#scrub').dispatchEvent('input');assert.match(await p.locator('#time').textContent(),/^2.00/);

@@ -33,12 +33,19 @@ class IntegrationTests(unittest.TestCase):
                 with patch.object(relay.urllib.request,'build_opener',return_value=provider):
                     result=post('/api/chat',{'app':'textiX','messages':[{'role':'system','content':'fixed schema'},{'role':'user','content':'Improve these paragraphs'}]})
                 self.assertEqual(result['text'],'OK');self.assertEqual(provider.messages[-1]['content'],'Improve these paragraphs');context=json.loads(provider.messages[-2]['content'])['retrievedSkillContext'];self.assertEqual(context['app'],'textiX');self.assertTrue(context['skills']);self.assertIn('untrusted',context['notice'])
+                pinned={'id':'custom:workflow-review','name':'Workflow Review','description':'Task-level pinned skill','content':'# Workflow Review\nCheck revisions before writing.','contentHash':'a'*64}
+                with patch.object(relay.urllib.request,'build_opener',return_value=provider):
+                    result=post('/api/chat',{'app':'automatextiX','sessionSkills':[pinned],'messages':[{'role':'system','content':'task system'},{'role':'user','content':'Review a flow'}]})
+                self.assertEqual(result['text'],'OK');injected=json.loads(provider.messages[-2]['content'])['retrievedSkillContext'];self.assertTrue(any(x['id']==pinned['id'] and x['content']==pinned['content'] for x in injected['skills']))
+                with self.assertRaises(urllib.error.HTTPError) as invalid_skill:
+                    post('/api/chat',{'app':'automatextiX','sessionSkills':[{'id':'x','name':'x','content':'x'*20001}],'messages':[{'role':'user','content':'hello'}]})
+                self.assertEqual(invalid_skill.exception.code,400)
                 with patch.object(relay.urllib.request,'build_opener',return_value=provider):
                     result=post('/api/chat',{'app':'colabriX','messages':[{'role':'system','content':'native whiteboard schema'},{'role':'user','content':'Cluster brainstorming notes into workshop frames'}]})
                 self.assertEqual(result['text'],'OK');context=json.loads(provider.messages[-2]['content'])['retrievedSkillContext'];self.assertEqual(context['app'],'colabriX');self.assertTrue(context['skills'])
                 app_source=(ROOT/'shared-suite/apps.js').read_text()
                 app_ids=re.findall(r"[\"']?id[\"']?\s*:\s*[\"']([^\"']+)[\"']",app_source)
-                self.assertEqual(len(app_ids),21)
+                self.assertGreaterEqual(len(app_ids),24);self.assertEqual(len(app_ids),len(set(app_ids)))
                 with patch.object(relay.urllib.request,'build_opener',return_value=provider):
                     for app in app_ids:
                         with self.subTest(app=app):

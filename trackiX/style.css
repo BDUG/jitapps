@@ -137,6 +137,10 @@ dialog { width: min(520px, calc(100vw - 24px)); padding: 28px; border: 1px solid
 dialog::backdrop { background: #343b4355; backdrop-filter: blur(3px); }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; }
 .dialog-head h2 { font-size: 20px; }
+#trail-list, #requirement-list { list-style: none; padding: 0; display: grid; gap: 8px; }
+#trail-list > li, #requirement-list > li { border: 1px solid var(--tlal-border, #d9dde1); border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
+#trail-list p, #requirement-list p { margin: 6px 0; }
+#trail-list button, #requirement-list button { margin: 4px 5px 0 0; font-size: 11px; }
 @media (max-width: 1100px) {
   main { grid-template-columns: 240px minmax(320px, 1fr); }
   aside:last-of-type {

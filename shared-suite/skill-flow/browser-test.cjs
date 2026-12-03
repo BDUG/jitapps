@@ -1,6 +1,6 @@
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs/promises');
 (async()=>{
- const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});
  try{
   const page=await browser.newPage({viewport:{width:1450,height:1100}}),errors=[],downloads=[];page.on('pageerror',error=>errors.push(error.message));page.on('download',file=>downloads.push(file));
   const base=process.env.BASE_URL||'http://127.0.0.1:8000';await page.goto(base+'/shared-suite/skill-flow/');await page.waitForFunction(()=>window.SkillFlowApp);

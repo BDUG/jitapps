@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),{chromium}=require('playwright');
-(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});try{const context=await browser.newContext(),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));const base=process.env.BASE_URL||'http://127.0.0.1:8000';await page.goto(base+'/textiX/');await page.waitForFunction(()=>window.TextixEmbeds);
+(async()=>{const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});try{const context=await browser.newContext(),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));const base=process.env.BASE_URL||'http://127.0.0.1:8000';await page.goto(base+'/textiX/');await page.waitForFunction(()=>window.TextixEmbeds);
  const document=await page.evaluate(async()=>{
   const body='x'.repeat(26*1024*1024),checked=validateDocument({name:'N'.repeat(200),html:'<p>'+body+'</p>'});
   const image='data:image/png;base64,'+'A'.repeat(4000004),clean=sanitize('<img src="'+image+'">');

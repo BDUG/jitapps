@@ -15,7 +15,7 @@ const assert=require('node:assert/strict'),{chromium}=require('playwright'),fs=r
    });
    server.once('exit',()=>{clearTimeout(timer);reject(Error(stderr));});
   });
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});
   const context=await browser.newContext({viewport:{width:1500,height:1050}}),page=await context.newPage(),errors=[],external=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(base+'/'))external.push(r.url());});

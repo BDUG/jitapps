@@ -191,8 +191,8 @@ models or saved provider profiles. Profiles can point to remote APIs or locally
 running compatible services; selectors label loopback endpoints separately.
 Empty overrides inherit Default. Mixed
 inputs must fit one selected model; conflicting overrides fail. Explicit provider
-requests retain precedence. Applying routes to an idle editor agent pins their
-revision; changing routes then requires refresh rather than silent model switching.
+requests retain precedence. Chat requests use the currently saved routes, so route
+changes apply to subsequent requests without an editor refresh step.
 Remote provider credentials remain in the existing relay settings, accessible at
 `/relay/`; the sidebar does not receive keys.
 
@@ -270,3 +270,22 @@ never in server settings or configuration archives. Stop sends cancellation by
 request ID. Server shutdown closes the bridge/browser. Missing dependencies fail
 with an error; no manual copy/paste fallback is used. Sign-in/MFA/CAPTCHA require
 the user, and provider availability is separate from local fixture qualification.
+
+### Agent command isolation
+
+Agent command tools use relay host permissions by default. To run one-shot
+commands and managed scripts in the locally installed digest-pinned Docker
+image, configure both startup options:
+
+```sh
+python3 server/server.py \
+  --agent-docker-image registry.example/build@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+  --agent-command-isolation docker
+```
+
+The host verifies that the image is present and never pulls it. Container
+networking is disabled and the configured workspace is mounted. Interactive
+process tools and host Python environments are not available in Docker command
+isolation. The image must provide `python3`, which startup probes for the
+in-container watchdog that stops a task if the relay/client process is lost.
+Host mode remains the default.

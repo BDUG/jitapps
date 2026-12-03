@@ -3,6 +3,10 @@
 Qualification applies to an identified source-tree digest and artifact digest,
 not just a branch name or a passing unit-test count. Missing evidence remains
 `not-run`, `unavailable` or `failed`; it cannot satisfy a release requirement.
+Worktree-backed reports must record the Git commit plus a deterministic digest
+whose scope is explicit; a commit hash alone does not identify modified or
+untracked source. Package reports must also include the exact artifact SHA-256,
+byte length, platform and tool versions.
 
 ## Acceptance matrix
 
@@ -34,7 +38,17 @@ not just a branch name or a passing unit-test count. Missing evidence remains
 
 ## Evidence ledger
 
-`APPS-STATUS-REPORT.md` links current observed evidence. Machine-readable reports
-must identify required checks and their individual status, commands, tool/platform
-versions, source/artifact digests and explicit limitations. Qualification is only
-complete when every required acceptance-matrix row is backed by adequate evidence.
+`APPS-STATUS-REPORT.md` links current observed evidence. `.github/workflows/quality-gates.yml` defines pull-request/push unit gates, a Linux x64 VSIX packaging/provenance artifact job, and a manually dispatched Linux browser qualification run; until GitHub Actions produces reports, these jobs are configured but not observed. Machine-readable reports must identify required checks and their individual status, commands, tool/platform versions, source/artifact digests and explicit limitations. Qualification is only complete when every required acceptance-matrix row is backed by adequate evidence.
+
+For RQ-3, the app-by-app starting inventory and current open status are in
+`APP-FORMAT-MATRIX.md`. Selected app browser workflows do not close a format
+row: each advertised format needs import, native edit, export and reopen
+assertions for the semantics the app promises, or a documented limitation for
+lossy interchange.
+
+For VS Code worktree reports, `source.sha256` is computed over sorted
+Git-visible paths under `codingagentlib/vscode`; each entry hashes its relative
+path, file kind and bytes (or an explicit deleted marker). `source.commit`
+identifies the repository base. Package provenance records the exact VSIX path,
+SHA-256 and byte length separately. This definition binds dirty-source
+qualification without treating a commit hash as a complete worktree identity.

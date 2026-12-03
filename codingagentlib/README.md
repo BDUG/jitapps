@@ -461,6 +461,8 @@ Ten web-chat providers are available without API keys. The VS Code extension use
 | Case | Entry point / files you use | What you supply | Example |
 | --- | --- | --- | --- |
 | Reviewed coding runs | Python `Runtime`/`ReactAgent`, JavaScript `LocalRuntime`, Rust `CoreOptions` | Explicit reviewer/model callbacks and existing permissions | [Feature HOWTO](FEATURES.md) |
+| Isolated Python task execution | Python `DockerSandbox` / `docker_run_task` | Host-approved image, workspace and Docker runtime; optional in-workspace cwd | [Feature HOWTO](FEATURES.md#explicit-docker-execution) |
+| Isolated Agent command execution | Suite relay `--agent-command-isolation docker` | Locally available digest-pinned image with `python3`; host command allowlist | [Feature HOWTO](FEATURES.md#explicit-docker-execution) |
 | Local relay + LFM3 | Root `localrelayinference.sh`, RabbitHole configure bridge | Python, current editor extension, trusted CPU host or git/Cargo; optional named backup | [Runnable guide and screenshots](../LOCALRELAYINFERENCE.md) |
 | Configuration ZIPs | Root `configmanager.sh`, optional browser/editor bridges | Explicit archive path; `--vscode` and `--browser-origin` for live private stores; plaintext keys | [Archive guide](../docs/CONFIGMANAGER.md) |
 | Optional hosted input models | Server `/relay` UI, `model_hosting.py` / `model_routing.py` | Explicit suite relay, trusted Lighter executable and pinned model entries; local/remote profiles, no automatic launch | [Hosting setup](../server/README.md#optional-lighter-hosting-and-input-model-selection) |
@@ -765,6 +767,27 @@ executable and disposable profile to qualify real editor APIs and bundled native
 execution. Text file mentions support `#page=N`; combined previews enforce their
 48,000-character budget and report omitted content. Unit tests, browser-panel
 tests, actual editor-host runs and live-provider evaluation are separate evidence.
+The dedicated Agent Multiplexer view imports and exports versioned muxiX task
+boards as JSON. Imports are bounded, deduplicated drafts; they never start an
+agent. Persona/provider/skill mappings are checked against the selected
+workspace, and source sessions, tool selections and other unmapped values are
+shown as review notes rather than treated as runnable or resumable state.
+It also supports an explicitly configured external CLI task with a literal
+argument vector, a ready Git worktree, per-run approval, bounded/redacted output
+and a stored execution receipt. CLI tasks can use either a detached captured
+process or an interactive VS Code terminal. Terminal mode launches the configured
+executable directly with literal arguments, shows live output, and does not capture
+or persist that output; a still-open terminal can be focused and reconciled, while
+a missing terminal requires review and a fresh retry. A worktree is not an OS
+sandbox, and external CLI processes run with the user's OS permissions and network access. CLI
+credentials and session history remain managed by that CLI; interchange does
+not include its executable path or argument vector.
+Each multiplexer task can use the native read-only Plan mode or approved Build mode; Plan is unavailable for external CLI processes.
+Completed prerequisites pass a bounded, redacted result summary to dependent tasks as explicitly untrusted context with task/session provenance. This does not change run permissions.
+The VS Code Agent Multiplexer board renders task prerequisites as an SVG DAG and lets each task keep its own persona, provider/model, skills, runtime and permission settings. Queue runs follow dependency order and stop before tasks whose prerequisites did not complete.
+Saved per-task tool allowlists remain visible and survive edits or runs after editor reload when the live tool catalog has not been rediscovered; those saved entries stay locked until discovery refreshes the available choices.
+Typed graph contracts are checked on task edits, queueing, scheduling and launch: input fields must name selected prerequisite IDs, and required fields and data types must be guaranteed by producer output schemas. Legacy boards still open for review; incompatible dataflow cannot launch.
+The VS Code multiplexer also supports bounded agent handoffs between tasks in open workspaces. Messages enter a persisted recipient inbox and require explicit acceptance before the next explicit run; host interruption marks delivery uncertain for user-confirmed retry. Handoffs are untrusted context, not permission grants, and do not start or interrupt recipient tasks.
 Your standalone HTML assistant does not need this directory. Its provider,
 executable and context modules are extension-specific even when names resemble
 files in `javascript/`.
@@ -1060,8 +1083,33 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 
 - [vscode/test/agent-group-editor-host.cjs](vscode/test/agent-group-editor-host.cjs) — Real editor role-group verification.
 
+- [vscode/media/multiplexer.css](vscode/media/multiplexer.css) — Responsive dedicated task-board styling.
+- [vscode/media/multiplexer.js](vscode/media/multiplexer.js) — Multiplexer task configuration, explicit queue controls and muxiX board interchange actions.
+- [vscode/media/multiplexer.svg](vscode/media/multiplexer.svg) — Agent Multiplexer Activity Bar icon.
+- [vscode/src/multiplexer-cli.cjs](vscode/src/multiplexer-cli.cjs) — Bounded external CLI process runner using literal arguments, cancellation and output caps.
+- [vscode/src/multiplexer-cli-supervisor.cjs](vscode/src/multiplexer-cli-supervisor.cjs) — Detached per-task process owner, private control socket, bounded redacted runtime journal and extension-host reattachment.
+- [vscode/src/multiplexer-cli-terminal.cjs](vscode/src/multiplexer-cli-terminal.cjs) — Optional VS Code integrated terminal runner, lifecycle reconciliation and focus/stop actions for interactive CLI tasks.
+- [vscode/src/multiplexer-browser.cjs](vscode/src/multiplexer-browser.cjs) — Task-scoped Playwright browser tools and bounded workspace flow recording/replay, per-action approval, persisted native receipts, multimodal screenshot artifacts and context lifecycle.
+- [vscode/src/multiplexer-model.cjs](vscode/src/multiplexer-model.cjs) — Bounded task schema, lifecycle transitions, and safe muxiX task-board mapping.
+- [vscode/src/multiplexer-tools.cjs](vscode/src/multiplexer-tools.cjs) — Validates and narrows each built-in task to tools already available under host policy.
+- [vscode/src/multiplexer-view.cjs](vscode/src/multiplexer-view.cjs) — Workspace-state persistence, webview bridge, sequential queue runner, and JSON board import/export.
+- [vscode/src/multiplexer-runtime.cjs](vscode/src/multiplexer-runtime.cjs) — Validates task worktree state, resolves the native run root and guards dirty-session resumes.
+- [vscode/src/task-worktrees.cjs](vscode/src/task-worktrees.cjs) — Explicit local Git worktree preparation, bounded status/diff inspection, clean merge and safe close operations.
+- [vscode/test/multiplexer-browser.cjs](vscode/test/multiplexer-browser.cjs) — Chromium task configuration, launch and responsive-layout check.
+- [vscode/test/multiplexer-model.test.cjs](vscode/test/multiplexer-model.test.cjs) — Task bounds, lifecycle and interruption model tests.
+- [vscode/test/multiplexer-cli.test.cjs](vscode/test/multiplexer-cli.test.cjs) — Literal CLI argv, process bounds, cancellation and failure receipt tests.
+- [vscode/test/multiplexer-cli-supervisor.test.cjs](vscode/test/multiplexer-cli-supervisor.test.cjs) — Detached process survival, reattachment, control-socket cancellation and bounded-journal tests.
+- [vscode/test/multiplexer-cli-terminal.test.cjs](vscode/test/multiplexer-cli-terminal.test.cjs) — Interactive terminal argv, strict environment, completion and cancellation tests with a deterministic VS Code API fake.
+- [vscode/test/multiplexer-browser.test.cjs](vscode/test/multiplexer-browser.test.cjs) — Browser action validation, task context isolation, bounded results and cleanup tests.
+- [vscode/test/multiplexer-browser-host.test.cjs](vscode/test/multiplexer-browser-host.test.cjs) — Model tool injection, explicit host review, native session receipt recording and browser cleanup.
+- [vscode/test/multiplexer-browser-live.cjs](vscode/test/multiplexer-browser-live.cjs) — Local system-Chrome integration through navigation, page text, click, type, screenshot artifact and cleanup.
+- [vscode/test/multiplexer-browser-integration.cjs](vscode/test/multiplexer-browser-integration.cjs) — Real Rust worker, Controller, approved Playwright actions, durable receipts, screenshot privacy and cleanup end-to-end.
+- [vscode/test/multiplexer-view.test.cjs](vscode/test/multiplexer-view.test.cjs) — Persistence, queue stop and multi-root workspace tests.
+- [vscode/test/task-worktrees.test.cjs](vscode/test/task-worktrees.test.cjs) — Isolated Git lifecycle and dirty-base, dirty-worktree and stale-base guards.
+- [vscode/test/task-worktree-run.test.cjs](vscode/test/task-worktree-run.test.cjs) — Task board worktree-bound session persistence, inspection and reload coverage.
 
-Inventory: **433 existing nonignored SDK files**, including examples, documentation,
+
+Inventory: **459 existing nonignored SDK files**, including examples, documentation,
 fixtures and tests; build/cache/session artifacts are excluded. Each is listed
 below. Counts include the optional extension pack; importing the core does not
 load all these files.
@@ -1435,6 +1483,7 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/scripts/benchmark-turn.cjs](vscode/scripts/benchmark-turn.cjs) | Extension build/check/benchmark utility |
 | [vscode/scripts/build-native.cjs](vscode/scripts/build-native.cjs) | Extension build/check/benchmark utility |
 | [vscode/scripts/check-binary.cjs](vscode/scripts/check-binary.cjs) | Extension build/check/benchmark utility |
+| [vscode/scripts/release-provenance.cjs](vscode/scripts/release-provenance.cjs) | Deterministic Git-visible source and artifact identity report |
 | [vscode/scripts/test-editor-host.cjs](vscode/scripts/test-editor-host.cjs) | Disposable actual VS Code extension-host runner; requires an installed editor and display |
 | [vscode/src/action-review.cjs](vscode/src/action-review.cjs) | Extension host component: action review |
 | [vscode/src/agent-library.cjs](vscode/src/agent-library.cjs) | Extension host component: automatic skill/agent discovery, matching, destructive command guardrails, and secret redaction |
@@ -1484,6 +1533,7 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/test/provider-recovery.test.cjs](vscode/test/provider-recovery.test.cjs) | Test / fixture: provider recovery.test |
 | [vscode/test/provider-retry.test.cjs](vscode/test/provider-retry.test.cjs) | Test / fixture: provider retry.test |
 | [vscode/test/provider.test.cjs](vscode/test/provider.test.cjs) | Test / fixture: provider.test |
+| [vscode/test/release-provenance.test.cjs](vscode/test/release-provenance.test.cjs) | Test / fixture: release source and artifact digest coverage |
 | [vscode/test/review.test.cjs](vscode/test/review.test.cjs) | Test / fixture: review.test |
 | [vscode/test/run-deadline.test.cjs](vscode/test/run-deadline.test.cjs) | Test / fixture: run deadline.test |
 | [vscode/test/session-summary.test.cjs](vscode/test/session-summary.test.cjs) | Test / fixture: session summary.test |

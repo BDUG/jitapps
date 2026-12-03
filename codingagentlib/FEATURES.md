@@ -128,21 +128,68 @@ from codingagentlib import Runtime, DockerSandbox
 sandbox = DockerSandbox(workspace, default_image=approved_digest_reference,
                         require_digest=True)
 runtime = Runtime(workspace, commands=['docker'], docker_sandbox=sandbox)
+# Run from a project subdirectory while keeping the container mount bounded.
+result = sandbox.run_task(['-m', 'unittest'], entrypoint='python3',
+                          watchdog_seconds=70, cwd='services/api')
 ```
 
 Only host-approved images/network policies can be selected by a model. No images
 are pulled automatically. Execution drops capabilities, uses a non-root UID,
 read-only root filesystem, bounded tmpfs, CPU/memory/process limits and a host-
 selected workspace mount. `readOnly` controls that mount separately. The adapter
+accepts `cwd` as an existing directory inside that workspace and maps it below
+`/workspace`; absolute paths outside the workspace, missing directories and
+symlink escapes are rejected. The adapter
 bounds captured output while draining both pipes, handles deadlines/cancellation,
 and forcibly removes its named container when the client task finishes or fails.
 Commands follow the approved image's ENTRYPOINT contract; shell strings require
 a compatible image with `sh` available.
 
+The automatextiX workflow-command adapter uses a host-generated task entrypoint
+after checking the executable against the server allowlist. Agent and workflow
+command routes run that entrypoint as a child of the watchdog. The direct
+`docker_run_task` route likewise uses `sh` under the watchdog for its bounded
+shell task. Lower-level `DockerSandbox.run_task` calls without a watchdog preserve
+the selected image's configured ENTRYPOINT.
+
 The workspace mount is explicitly authorized data, not an automatic secret
 scrubber. Use a disposable sanitized workspace for generated or otherwise untrusted
-programs. Live tests cover one approved local Linux image; SIGKILL of the host,
-other platforms, daemon failures and complete RQ-5 qualification remain separate.
+programs. The server verifies watchdog support on one approved local Linux image;
+physical host power loss, other platforms, daemon failure and complete RQ-5
+qualification remain separate.
+
+To expose this tool through the suite relay, configure one image digest when
+starting the server:
+
+```sh
+python3 server/server.py --agent-docker-image \
+  registry.example/build@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+The image must already exist in the local Docker image store; the server checks
+for it and the sandbox never pulls it. The option enables `docker_run_task` with
+that image, no network and the configured workspace mount.
+`--agent-command-isolation docker` also routes one-shot `run_command`,
+`run_script`, `nodejs` and `python3` calls through the same digest-pinned image.
+The container runs as the relay user's numeric UID, has no inherited host
+environment, and receives the configured workspace plus a temporary per-command
+mount for managed scripts. Interactive process tools and host Python
+environments are removed from discovery and rejected if called directly. Host
+mode remains the default. The image must provide `python3`; startup runs a
+bounded capability probe and rejects images without it. An in-container watchdog
+stops tasks if the relay or Docker client process disappears. This does not by
+itself qualify host power loss, other platforms, generated-code quality or the
+complete release boundary.
+
+For example, start with both flags and include each executable the image must
+provide in the command allowlist:
+
+```sh
+python3 server/server.py \
+  --agent-docker-image registry.example/build@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+  --agent-command-isolation docker \
+  --agent-allow-command python3 --agent-allow-command node
+```
 
 ## Reproduce the focused checks
 
@@ -153,7 +200,7 @@ node codingagentlib/javascript/result-judge-test.cjs
 cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml --test result_judge --test core --test beyond_react
 node --test codingagentlib/vscode/test/decision-model.test.cjs
 CODINGAGENT_HOST_TEST_MODULE=feature-gaps-editor-host.cjs VSCODE_EXECUTABLE=/path/to/code node codingagentlib/vscode/scripts/test-editor-host.cjs
-# Opt-in; existing approved digest-pinned image with Python ENTRYPOINT only:
+# Opt-in; existing approved digest-pinned image with python3 available:
 python3 scripts/verify-agent-sandbox.py --image repository@sha256:YOUR_APPROVED_DIGEST
 ```
 

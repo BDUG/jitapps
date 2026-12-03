@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {agentControl}=require('./browser-tools.cjs');
 (async()=>{
- const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});
  try{
   const page=await browser.newPage();let resumed=0;
   const fixture={id:'partial-run',createdAt:new Date().toISOString(),goal:'Create a game',status:'complete',tool:'textiX',events:[{kind:'observation',value:{tool:'apply_project',ok:true,result:{}}},{kind:'assistant',value:{step:1,status:'done',plan:'Report limits',outcome:'partial',summary:'Game proposed; verification remains blocked.',tasks:[{id:'build',title:'Create game',status:'done'},{id:'verify',title:'Validate proposal',status:'blocked'}]}}]};

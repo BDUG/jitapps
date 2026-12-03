@@ -355,7 +355,7 @@ native `read_file`/`read_files` tools instead of treating a preview as a full fi
 For app hosts, run
 `CHROMIUM_PATH=/path/to/chromium node scripts/verify-app-readiness.cjs --report /tmp/app-readiness.json`
 with Playwright available through normal Node resolution or `NODE_PATH`. The
-runner checks shared capability access across all 24 apps and selected native
+runner checks shared capability access across all 25 apps and selected native
 review/recovery and import/export paths. Consult the
 [current evidence](../../specs/APPS-STATUS-REPORT.md) for actual commands and
 coverage; browser checks, editor-host checks, live model quality and external

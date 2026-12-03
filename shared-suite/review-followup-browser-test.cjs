@@ -34,7 +34,7 @@ const assert = require("node:assert/strict"),
     setTimeout(() => reject(Error(stderr)), 10000).unref();
   });
   const browser = await chromium.launch({
-    executablePath: "/usr/bin/chromium",
+    executablePath: (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),
     args: ["--no-sandbox"],
   });
   try {

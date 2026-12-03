@@ -32,16 +32,23 @@
   },
   "activationEvents": [
     "onCommand:codingagent.open",
+    "onCommand:codingagent.openMultiplexer",
     "onCommand:codingagent.attachFile",
     "onCommand:codingagent.attachSelection",
     "onView:codingagent.chatView",
-    "onUri"
+    "onView:codingagent.multiplexerView",
+    "onUri",
+    "onCommand:codingagent.inspectOutput"
   ],
   "contributes": {
     "commands": [
       {
         "command": "codingagent.open",
         "title": "RabbitHole: Open Chat"
+      },
+      {
+        "command": "codingagent.openMultiplexer",
+        "title": "RabbitHole: Open Agent Multiplexer"
       },
       {
         "command": "codingagent.provider",
@@ -87,10 +94,19 @@
       {
         "command": "codingagent.takeWebResponse",
         "title": "RabbitHole: Take Web Provider Response"
+      },
+      {
+        "command": "codingagent.inspectOutput",
+        "title": "RabbitHole: Inspect Retained Command Output"
       }
     ],
     "viewsContainers": {
       "activitybar": [
+        {
+          "id": "codingagentMultiplexer",
+          "title": "Agent Multiplexer",
+          "icon": "media/multiplexer.svg"
+        },
         {
           "id": "rabbithole",
           "title": "RabbitHole",
@@ -99,6 +115,13 @@
       ]
     },
     "views": {
+      "codingagentMultiplexer": [
+        {
+          "type": "webview",
+          "id": "codingagent.multiplexerView",
+          "name": "Agent Multiplexer"
+        }
+      ],
       "rabbithole": [
         {
           "type": "webview",
@@ -700,12 +723,6 @@
           "default": {},
           "scope": "machine",
           "description": "Optional result judge provider configuration ({ endpoint, model, transport, profileId }); purposeModels.judge takes precedence."
-        },
-        "codingagent.modelRoutingRevision": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "description": "Saved server input-route revision selected by the Model Hosting view; stale routes fail instead of switching models silently."
         }
       }
     }

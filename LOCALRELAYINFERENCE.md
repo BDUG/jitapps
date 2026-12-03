@@ -95,7 +95,7 @@ An occupied relay port fails setup; the launcher never takes over another relay.
 Settings persist after shutdown, so restart the launcher or restore the backup
 before using the stopped endpoint. Failed model loading retains the previous routes.
 Logs and the launch report are private files beside the provider configuration;
-the report records actual ports, model, routing revision, command and effective
+the report records actual ports, model, routes, command and effective
 editor settings with recognized credential fields redacted. Treat free-text settings
 and an optional test-prompt response as private data.
 
@@ -154,9 +154,10 @@ fallback before PATH; Hugging Face uses its standard cache/auth environment.
 
 ## Every adapted RabbitHole parameter
 
-Each name has the `codingagent.` prefix. `origin` is the actual loopback relay URL;
-`revision` is the server's current routing hash. All 14 values are verified through
-the editor API, including effective workspace/folder overrides.
+Each name has the `codingagent.` prefix. `origin` is the actual loopback relay URL.
+All 13 values are verified through the editor API, including effective
+workspace/folder overrides. Current saved routes apply to each request without a
+revision handshake.
 
 | Parameter | Applied value |
 | --- | --- |
@@ -164,7 +165,6 @@ the editor API, including effective workspace/folder overrides.
 | `endpoint` | `origin/api/chat` |
 | `model` | `server-routing` |
 | `webProvider` | Empty; disable the manual-web override |
-| `modelRoutingRevision` | Actual routing revision |
 | `inputModalities` | `["text"]` |
 | `requestTimeoutSeconds` | `--request-timeout` |
 | `purposeModels` | `{}` |

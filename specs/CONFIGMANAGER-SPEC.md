@@ -118,3 +118,16 @@ existing VS Code `workspaceState` memento bridge under a workspace-scoped key.
 The generic memento capture/restore path includes this state; no endpoint key or
 credential is stored in the route map. API credentials remain in the existing
 SecretStorage `providerKey:<origin>` namespace.
+
+Multiplexer one-time schedules are stored inside the existing workspace-scoped
+`codingagent.multiplexer:v1:<digest>` board in VS Code `workspaceState`. The
+existing memento archive captures/restores the full task record, including its
+schedule timestamp; there is no separate scheduler database, new secret, or
+filesystem mapping. The configmanager regression fixture includes a scheduled
+task in its workspace-state roundtrip.
+
+muxiX scheduled-task metadata (`scheduledAt` and `scheduleApprovedAt`) remains in
+the existing `tlal-muxix-v1` board value, captured through the generic
+origin-scoped localStorage bridge. A disposable Chrome collect/restore fixture
+covers preservation of the scheduled task fields; no new browser key, IndexedDB
+store, credential, or archive mapping was introduced.

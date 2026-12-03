@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 (async()=>{
- const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});
  try{
   const context=await browser.newContext({viewport:{width:1400,height:1000}}),base=process.env.BASE_URL||'http://127.0.0.1:8013';
   const home=await context.newPage();await home.goto(base+'/');await home.waitForFunction(()=>window.SuiteDisk&&window.SuiteApps);

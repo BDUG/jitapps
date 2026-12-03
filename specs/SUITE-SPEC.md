@@ -1,7 +1,7 @@
 # TLAL OS Suite Specification
 
 ## 1. Scope & Architecture
-- **24 local-first single-page apps** sharing `shared-suite/` (workspace, virtual disk, Content Hub, templates, project ZIP, search/replace, quality baselines, TLAL OS theme), `shared-ai/` (provider chat, paging, multimodal, prompt library), and `shared-agent/` (coding agent UI, loop, review, inspection).
+- **26 local-first single-page apps** sharing `shared-suite/` (workspace, virtual disk, Content Hub, templates, project ZIP, search/replace, quality baselines, TLAL OS theme), `shared-ai/` (provider chat, paging, multimodal, prompt library), and `shared-agent/` (coding agent UI, loop, review, inspection).
 - **Local Python Relay (`server/server.py`)**: Serves all static apps, AI provider relay (`/api/chat`, `/relay`), research crawler (`/api/research`), shared skill catalog (`/api/skills`), project storage (`/api/projects`), and the Coding Agent runtime (`/api/agent`).
 
 ## 2. Invariants & Security Requirements
@@ -36,7 +36,7 @@
   executable history are never rewritten or run by inventory operations.
 - Acceptance: deterministic query tests cover numeric bounds, mixed values,
   literal untrusted text, stable identity and pagination; browser checks visit all
-  24 apps, exercise native capability access and filter/export behavior, and assert
+  26 apps, exercise native capability access and filter/export behavior, and assert
   no document/audit mutation or unsolicited model/command execution.
 
 ## 5. Browser readiness evidence

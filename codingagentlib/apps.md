@@ -1,6 +1,6 @@
 # App requirements and integration map
 
-This map summarizes all 24 apps registered in [SuiteApps](../shared-suite/apps.js).
+This map summarizes all 26 apps registered in [SuiteApps](../shared-suite/apps.js).
 Use it when embedding an app, preparing a build, registering tools or deciding
 which views and services a coding-agent host must provide. It describes the current
 `index.html` integrations and native models; it is not a declaration that every
@@ -9,7 +9,7 @@ optional feature is required for basic editing.
 For reproducible browser qualification, run
 `node scripts/verify-app-readiness.cjs --report /tmp/app-readiness.json` from the
 repository root with Playwright available and `CHROMIUM_PATH` set when needed.
-It checks capability access across all 24 apps, selected native review/recovery
+It checks capability access across all 26 apps, selected native review/recovery
 and import/export workflows. See the [current evidence and explicit coverage
 limits](../specs/APPS-STATUS-REPORT.md); passing these workflows does not establish
 complete format fidelity or a configured AI provider for every app.
@@ -84,13 +84,14 @@ automatically; sign-in and security challenges still require the user.
 | [sheetiX](../sheetiX/README.md) | C | Sheet tabs; cell grid; formula bar; function help; formatting/fill controls; find/import/export | Cell addressing and selection, formula calculation, styles/number formats, relative/absolute fill, sheet operations and XLSX exchange |
 | [codeiX](../codeiX/README.md) | C | Project explorer/tabs; code editor; sandboxed HTML preview; chat/coding tab; proposed-file review; local-workspace controls | Validated file/project edits, AI exclusions, native file review, sandbox preview, optional directory write-back and Tauri export |
 | [appiX](../appiX/README.md) | C | Source/visual app editor; screens/components; state/bindings/interactions; live preview; build/export/deploy controls | Validated app source and designer model, UI SDK rendering, screen/state flows, sandboxed preview, static/native export scaffolds |
-| [automatextiX](../automatextiX/README.md) | C | Workflow canvas; node palette; selected-step configuration; run status/logs; results | Workflow DAG editing, connections/mappings, explicit run/stop, data transforms and configured file/AI/web/command steps |
+| [automatextiX](../automatextiX/README.md) | C | Workflow canvas; node palette; selected-step configuration; run status/logs; results | Workflow DAG editing with searchable quick-add step palette, shift multi-select, group movement/alignment, configured subgraph duplication, per-connection field mappings, explicit run/stop, data transforms, configurable bounded HTTP/Web per-item concurrency, and configured file/AI/web/command steps plus durable bounded Coding Agent tasks |
 | [reportiX](../reportiX/README.md) | C | Research query/brief; source library; selection; research log; report/evidence preview; search settings; chat | Collect evidence, select sources, maintain source IDs/citations, generate/review reports and inspect limitations |
 | [presentiX](../presentiX/README.md) | C | Slide list; slide canvas; object/typography properties; speaker notes; animation/presentation view; import/export | Slide/object editing, images/text/shapes, animation, notes, presentation playback and PPTX/package exchange |
 | [sketchiX](../sketchiX/README.md) | C | Diagram canvas; node/edge inspector; shape palette/library; UML/SysML/GSN modes; separate sketch and shape-editor pages | Typed diagrams, connectors/routing, layout, freehand/vector artwork, reusable shapes and diagram/presentation interchange |
 | [mindiX](../mindiX/README.md) | C | Mind-map canvas; topic editor; branch navigation; topic properties/images; relationships; outline/export | Topic tree editing, collapse/expand/layout, owners/progress/dates, cross-links, images and outline/diagram interchange |
 | [projectiX](../projectiX/README.md) | C | Task table; Gantt timeline; task details; dependency/resource controls; import/export | Task hierarchy, duration/progress/milestones, predecessor constraints, phase rollups, resource assignments and schedule interchange |
-| [trackiX](../trackiX/README.md) | C | Sprints & backlog sidebar; 5-column Kanban board & list view; issue inspector & comments; import/export | Epics, stories, tasks, bugs, subtasks, sprints, story points, blockers, Undo/Redo, CSV/JSON export and capability actions |
+| [trackiX](../trackiX/README.md) | C | Sprints & backlog sidebar; 5-column Kanban board & list view; issue inspector, comments and development trails; import/export | Epics, stories, tasks, bugs, subtasks, sprints, story points, blockers, goal/session/trace/checkpoint/commit/diff/check/review evidence, explicit VS Code session/Git evidence import, trail-aware search with stale-check detection, Undo/Redo, CSV/JSON export and capability actions |
+| [muxiX](../muxiX/README.md) | P | Task queue/DAG, typed data ports, task configuration, local durable-session results and import/export | Explicitly confirmed runs through the local Coding Agent runtime with prerequisite ordering, schema-validated JSON outputs, live tool permission checks, revision-pinned relay profiles/skills and interrupted-task recovery; dependency graphs run sequentially; no external CLI/worktree isolation |
 
 ## Per-app dependencies, data and workflows
 
@@ -145,12 +146,12 @@ Workspace stack; it does not mean those apps require the sheetiX editor UI.
 
 ### rstiX
 
-- **Views:** RST file browser/editor; needs list; selected need; dependency graph/review; project ontology/knowledge graph.
-- **Native tools:** Parse RST and exported needs, edit dependency options, drafts, graph navigation, project-memory sessions and GitHub import.
-- **Data/export requirements:** RST source/folders; exported needs JSON; project/ZIP; graph and ontology exchanges.
+- **Views:** Markdown/reStructuredText document editor with Visual/Split/Source modes; needs list; selected need; dependency graph/review; project ontology/knowledge graph.
+- **Native tools:** Source-backed visual editing of the markiX-supported Markdown/RST subset, including toolbar actions to insert headings, paragraphs, lists and code blocks or remove a supported selected block; source drafts and recovery; Sphinx-Needs dependency editing; project-memory sessions and pinned GitHub RST import. Structural edits insert/remove only at the selected source-block boundary and leave adjacent unsupported markup unchanged.
+- **Data/export requirements:** `.md`, `.markdown`, `.rst`, `.rest` files/folders/ZIP; exported needs JSON; project/ZIP; graph and ontology exchanges.
 - **Services and platform:** Local RST editing needs no provider. GitHub discovery/import uses its configured network/backend path; coding/project-memory services use the relay.
-- **Direct app/format scripts:** [../architex/vendor/jszip.min.js](../architex/vendor/jszip.min.js), [../architex/sphinx-rst.js](../architex/sphinx-rst.js), [model.js](../rstiX/model.js), [drafts.js](../rstiX/drafts.js), [memory-session.js](../rstiX/memory-session.js), [app.js](../rstiX/app.js), [github.js](../rstiX/github.js), [github-ui.js](../rstiX/github-ui.js), [ai-adapter.js](../rstiX/ai-adapter.js).
-- **Example:** Load a needs project, inspect dependencies, edit source options and export source with provenance intact.
+- **Direct app/format scripts:** [../architex/vendor/jszip.min.js](../architex/vendor/jszip.min.js), [../architex/sphinx-rst.js](../architex/sphinx-rst.js), [../markiX/model.js](../markiX/model.js), [model.js](../rstiX/model.js), [document-editor.js](../rstiX/document-editor.js), [drafts.js](../rstiX/drafts.js), [memory-session.js](../rstiX/memory-session.js), [app.js](../rstiX/app.js), [github.js](../rstiX/github.js), [github-ui.js](../rstiX/github-ui.js), [ai-adapter.js](../rstiX/ai-adapter.js).
+- **Example:** Open a Markdown guide or RST needs project, edit a supported heading visually while preserving unknown directives, then inspect dependency links and export.
 
 ### mockiX
 
@@ -262,11 +263,11 @@ Workspace stack; it does not mean those apps require the sheetiX editor UI.
 
 ### automatextiX
 
-- **Views:** Workflow canvas; node palette; selected-step configuration; run status/logs; results.
-- **Native tools:** Workflow DAG editing, connections/mappings, explicit run/stop, data transforms and configured file/AI/web/command steps.
+- **Views:** Workflow canvas; searchable keyboard step palette; selected-step configuration; run status/logs; results.
+- **Native tools:** Workflow DAG editing with shift multi-select, group movement/alignment, configured subgraph duplication, per-connection field mappings, explicit run/stop, data transforms, configurable bounded HTTP/Web per-item concurrency, and configured file/AI/web/command steps plus durable bounded Coding Agent tasks with all-item prompt and minimum session-call preflight. AI tasks can pin a relay model profile revision and include task-specific agent and skill guidance; those instructions do not grant executable tools or permissions.
 - **Data/export requirements:** Native workflow JSON/schema; generated result files.
-- **Services and platform:** Editing and pure local transforms need no provider. Each executed step needs its own service: virtual disk, AI relay, web access or approved server command runner. Imported workflows do not execute automatically.
-- **Direct app/format scripts:** [engine.js](../automatextiX/engine.js), [app.js](../automatextiX/app.js), [ai-adapter.js](../automatextiX/ai-adapter.js).
+- **Services and platform:** Editing and pure local transforms need no provider. Each executed step needs its own service: virtual disk, AI relay, web access or approved server command runner. Agent task prompts, skills and workspace observations can contain private data, so remote Agent-task relays require HTTPS; localhost HTTP is allowed for development. Imported workflows do not execute automatically.
+- **Direct app/format scripts:** [engine.js](../automatextiX/engine.js), [app.js](../automatextiX/app.js), [ai-adapter.js](../automatextiX/ai-adapter.js), [agent-task.js](../automatextiX/agent-task.js). Agent task nodes use the existing shared JavaScript Coding Agent loop and local `/api/agent` runtime; they do not enable tool access for AI chat nodes.
 - **Example:** Build a file → transform → file workflow, inspect mappings, run it explicitly and review retained step results.
 
 ### reportiX
@@ -314,7 +315,15 @@ Workspace stack; it does not mean those apps require the sheetiX editor UI.
 - **Direct app/format scripts:** [../architex/vendor/jszip.min.js](../architex/vendor/jszip.min.js), [../architex/vendor/exceljs.min.js](../architex/vendor/exceljs.min.js), [../presentiX/animation.js](../presentiX/animation.js), [../presentiX/project.js](../presentiX/project.js), [../presentiX/pptx.js](../presentiX/pptx.js), [../sketchiX/sysml.js](../sketchiX/sysml.js), [../sketchiX/model.js](../sketchiX/model.js), [../sketchiX/io.js](../sketchiX/io.js), [model.js](../projectiX/model.js), [io.js](../projectiX/io.js), [app.js](../projectiX/app.js), [ai-adapter.js](../projectiX/ai-adapter.js).
 - **Example:** Plan dependent tasks, roll up phase progress, inspect incomplete tasks with numeric filters and export the plan.
 
+### muxiX
+
+- **Direct app/format scripts:** [model.js](../muxiX/model.js), [render.js](../muxiX/render.js), [app.js](../muxiX/app.js), [agent-profiles.js](../muxiX/agent-profiles.js), [ai-adapter.js](../muxiX/ai-adapter.js), and the shared [Agent task adapter](../automatextiX/agent-task.js).
+- **Native view:** bounded task graph, per-task configuration, execution state, saved durable session, redacted CLI result summaries for dependent nodes, interrupted recovery and versioned board JSON interchange with the VS Code Agent Multiplexer. Imported tasks remain drafts and source sessions are not resumed.
+- **Runtime:** explicit confirmation followed by sequential durable Coding Agent sessions via same-origin `/api/agent`; live tool permissions, exact-name catalog skills, optional relay profile identity pinning, and server-side authorization. Workspace access is the relay-configured agent workspace. It does not expose the browser host filesystem or provide external CLI/worktree isolation.
+
 ### trackiX
+
+- **Development trails:** Each issue can hold bounded, timestamped session/checkpoint/commit/diff/check/review/merge evidence. Explicit VS Code trail export reads linked sessions from the selected workspace's native session store and emits up to 50 content-free event summaries plus a task checkpoint; prompts, reasoning, paths, command arguments, tool output and source contents are omitted, and unavailable sessions are reported. For Git workspaces it also records observed HEAD/branch/relative changed paths/line counts without inferring task ownership of dirty files. trackiX does not poll or upload activity in the background. Local search includes linked goal and evidence text; check status becomes stale when its issue inputs change.
 
 - **Views:** Sprints & backlog sidebar; 5-column Kanban board and sortable list view; issue inspector & comments; JSON/CSV export dialog.
 - **Native tools:** Epics, stories, tasks, bugs, subtasks, sprints, story points, blockers, Undo/Redo, capability inventory/actions and JSON/CSV export.
@@ -373,7 +382,7 @@ service here does not establish a new live integration or end-to-end test result
 
 ## Standalone two-view SDK teaching host
 
-[Two-view example](examples/two-views/README.md) is separate from the 24 registered
+[Two-view example](examples/two-views/README.md) is separate from the 26 registered
 suite apps. It displays a fixed SVG circle and styled rich-text note with distinct
 `svg_color` and `rich_text` edit tools, chat and a bottom trace/export panel.
 Python, Node (JavaScript/TypeScript SDK) and native Rust implement the handlers
@@ -411,7 +420,10 @@ The shared ReAct loop now preserves configured decision vetoes through repair
 limits and requires its optional result-judge helper when review is enabled.
 Standalone browser embeddings must load that helper explicitly. Python relay
 hosts can supply tool-review callbacks and a Docker adapter; apps do not silently
-load executable approval policies or start containers. See [feature differences](FEATURES.md).
+load executable approval policies or start containers. The suite relay can opt
+the Python Agent's one-shot command tools into a digest-pinned Docker image with
+an in-container watchdog; interactive processes and host Python environments
+are disabled in that mode. See [feature differences](FEATURES.md).
 
 
 SuiteDB shared-server hosts can optionally use the authenticated ASGI boundary

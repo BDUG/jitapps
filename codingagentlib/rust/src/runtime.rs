@@ -347,6 +347,64 @@ impl Runtime {
         events.push(json!({"index":events.len(),"kind":kind,"value":value}));
         self.save(id)
     }
+    pub fn host_tool_begin(&mut self, id: &str, response: &Value) -> Result<Value> {
+        let session = self.session(id)?;
+        let step = response["step"].as_u64().ok_or("Missing host tool step")?;
+        let action = &response["action"];
+        let tool = action["tool"].as_str().ok_or("Missing host tool name")?;
+        let args = &action["args"];
+        if session["status"] != "running" || session["pending"].as_u64() != Some(step)
+            || response["sessionId"] != id || response["status"] != "act"
+            || response["plan"].as_str().is_none_or(|v| v.trim().is_empty())
+            || !["browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot"].contains(&tool)
+            || !args.is_object() || args.to_string().len() > 8192
+        { return Err("Invalid or stale host tool action".into()); }
+        if let Some(tasks) = response.get("tasks") { crate::planning::validate(tasks)?; }
+        let empty_tasks = json!([]);
+        let tasks = response.get("tasks").or_else(|| crate::planning::latest(&session["events"])).unwrap_or(&empty_tasks);
+        crate::planning::action(tasks, action)?;
+        let call = format!("{id}_{step}");
+        let fingerprint = hash(serde_json::to_string(&json!({"tool":tool,"args":args}))?.as_bytes());
+        if let Some(receipt) = session["receipts"].get(&call) {
+            if receipt["fingerprint"] != fingerprint { return Err("Call ID already belongs to another host action".into()); }
+            if receipt["state"] == "complete" { return Ok(json!({"state":"complete","observation":receipt["observation"]})); }
+            return Err("Host action outcome is uncertain; inspect the browser before retrying".into());
+        }
+        let saved = self.sessions.get_mut(id).ok_or("Unknown session")?;
+        saved["receipts"][&call] = json!({"state":"running","fingerprint":fingerprint,"tool":tool,"args":args,"step":step});
+        let events = saved["events"].as_array_mut().ok_or("Invalid session events")?;
+        events.push(json!({"index":events.len(),"kind":"assistant","value":response}));
+        self.save(id)?;
+        Ok(json!({"state":"started","callId":call,"fingerprint":fingerprint,"tool":tool}))
+    }
+    pub fn host_tool_finish(&mut self, id: &str, call: &str, fingerprint: &str, outcome: &Value) -> Result<Value> {
+        if call.len() > 200 || !call.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            || fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+            || !outcome.is_object() || serde_json::to_vec(outcome)?.len() > 2_500_000
+        { return Err("Invalid or oversized host tool result".into()); }
+        let session = self.session(id)?;
+        let receipt = session["receipts"].get(call).ok_or("Unknown host tool call")?;
+        if receipt["fingerprint"] != fingerprint { return Err("Host tool fingerprint mismatch".into()); }
+        if receipt["state"] == "complete" { return Ok(json!({"status":"continue","observation":receipt["observation"],"replayedReceipt":true})); }
+        if receipt["state"] != "running" { return Err("Host tool call is no longer active".into()); }
+        let tool = receipt["tool"].as_str().ok_or("Missing recorded host tool")?.to_owned();
+        let step = receipt["step"].as_u64().ok_or("Missing recorded host step")?;
+        if session["pending"].as_u64() != Some(step) { return Err("Host tool result has no matching reserved turn".into()); }
+        let observation = if outcome["ok"] == true {
+            if outcome.get("result").is_none() { return Err("Successful host result is missing result data".into()); }
+            json!({"id":call,"tool":tool,"ok":true,"result":outcome["result"]})
+        } else {
+            let error = outcome["error"].as_str().ok_or("Failed host result is missing error text")?;
+            json!({"id":call,"tool":tool,"ok":false,"error":error.chars().take(2000).collect::<String>()})
+        };
+        let saved = self.sessions.get_mut(id).ok_or("Unknown session")?;
+        saved["receipts"][call] = json!({"state":"complete","fingerprint":fingerprint,"observation":observation});
+        saved["pending"] = Value::Null;
+        let events = saved["events"].as_array_mut().ok_or("Invalid session events")?;
+        events.push(json!({"index":events.len(),"kind":"observation","value":observation}));
+        self.save(id)?;
+        Ok(json!({"status":"continue","observation":observation}))
+    }
     pub(crate) fn pause_owned_processes(&mut self,id:&str) {
         self.processes.retain(|_,process|process.owner!=id);
     }
@@ -694,6 +752,15 @@ impl Runtime {
                 }
                 s["status"] = json!("running");
                 s["pending"] = Value::Null;
+                let uncertain: Vec<(String, Value)> = s["receipts"].as_object().into_iter().flat_map(|receipts| receipts.iter())
+                    .filter(|(_, receipt)| receipt["state"] == "running" && receipt["tool"].as_str().is_some_and(|name| name.starts_with("browser_")))
+                    .map(|(call, receipt)| (call.clone(), receipt.clone())).collect();
+                for (call, receipt) in uncertain {
+                    let observation = json!({"id":call,"tool":receipt["tool"],"ok":false,"code":"uncertain_host_action","error":"The browser action was interrupted before its receipt was saved. Inspect the task browser state before proposing another action; it was not replayed."});
+                    s["receipts"][&call] = json!({"state":"interrupted","fingerprint":receipt["fingerprint"],"observation":observation});
+                    let events = s["events"].as_array_mut().ok_or("Invalid session events")?;
+                    events.push(json!({"index":events.len(),"kind":"observation","value":observation}));
+                }
                 cancel.0.store(false, Ordering::SeqCst);
                 self.save(id)?;
                 self.session(id)

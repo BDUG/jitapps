@@ -454,7 +454,7 @@ def handle(request):
                                   bridge_timeout=120)
         user_dir = Path(request['editorUser']).expanduser() if request.get('editorUser') else legacy.cm.editor_user(Path.home())
         settings = dict(transport='relay', endpoint=relay+'/api/chat', model=profile['model'], webProvider=[],
-                        modelRoutingRevision='', purposeModels={}, decisionModel={}, reviewerModel={}, judgeModel={},
+                        purposeModels={}, decisionModel={}, reviewerModel={}, judgeModel={},
                         handoffMode='off', handoffContinuation={}, handoffDetector={})
         legacy.cm.editor_exchange(args, user_dir, {'settings': settings}, action='configure')
         return {'message': 'Applied and verified RabbitHole settings through the editor bridge.'}

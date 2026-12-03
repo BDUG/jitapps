@@ -83,8 +83,7 @@ def main():
                 assert status == 200, saved
                 assert request('/api/health')[1]['inputModelRouting'] is True
                 chat = {'messages': [{'role': 'user', 'content': [
-                    {'type': 'text', 'text': 'What is two plus two? Answer briefly.'}]}],
-                    'routingRevision': saved['revision']}
+                    {'type': 'text', 'text': 'What is two plus two? Answer briefly.'}]}]}
                 assert request('/api/chat', chat)[0] == 503, 'Save implicitly started inference'
                 assert request(data={'action': 'start', 'id': 'lfm3'})[0] == 202
                 deadline = time.monotonic()+305
@@ -103,14 +102,13 @@ def main():
                 status, answer = request('/api/chat', chat)
                 seconds = round(time.monotonic()-started, 3)
                 assert status == 200 and re.search(r'\b4\b', answer.get('text', '')), answer
-                assert request('/api/chat', {**chat, 'routingRevision': 'stale'})[0] == 400
                 assert request(data={'action': 'stop', 'id': 'lfm3'})[0] == 200
                 assert request('/api/chat', chat)[0] == 503
                 report = {'passed': True, 'repository': 'LiquidAI/LFM3-1.7B', 'revision': REVISION,
                           'lighterExecutable': str(binary), 'inferenceSeconds': seconds, 'answer': answer,
                           'checks': ['protected-management-HTTP', 'route-health-diagnostic', 'save-does-not-start', 'explicit-native-start',
                                      'local-default-fallback', 'text-part-adapter', 'actual-native-inference',
-                                     'stale-route-denial', 'explicit-stop', 'stopped-model-denial']}
+                                     'current-route-selection', 'explicit-stop', 'stopped-model-denial']}
                 if args.report:
                     args.report.write_text(json.dumps(report, indent=2)+'\n')
                 print(json.dumps(report))

@@ -534,7 +534,7 @@ def source_digests():
     result['codingagentlib/vscode/package.json'] = hashlib.sha256((ROOT/'codingagentlib/vscode/package.json').read_bytes()).hexdigest()
     for name in sorted(set(files)):
         path = ROOT/name
-        if not name or path.suffix not in {'.js', '.cjs', '.py', '.rs', '.html'} or any(part in {'node_modules', 'examples', 'tests', 'qualification', 'assets', 'skill_sources'} for part in path.relative_to(ROOT).parts) or re.search(r'test|fixture', path.name) or name.startswith(('scripts/verify-', 'scripts/test_', 'scripts/generate_', 'scripts/benchmark-')) or not path.is_file():
+        if not name or path.suffix not in {'.js', '.cjs', '.py', '.rs', '.html'} or any(part in {'node_modules', 'examples', 'test', 'tests', 'qualification', 'assets', 'skill_sources', 'snapshots', '.codingagentlib-rust'} for part in path.relative_to(ROOT).parts) or re.search(r'test|fixture', path.name) or name.startswith(('scripts/verify-', 'scripts/test_', 'scripts/generate_', 'scripts/benchmark-')) or not path.is_file():
             continue
         lines = [line.strip() for line in path.read_text(errors='replace').splitlines() if pattern.search(line)]
         if lines:

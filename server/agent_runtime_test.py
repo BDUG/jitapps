@@ -9,7 +9,7 @@ import unittest
 import uuid
 import hashlib
 from unittest.mock import patch
-from server.agent_runtime import Runtime
+from server.agent_runtime import Runtime, TOOLS, TOOL_EDIT_NAMES, TOOL_COMMAND_NAMES, TOOL_READ_ONLY_NAMES
 
 class AgentRuntimeTests(unittest.TestCase):
     def setUp(self):
@@ -17,6 +17,16 @@ class AgentRuntimeTests(unittest.TestCase):
         self.runtime=Runtime(self.root,[sys.executable]);self.session=self.runtime.start({'goal':'Fix and verify','allowEdits':True,'allowCommands':True});self.sid=self.session['id']
     def tearDown(self):self.runtime.close();self.tmp.cleanup()
     def tool(self,name,**args):return self.runtime.dispatch({'op':'tool','session':self.sid,'tool':name,'args':args,'callId':uuid.uuid4().hex})
+    def test_health_publishes_fail_closed_tool_permission_metadata(self):
+        health=self.runtime.health();tools={tool['name']:tool for tool in health['tools']};names={tool['name'] for tool in TOOLS}
+        self.assertEqual(health['independentReviewVersion'],1)
+        self.assertEqual(set(tools),names)
+        self.assertEqual(names,TOOL_EDIT_NAMES|TOOL_COMMAND_NAMES|TOOL_READ_ONLY_NAMES)
+        self.assertEqual(tools['read_file']['permissions'],[])
+        self.assertEqual(tools['database_write']['permissions'],['edits'])
+        self.assertEqual(tools['start_process']['permissions'],['commands'])
+        self.assertEqual(tools['workflow_run']['permissions'],['edits','commands'])
+
     def test_search_pages_preserve_order_counts_and_text_boundaries(self):
         (self.root/'a.txt').write_bytes('needle needle\r\nmiss\u2028needle\vneedle\n'.encode())
         (self.root/'b.txt').write_text('needle\nneedle\n')

@@ -5,7 +5,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),{spa
  let browser,stderr='';server.stderr.on('data',data=>stderr+=data);
  try{
   const base=await new Promise((resolve,reject)=>{let output='';const timer=setTimeout(()=>reject(Error(stderr||'Server startup timeout')),15000);server.stdout.on('data',data=>{output+=data;const match=output.match(/listening on (\S+)/);if(match){clearTimeout(timer);resolve('http://'+match[1]);}});server.once('exit',()=>{clearTimeout(timer);reject(Error(stderr));});});
-  browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
+  browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(base+'/architex/');await page.waitForFunction(()=>window.ArchitexSemanticImport&&window.ArchitexIO);
   const result=await page.evaluate(async()=>{
    const size=20*1024*1024,original=ArchitexIO.getModel(),json=JSON.stringify(original),padded=json+' '.repeat(size-new TextEncoder().encode(json).length);

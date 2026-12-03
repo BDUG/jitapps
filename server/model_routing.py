@@ -83,6 +83,8 @@ def select(messages, routes, remote_profiles, local_models, *, legacy_default=No
         raise ValueError('Mixed inputs have conflicting model overrides; choose one model supporting all supplied inputs')
     selection = explicit[0] if explicit else normalized['default']
     model = models[(selection['kind'], selection['id'])]
+    if model.get('enabled') is False:
+        raise ValueError('Selected provider is disabled; reactivate it in relay settings or choose another route')
     if not required <= set(model['inputModalities']):
         missing = ', '.join(sorted(required - set(model['inputModalities'])))
         raise ValueError('Selected model does not support supplied input: '+missing)

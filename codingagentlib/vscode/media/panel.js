@@ -43,6 +43,22 @@
 
  function updateEmptyState(){const empty=$('empty-state');if(empty)empty.hidden=!!$('chat')?.children?.length;}
 
+ function renderOutputView(view){
+  const host=$('output-inspector');if(!host)return;host.replaceChildren();if(!view){host.hidden=true;return;}host.hidden=false;
+  const heading=document.createElement('strong');heading.textContent='Retained command output';const close=document.createElement('button');close.type='button';close.className='mini-btn';close.textContent='Close';close.setAttribute('aria-label','Close retained command output');close.onclick=()=>{host.hidden=true;};host.append(heading,close);
+  const controls=document.createElement('div');controls.className='output-controls';
+  const job=document.createElement('select');job.id='output-job';job.setAttribute('aria-label','Recorded command job');
+  for(const item of view.jobs||[]){const option=document.createElement('option');option.value=item.id;option.textContent=[item.tool,item.step?'step '+item.step:'',item.exitCode!==null&&item.exitCode!==undefined?'exit '+item.exitCode:'',item.cancelled?'cancelled':'',item.timedOut?'timed out':'',item.outputLimited?'output limited':''].filter(Boolean).join(' · ');job.append(option);}job.value=view.jobId||'';
+  const stream=document.createElement('select');stream.id='output-stream';stream.setAttribute('aria-label','Output stream');for(const name of ['stdout','stderr']){const o=document.createElement('option');o.value=name;o.textContent=name;stream.append(o);}stream.value=view.stream||'stdout';
+  const request=(offset=0)=>post('inspectOutput',{jobId:job.value,stream:stream.value,offset});job.disabled=stream.disabled=!!view.busy;job.onchange=()=>request(0);stream.onchange=()=>request(0);
+  const first=document.createElement('button');first.type='button';first.textContent='First page';first.onclick=()=>request(0);
+  const prev=document.createElement('button');prev.type='button';prev.textContent='Previous page';prev.onclick=()=>request(Math.max(0,(view.page?.offset||0)-(view.limit||12000)));
+  const next=document.createElement('button');next.type='button';next.textContent='Next page';next.onclick=()=>request(view.page?.nextOffset||0);
+  const last=document.createElement('button');last.type='button';last.textContent='Last page';last.onclick=()=>request(Math.max(0,(view.page?.totalCharacters||0)-(view.limit||12000)));
+  const offset=document.createElement('input');offset.id='output-offset';offset.type='number';offset.min='0';offset.value=String(view.page?.offset||view.offset||0);offset.setAttribute('aria-label','Character position');const go=document.createElement('button');go.type='button';go.textContent='Go to position';const positionError=document.createElement('span');positionError.className='output-error';positionError.setAttribute('role','status');go.onclick=()=>{const n=Number(offset.value),total=view.page?.totalCharacters||0;if(Number.isSafeInteger(n)&&n>=0&&n<=total){positionError.textContent='';request(n);}else positionError.textContent=`Enter a character position from 0 to ${total}.`;};offset.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go.click();}};
+  for(const control of [job,stream,first,prev,next,last,offset,go]){control.disabled=!!view.busy;controls.append(control);}host.append(controls,positionError);if(view.error){const error=document.createElement('p');error.className='output-error';error.textContent=view.error;host.append(error);}else if(view.busy){const status=document.createElement('p');status.textContent='Loading retained output…';host.append(status);}else if(view.page){const meta=document.createElement('p');meta.className='session-meta';meta.textContent=`${view.stream} · characters ${view.page.offset}–${view.page.nextOffset} of ${view.page.totalCharacters}${view.page.outputLimited?' · output limited':''}`;const pre=document.createElement('pre');pre.id='output-text';pre.textContent=view.page.text||'';host.append(meta,pre);}
+ }
+
  function summarizeObservation(o){
   const v=o.result||{},failed=o.ok===false||o.checks?.passed===false||v.cancelled||v.timedOut||Number.isInteger(v.exitCode)&&v.exitCode!==0;
   const label=(o.tool||'Tool')+' · '+(failed?'needs attention':'observed')+(Number.isInteger(v.exitCode)?' · exit '+v.exitCode:'')+(v.timedOut?' · timed out':'')+(v.cancelled?' · cancelled':'');
@@ -63,6 +79,7 @@
     if(r.observation){
      const o=r.observation,{failed,label}=summarizeObservation(o);
      const card=add(failed?'error':'result',label);
+     if(['run_command','run_script'].includes(o.tool)&&o.result?.jobId){for(const stream of ['stdout','stderr']){const button=document.createElement('button');button.type='button';button.className='mini-btn';button.textContent='Inspect '+stream;button.onclick=e=>{e?.stopPropagation?.();post('inspectOutput',{jobId:o.result.jobId,stream});};card.append(button);}}
      const details=document.createElement('details'),summary=document.createElement('summary'),raw=document.createElement('pre');
      summary.textContent='Inspect result';let loaded=false;
      details.ontoggle=()=>{if(details.open&&!loaded){raw.textContent=JSON.stringify(o,null,2);loaded=true;}};
@@ -222,7 +239,7 @@
    for(const item of list){const opt=document.createElement('option');opt.value=item.id;opt.textContent=item.title||item.id;sel.append(opt);}
   }
   function renderVisualWorkflow(){
-   const canvas=$('wf-canvas'),insp=$('wf-inspector'),valBar=$('wf-validation');if(!canvas)return;
+   const canvas=$('wf-canvas'),insp=$('wf-inspector'),valBar=$('wf-validation');if(!canvas)return;canvas.setAttribute('role','list');canvas.setAttribute('aria-label','Workflow task nodes');
    const report=wfValidate(visualWorkflow);
    if(valBar){
     if(report.errors.length){valBar.hidden=false;valBar.className='wf-validation';valBar.textContent=report.errors[0];}
@@ -234,9 +251,8 @@
    canvas.replaceChildren();
    if(!visualWorkflow.nodes.length){const empty=document.createElement('p');empty.className='session-meta';empty.textContent='Add Agent, Skill, Tool, or Reviewer steps to build a visual workflow.';canvas.append(empty);if(insp)insp.hidden=true;return;}
    const frag=typeof document.createDocumentFragment==='function'?document.createDocumentFragment():canvas;
-   visualWorkflow.nodes.forEach((node,idx)=>{
-    if(idx>0){const arr=document.createElement('div');arr.className='wf-arrow';arr.textContent='↓';frag.append(arr);}
-    const card=document.createElement('div');card.className='wf-node'+(node.id===selectedWfNodeId?' selected':'')+(node._argsError?' has-error':'');card.dataset.nodeId=node.id;
+  visualWorkflow.nodes.forEach((node,idx)=>{
+    const card=document.createElement('div');card.className='wf-node'+(node.id===selectedWfNodeId?' selected':'')+(node._argsError?' has-error':'');card.dataset.nodeId=node.id;card.draggable=true;card.setAttribute('role','listitem');card.tabIndex=0;
     const head=document.createElement('div');head.className='wf-node-head';
     const stageNum=report.layerOf.get(node.id);
     if(stageNum){const st=document.createElement('span');st.className='wf-stage-badge';st.textContent='S'+stageNum;head.append(st);}
@@ -248,8 +264,9 @@
     const dn=document.createElement('button');dn.type='button';dn.className='mini-btn';dn.textContent='↓';dn.disabled=idx===visualWorkflow.nodes.length-1;dn.onclick=e=>{e?.stopPropagation?.();if(idx<visualWorkflow.nodes.length-1){const [m]=visualWorkflow.nodes.splice(idx,1);visualWorkflow.nodes.splice(idx+1,0,m);renderVisualWorkflow();}};
     head.append(badge,title,dup,up,dn,rm);
     const meta=document.createElement('div');meta.className='session-meta';meta.textContent=(node.ref||'custom')+(node.onFailure&&node.onFailure!=='stop'?' · onFailure:'+node.onFailure:'')+(node.dependsOn?.length?' · after '+node.dependsOn.join(', '):'');
-    card.append(head,meta);
+    const deps=document.createElement('div');deps.className='wf-edges';for(const dependency of node.dependsOn||[]){const source=visualWorkflow.nodes.find(item=>item.id===dependency);if(!source)continue;const edge=document.createElement('span');edge.className='wf-edge';edge.textContent='↳ '+(source.label||source.id);deps.append(edge);}card.append(head,meta,deps);
     card.onclick=()=>{selectedWfNodeId=node.id;renderVisualWorkflow();};
+    card.ondragstart=e=>{e.dataTransfer?.setData('text/plain',node.id);if(e.dataTransfer)e.dataTransfer.effectAllowed='move';};card.ondragover=e=>{e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move';};card.ondrop=e=>{e.preventDefault();const from=e.dataTransfer?.getData('text/plain'),to=node.id,fromIndex=visualWorkflow.nodes.findIndex(item=>item.id===from),toIndex=visualWorkflow.nodes.findIndex(item=>item.id===to);if(fromIndex>=0&&toIndex>=0&&fromIndex!==toIndex){const [moved]=visualWorkflow.nodes.splice(fromIndex,1);visualWorkflow.nodes.splice(toIndex,0,moved);renderVisualWorkflow();}};card.onkeydown=e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();const pos=visualWorkflow.nodes.findIndex(item=>item.id===node.id),next=Math.max(0,Math.min(visualWorkflow.nodes.length-1,pos+(e.key==='ArrowUp'?-1:1)));if(next!==pos){const [moved]=visualWorkflow.nodes.splice(pos,1);visualWorkflow.nodes.splice(next,0,moved);selectedWfNodeId=node.id;renderVisualWorkflow();canvas.querySelector?.(`[data-node-id="${node.id}"]`)?.focus?.();}}};
     frag.append(card);
    });
    if(frag!==canvas)canvas.append(frag);
@@ -495,6 +512,7 @@
   if(data.kind==='resourcesList'){browserCatalog=data.catalog;renderBrowser();populateWfPalette();populateWfLoad();return;}
   if(data.kind==='workspaceSkillSaved'||data.kind==='workspaceSkillDeleted'){editingResourceKey=null;skillSeed=null;renderBrowser();return;}
   if(data.kind==='multiAgentConfig'&&data.config){maConfig=data.config;if($('multi-agent'))$('multi-agent').checked=!!maConfig.enabled;renderMultiAgentConfig();return;}
+  if(data.kind==='outputView'){renderOutputView(data.view);return;}
   if(data.kind==='visualWorkflowLoaded'&&data.workflow){visualWorkflow=data.workflow;workflowOrigin={path:data.path,expectedHash:data.expectedHash};syncWorkflowFields();selectedWfNodeId=visualWorkflow.nodes[0]?.id||null;renderVisualWorkflow();return;}
   if(data.kind==='visualWorkflowSaved'&&data.workflow){visualWorkflow=data.workflow;workflowOrigin={path:data.path,expectedHash:data.expectedHash};syncWorkflowFields();renderVisualWorkflow();return;}
   if(data.kind==='visualWorkflowDeleted'){if(workflowOrigin?.path===data.path){workflowOrigin=null;syncWorkflowFields();}return;}

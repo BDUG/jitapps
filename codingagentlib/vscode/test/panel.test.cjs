@@ -384,6 +384,22 @@ test('visual workflow editor adds steps, saves workflow JSON, and drafts run pro
  assert.equal(p.posted.at(-1).command,'draftVisualWorkflow');
 });
 
+test('visual workflow renders dependency edges and retained output controls stay inert and routable',()=>{
+ const p=panel();p.state({session:'',workspaceKey:'rootA'});
+ p.q('wf-kind').value='tool';p.q('wf-ref').value='run_command';p.q('wf-add-btn').onclick();
+ const first=p.q('wf-canvas').children[0].dataset.nodeId;
+ p.q('wf-kind').value='agent';p.q('wf-ref').value='reviewer';p.q('wf-add-btn').onclick();
+ assert.equal(p.q('wf-canvas').children.length,2);
+ assert.equal(p.q('wf-canvas').children[1].children[2].children[0].textContent,'↳ run_command');
+ const jobId='a'.repeat(32);
+ p.event({kind:'result',result:{observation:{tool:'run_command',ok:true,result:{jobId,exitCode:0}}}});
+ const card=p.q('chat').children[0];assert.equal(card.children.some(c=>c.textContent==='Inspect stdout'),true);
+ card.children.find(c=>c.textContent==='Inspect stderr').onclick({stopPropagation(){}});
+ assert.equal(p.posted.at(-1).command,'inspectOutput');assert.equal(p.posted.at(-1).stream,'stderr');
+ p.event({kind:'outputView',view:{sessionId:'s',jobId,jobs:[{id:jobId,tool:'run_command',exitCode:0}],stream:'stderr',limit:12000,busy:false,page:{text:'<script>inert()</script>',offset:0,nextOffset:22,totalCharacters:22,done:true}}});
+ assert.equal(p.q('output-inspector').hidden,false);assert.equal(p.q('output-inspector').children.at(-1).textContent,'<script>inert()</script>');
+});
+
 test('workflow editor imports native JSON, validates metadata and keeps source revision for saves',async()=>{
  const p=panel();p.state();
  const imported={format:'suite-tool-workflow/v2',id:'verify-peer',name:'Verify and peer review',description:'Run focused checks before independent review',inputs:{paths:['src']},steps:[{id:'check',kind:'tool',tool:'run_command',ref:'run_command',label:'Run checks',args:{command:'node',args:['--test']},dependsOn:[],timeoutMs:30000}]};

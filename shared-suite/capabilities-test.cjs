@@ -19,13 +19,18 @@ assert.equal(C.apply('trackiX','assign-unassigned',{issues:[{key:'TRK-1',status:
 assert.equal(C.apply('trackiX','normalize-points',{issues:[{key:'TRK-1',type:'story',points:null}]}).issues[0].points,1);
 assert.equal(C.apply('trackiX','triage-sprint',{sprints:[{id:'s1',state:'active'}],issues:[{key:'TRK-1',status:'backlog',priority:'high',sprintId:null}]}).issues[0].sprintId,'s1');
 assert.equal(C.inventory('trackiX',{issues:[{key:'TRK-1',type:'bug',summary:'Fix',status:'todo',priority:'high'}]}).length,1);
+const muxBoard={kind:'muxix-board',version:1,name:'Queue',tasks:[{id:'m1',goal:'Review changes',status:'draft',agent:'reviewer',mode:'review',provider:'default',model:'',skills:['review'],tools:['workspace.read'],edits:false,commands:true,timeoutSeconds:10}]};
+assert.equal(C.inventory('muxiX',muxBoard)[0].agent,'reviewer');
+assert.equal(C.apply('muxiX','disable-commands',muxBoard).tasks[0].commands,false);
+assert.equal(muxBoard.tasks[0].commands,true);
+assert.equal(C.apply('muxiX','queue-drafts',muxBoard).tasks[0].status,'queued');
 assert.equal(C.apply('markiX','ensure-newline',{syntax:'markdown',source:'# Title'}).source,'# Title\n');
 assert.equal(C.inventory('markiX',{syntax:'markdown',source:'# Title\n## Sub'}).length,2);
 assert.equal(C.apply('formiX','fill-titles',{formulas:[{id:'f1',title:'',latex:'x^2'}]}).formulas[0].title,'Formula 1');
 assert.equal(C.apply('cncfiX','normalize-maturity',{items:[{id:'k8s',name:'K8s',maturity:''}]}).items[0].maturity,'sandbox');
 assert.equal(C.apply('mockiX','snap-grid',{screens:[{id:'s1',name:'Home',width:200,height:200,elements:[{id:'e1',x:13,y:19,width:20,height:20}]}]}).screens[0].elements[0].x,16);
 assert.equal(C.apply('shelliX','dedupe-history',{history:['ls','ls','pwd']}).history.length,2);
-console.log('PASS: all 25 registered SuiteApps expose SuiteCapabilities actions and inventories.');
+console.log('PASS: all 26 registered SuiteApps expose SuiteCapabilities actions and inventories.');
 const audit={events:[
  {kind:'action',value:{id:'a',tool:'run_command',args:{command:'python3',args:['-c','print(1)'],cwd:'src'}}},
  {kind:'observation',value:{id:'a',ok:true,result:{exitCode:0}}},

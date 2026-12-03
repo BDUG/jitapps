@@ -5,6 +5,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 import json
 import os
+import re
 import signal
 import sqlite3
 import shutil
@@ -90,7 +91,7 @@ class Handler(relay.Handler):
         if self.path=='/api/workflow/health':
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Use the local suite origin'});return
             runner=getattr(self.server,'workflow_commands',None)
-            self.send_json(200,{'commandsEnabled':bool(runner and runner.allowed),'commands':sorted(runner.allowed) if runner else []});return
+            self.send_json(200,{'commandsEnabled':bool(runner and runner.allowed),'commands':sorted(runner.allowed) if runner else [],'sandboxEnabled':bool(runner and runner.sandbox),'sandboxImage':runner.sandbox.default_image if runner and runner.sandbox else None});return
         if self.path=='/api/research/settings':
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Use the local reportiX search settings UI'});return
             try:self.send_json(200,self.server.search_store.snapshot())
@@ -343,6 +344,8 @@ def main(default_port=8000, shutdown_event=None):
     parser.add_argument('--disable-agent', action='store_true', help='Disable the coding-agent runtime')
     parser.add_argument('--agent-no-commands', action='store_true', help='Disable coding-agent command execution')
     parser.add_argument('--agent-allow-command', action='append', nargs='?', const='*', default=None, metavar='EXECUTABLE', help='Without EXECUTABLE allow all commands; with EXECUTABLE replace defaults with an allowlist; repeat for interpreters/build/test tools. Commands use relay OS permissions, not a sandbox.')
+    parser.add_argument('--agent-docker-image','--workflow-docker-image',dest='agent_docker_image',help='Explicitly enable sandbox task tools with this locally available digest-pinned image; network is disabled and the configured workspace is mounted')
+    parser.add_argument('--agent-command-isolation',choices=('host','docker'),default='host',help='Run one-shot Agent command tools with relay host permissions (default) or in the pinned Docker image; Docker mode requires --agent-docker-image and disables interactive processes and host Python environments')
     parser.add_argument('--agent-navigation-dir', default=os.environ.get('SUITE_AGENT_NAVIGATION_DIR'), help='Trusted code-navigation service directory with its installed TypeScript dependency')
     parser.add_argument('--agent-embedding-dir', default=os.environ.get('SUITE_AGENT_EMBEDDING_DIR'), help='Prepared local MiniLM ONNX model directory; enables learned session memory embeddings (optional dependencies required)')
     parser.add_argument('--server-config', help='Private persistent server settings JSON (default: server-settings.json beside provider configuration)')
@@ -365,9 +368,22 @@ def main(default_port=8000, shutdown_event=None):
     from server.web_models import Bridge
     server.web_models = Bridge()
     try:
-        server.workflow_commands = workflow_commands.Commands(args.allow_workflow_command,args.workflow_cwd)
+        workflow_sandbox=None
+        server.workflow_commands = workflow_commands.Commands(args.allow_workflow_command,args.workflow_cwd,sandbox=workflow_sandbox)
         agent_commands = args.agent_allow_command if args.agent_allow_command is not None else ([sys.executable] if not getattr(sys,'frozen',False) else [name for name in ('python3','python') if shutil.which(name)]) + [name for name in ('node','npm','git','sh') if shutil.which(name)]
-        server.agent_runtime = agent_runtime.Runtime(None if args.disable_agent else args.agent_workspace, [] if args.disable_agent or args.agent_no_commands else agent_commands, tool_library=args.agent_tool_library,embedding_dir=args.agent_embedding_dir,navigation_dir=args.agent_navigation_dir or str(Path(__file__).with_name('code-navigation')),state_dir=None if args.disable_agent else agent_state.location(args.agent_workspace,args.config,args.agent_state_dir))
+        docker_sandbox=None
+        if args.agent_docker_image:
+            if args.disable_agent: parser.error('--agent-docker-image cannot be used with --disable-agent')
+            from codingagentlib.python.docker_sandbox import DockerSandbox, validate_image
+            image=validate_image(args.agent_docker_image)
+            if not re.search(r'@sha256:[0-9a-f]{64}$',image): parser.error('--agent-docker-image must use a sha256 digest')
+            docker_sandbox=DockerSandbox(args.agent_workspace,default_image=image,allowed_images=[image],allow_network=False,require_digest=True)
+            if not docker_sandbox.image_available(): parser.error('--agent-docker-image requires Docker and the digest-pinned image to be available locally; image pulls are disabled')
+            if not docker_sandbox.watchdog_available():parser.error('--agent-docker-image must provide python3 for bounded orphan cleanup')
+            workflow_sandbox=DockerSandbox(args.workflow_cwd,default_image=image,allowed_images=[image],allow_network=False,require_digest=True)
+            server.workflow_commands=workflow_commands.Commands(args.allow_workflow_command,args.workflow_cwd,sandbox=workflow_sandbox)
+        if args.agent_command_isolation=='docker' and docker_sandbox is None:parser.error('--agent-command-isolation docker requires --agent-docker-image')
+        server.agent_runtime = agent_runtime.Runtime(None if args.disable_agent else args.agent_workspace, [] if args.disable_agent or args.agent_no_commands else agent_commands, tool_library=args.agent_tool_library,embedding_dir=args.agent_embedding_dir,navigation_dir=args.agent_navigation_dir or str(Path(__file__).with_name('code-navigation')),state_dir=None if args.disable_agent else agent_state.location(args.agent_workspace,args.config,args.agent_state_dir),docker_sandbox=docker_sandbox,docker_sandbox_authorized=docker_sandbox is not None,command_isolation=args.agent_command_isolation)
     except ValueError as error:
         parser.error(str(error))
     from codingagentlib.python.database import Database

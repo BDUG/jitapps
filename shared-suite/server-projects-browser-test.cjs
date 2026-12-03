@@ -51,7 +51,7 @@ const assert = require("node:assert/strict"),
   try {
     let base = await start();
     browser = await chromium.launch({
-      executablePath: "/usr/bin/chromium",
+      executablePath: (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),
       args: ["--no-sandbox"],
     });
     const context = await browser.newContext(),

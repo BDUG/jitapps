@@ -15,6 +15,20 @@ fn response(runtime:&Runtime,id:&str,value:&Value,tools:&[&str])->Result<()> {
 pub(crate) fn begin(runtime:&mut Runtime,id:&str,value:&Value,cancel:&CancelHandle)->Result<Value>{
  if cancel.is_cancelled(){return Err("Delegation cancelled".into());}
  response(runtime,id,value,&["spawn_agent","spawn_agents"])?;
+ begin_ticket(runtime,id,value,"delegation")
+}
+pub(crate) fn begin_task_message(runtime:&mut Runtime,id:&str,value:&Value,cancel:&CancelHandle)->Result<Value>{
+ if cancel.is_cancelled(){return Err("Task message cancelled".into());}
+ response(runtime,id,value,&["send_task_message"])?;
+ let args=&value["action"]["args"];
+ if args.as_object().is_none_or(|map|map.keys().any(|key|!["targetTaskId","message","taskId"].contains(&key.as_str())))
+  || text(args,"targetTaskId")?.is_empty() || text(args,"targetTaskId")?.len()>100
+  || text(args,"message")?.trim().is_empty() || text(args,"message")?.chars().count()>4000 {
+  return Err("Invalid bounded task message action".into());
+ }
+ begin_ticket(runtime,id,value,"task_message")
+}
+fn begin_ticket(runtime:&mut Runtime,id:&str,value:&Value,kind:&str)->Result<Value>{
  if runtime.sessions[id]["delegationUncertain"]==true{return Err("Inspect uncertain child work manually before starting a new run".into());}
  if !runtime.sessions[id]["delegationPending"].is_null(){return Err("Inspect the existing delegation before starting another".into());}
  let call=format!("{id}_{}",value["step"]);
@@ -23,10 +37,28 @@ pub(crate) fn begin(runtime:&mut Runtime,id:&str,value:&Value,cancel:&CancelHand
  runtime.sessions.get_mut(id).unwrap()["delegationPending"]=ticket.clone();
  runtime.sessions.get_mut(id).unwrap()["pending"]=Value::Null;
  runtime.sessions.get_mut(id).unwrap()["invalid"]=json!(0);
- runtime.sessions.get_mut(id).unwrap()["receipts"][&call]=json!({"state":"running","fingerprint":fingerprint,"kind":"delegation"});
+ runtime.sessions.get_mut(id).unwrap()["receipts"][&call]=json!({"state":"running","fingerprint":fingerprint,"kind":kind});
  runtime.event(id,"assistant",value.clone())?;
  runtime.event(id,"action",json!({"id":call,"tool":value["action"]["tool"],"args":value["action"]["args"]}))?;
  Ok(json!({"callId":call,"step":ticket["step"]}))
+}
+pub(crate) fn finish_task_message(runtime:&mut Runtime,id:&str,args:&Value)->Result<Value>{
+ let ticket=runtime.sessions.get(id).ok_or("Unknown parent")?["delegationPending"].clone();
+ if ticket.is_null() || ticket["callId"]!=args["callId"] || ticket["tool"]!="send_task_message" {return Err("Unknown or already finalized task message".into());}
+ let result=args.get("result").ok_or("Missing task message result")?;
+ let message_id=text(result,"messageId")?;
+ let target_id=text(result,"targetTaskId")?;
+ let status=text(result,"status")?;
+ if (status=="delivered" && message_id.is_empty()) || message_id.len()>100 || target_id.is_empty() || target_id.len()>100
+  || !["delivered","failed"].contains(&status) {return Err("Invalid task message receipt".into());}
+ let target_title=result.get("targetTitle").and_then(Value::as_str).unwrap_or("").chars().take(160).collect::<String>();
+ let error=result.get("error").and_then(Value::as_str).unwrap_or("").chars().take(800).collect::<String>();
+ let observation=json!({"id":ticket["callId"],"tool":"send_task_message","ok":status=="delivered","result":{"format":"codingagentlib/task-message-receipt/v1","messageId":message_id,"targetTaskId":target_id,"targetTitle":target_title,"status":status,"error":error,"note":"A delivered receipt means the target inbox saved the message. The recipient must accept it and start or resume explicitly; no task was launched."}});
+ let call=ticket["callId"].as_str().ok_or("Invalid task message ticket")?;
+ runtime.sessions.get_mut(id).unwrap()["receipts"][call]=json!({"state":"complete","fingerprint":ticket["fingerprint"],"observation":observation});
+ runtime.sessions.get_mut(id).unwrap()["delegationPending"]=Value::Null;
+ runtime.event(id,"observation",observation.clone())?;
+ Ok(observation)
 }
 pub(crate) fn child(runtime:&mut Runtime,parent:&str,args:&Value,cancel:&CancelHandle)->Result<Value>{
  if cancel.is_cancelled() || runtime.sessions.get(parent).ok_or("Unknown parent")?["status"]!="running" {return Err("Parent delegation is no longer running".into());}

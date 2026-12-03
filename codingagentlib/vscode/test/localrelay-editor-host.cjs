@@ -56,7 +56,7 @@ exports.run=async()=>{
    }
    await photograph(path.join(process.env.CODINGAGENT_HOST_TEST_PROFILE,'User/settings.json'),'adapted-settings');
    const launchDocument=path.join(temporary,'relay-and-model-configuration.json');
-   await fs.writeFile(launchDocument,JSON.stringify({relay:report.relay,model:report.model,routes:report.routes,routingRevision:report.routingRevision,
+   await fs.writeFile(launchDocument,JSON.stringify({relay:report.relay,model:report.model,routes:report.routes,
     lighterExecutable:report.lighterExecutable,backupArchive:report.backupArchive,launcher:report.launcher},null,2)+'\n');
    await photograph(launchDocument,'relay-and-model');
    const allDocument=path.join(temporary,'all-effective-rabbithole-parameters.json');

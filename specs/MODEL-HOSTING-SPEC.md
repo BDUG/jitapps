@@ -6,8 +6,17 @@ The suite server optionally manages local Hugging Face model hosting using BDUG
 Lighter. The suite server `/relay/` page selects models and controls their lifecycle.
 The dedicated VS Code Model Hosting view, command and server-URL setting were
 removed at user request; normal editor provider selection remains available. Default model selection may be local or remote; text/image/audio/video/
-file inputs each have independent optional overrides. Unset entries inherit the
+file inputs each have independent optional overrides. Remote provider profiles have
+a persisted enabled state, visible in the relay settings, and can be deactivated
+and reactivated without deleting credentials or endpoint settings. Disabled profiles
+remain visible in saved route configuration but cannot be selected for inference;
+disabling the default requires selecting another enabled default first. Unset entries inherit the
 default. Existing explicit provider/purpose settings remain supported.
+The provider list includes a `Lighter local hosting` profile. Selecting it opens
+the pinned model catalogue, local process lifecycle controls and inference route
+settings in the profile editor. These controls are not rendered as a second
+section at the bottom of the relay settings page. Other providers continue to
+use the standard endpoint/model/API-key profile form.
 
 ## Contract and invariants
 
@@ -26,7 +35,9 @@ default. Existing explicit provider/purpose settings remain supported.
   content determines required input types. A chosen model must support all inputs;
   mixed conflicting overrides fail clearly instead of dropping content or
   silently sending it to another provider. Output modalities remain separate.
-- Explicit profile/revision requests retain their current semantics. Route
+  The relay reads current saved routes for every request; clients do not need a
+  routing revision handshake. Legacy `routingRevision` request fields are ignored.
+- Explicit profile/revision requests retain their current semantics only for enabled profiles; direct requests and saved routes fail clearly when their provider is disabled. Legacy profile documents without an enabled field migrate as enabled. Route
   configuration is persisted atomically and validated against saved entries.
 - Local model capability declarations cannot imply unsupported inference. Lighter
   at inspected commit 59998944438739ca6757e006ce49888fa08c8d21 hosts native text
@@ -46,7 +57,7 @@ limitations. No synthetic response may stand in for actual model inference.
 
 ## Relay management view
 
-`/relay` exposes a separate Local model hosting section backed by the existing
+`/relay` exposes a provider list with enabled/disabled state, enabled-count summary, and deactivate/reactivate controls. The default profile must remain enabled. Selecting the Lighter local hosting profile exposes the model catalogue and lifecycle controls inline in that profile editor, backed by the existing
 localhost-only `/api/model-hosting` API. Users can add/edit/remove pinned catalogue
 entries, save default and per-input routes, inspect status and bounded process
 logs, refresh status without discarding unsaved edits, and explicitly start/stop

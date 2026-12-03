@@ -80,6 +80,28 @@ class HostingTests(unittest.TestCase):
         if os.name != 'nt':
             self.assertEqual((self.root/'hosting.json').stat().st_mode & 0o777,0o600)
 
+    def test_remote_provider_can_be_deactivated_and_reactivated(self):
+        backup=relay_config.preset('openai');backup.update(id='backup',name='Backup',apiKey='backup-key')
+        saved=self.providers.snapshot(True)
+        saved['profiles'].append(backup)
+        self.providers.save(saved)
+        host=self.host(False)
+        host.save({'format':'suite-model-hosting','version':1,'models':[],
+                   'routes':{'default':{'kind':'remote','id':'remote'},'inputs':{}}})
+        saved=self.providers.snapshot(True)
+        saved['activeProfileId']='backup'
+        saved['profiles'][0]['enabled']=False
+        self.providers.save(saved)
+        self.assertNotIn('remote', [p['profileId'] for p in self.providers.model_profiles()])
+        with self.assertRaisesRegex(ValueError,'profile is disabled'):
+            self.providers.active('remote')
+        self.assertEqual(host.snapshot()['routes']['default']['id'],'remote')
+        with self.assertRaisesRegex(ValueError,'provider is disabled'):
+            host.select_profile([{'role':'user','content':'hello'}])
+        saved=self.providers.snapshot(True);saved['profiles'][0]['enabled']=True
+        self.providers.save(saved)
+        self.assertEqual(host.select_profile([{'role':'user','content':'hello'}])['id'],'remote')
+
     @unittest.skipIf(os.name == 'nt', 'POSIX executable fixture')
     def test_ready_stop_restart_redaction_and_actual_profile(self):
         host = self.host()

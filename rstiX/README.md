@@ -1,8 +1,9 @@
 # rstiX
 
-Browse and edit Sphinx-Needs dependencies and reStructuredText documents in the
-suite's common desktop/editor UX. Start the normal suite server and open rstiX
-from **Apps**. No package installation or Sphinx build is required to edit.
+Edit Markdown and reStructuredText in Visual, Split or Source mode, and browse
+Sphinx-Needs dependencies beside the document. Start the normal suite server
+and open rstiX from **Apps**. No package installation or Sphinx build is
+required to edit.
 
 ## GitHub source connections
 
@@ -21,8 +22,8 @@ repository's RST source. These extra needs become generated RST with provenance
 pointing to the JSON export. Original RST files, repository/ref/commit and blob
 identities survive native project export/import. Reopen the connection dialog to
 scan the saved refs again. Scans replace the selected local project only after
-explicit import; there is no GitHub write/push operation. Export RST ZIPs to take
-local edits back to your normal repository workflow.
+explicit import; there is no GitHub write/push operation. Export a Documents ZIP
+to take local edits back to your normal repository workflow.
 
 AI proposals preserve the imported repository manifest and file provenance,
 restoring omitted metadata from the current project and rejecting invented base
@@ -53,10 +54,29 @@ inside another app or a report that accepts embedded HTML. **SVG result** export
 an image asset for apps that support SVG image imports. It is a presentation
 snapshot; keep the native `.rstix.json` file for source editing and provenance.
 
-## Local RST editing
+## Markdown and reStructuredText editing
 
-- Open `.rst` files, a folder, an RST ZIP, Sphinx-Needs `needs.json`, or a native
-  `.rstix.json` project. RST imports are bounded to 500 files / 10 MB, 1 MB per file.
+Open `.md`, `.markdown`, `.rst` or `.rest` files individually, from a folder,
+from a ZIP, or inside a native `.rstix.json` project. Choose **Document** and
+switch between **Visual**, **Split** and **Source**. Edit supported headings,
+paragraphs, emphasis, links, lists, quotations, code blocks and simple tables in
+the formatted pane. Bold, Italic, Inline code and Link act on selected text.
+Visual and source changes use the same staged document draft; **Apply document**
+commits it, and Discard, Download draft, recovery and Undo follow the existing
+project rules.
+
+The visual parser and renderer reuse markiX's source-preserving markup model.
+Custom RST directives, roles, complex options, raw HTML and other unsupported
+constructs appear as escaped source-only blocks. They remain intact when a
+different visual block changes and can be edited in the source pane. Markup,
+directives, includes and code examples are data and are never executed. The
+visual feature currently covers markiX's documented supported subset; its
+format matrix does not claim complete CommonMark, MyST or Docutils fidelity.
+
+## Needs and dependency graph
+
+- Import Sphinx-Needs `needs.json` or a native `.rstix.json` project. Markup
+  imports are bounded to 500 documents / 10 MB, 1 MB per document.
 - The sketch graph shows source-backed needs and labeled dependency curves.
   Dragging cards changes layout only. Select cards to inspect IDs, source locations,
   statuses, tags and bodies. Add dependencies in the inspector; remove outgoing
@@ -65,8 +85,10 @@ snapshot; keep the native `.rstix.json` file for source editing and provenance.
   `blocks`.
 - **Apply need edits** updates actual RST. Unknown options/prose are preserved;
   IDs remain stable. Edit the source explicitly to rename IDs/references or change
-  nested bodies. **Apply RST source** validates the entire project before replacing
-  it. Duplicate IDs or malformed needs do not partially apply.
+  nested bodies. **Apply document** validates the entire project before replacing
+  it. Duplicate IDs or malformed needs do not partially apply. Documents with
+  Markdown extensions can also contain source-parsed Sphinx directives; they
+  remain source data and are not passed to a Sphinx build.
 - **Dependency review** reports missing targets and cycles. A cycle can be useful
   to inspect; the app does not silently remove it or claim a Sphinx build passed.
 - Search by ID/title/status/tag, filter status, arrange/zoom the graph, and use
@@ -75,7 +97,7 @@ snapshot; keep the native `.rstix.json` file for source editing and provenance.
 
 Source text is staged per file, and inspector fields are staged per need. File,
 need and tab navigation, search and redraws preserve these edits. Selecting a
-need also opens its source file. **Apply RST source** and **Apply need edits**
+need also opens its source file. **Apply document** and **Apply need edits**
 commit the selected draft; **Apply all pending edits** validates every pending
 source/field change together. Conflicting changes to the same need field leave
 all drafts intact for review. Individual discard buttons keep other drafts.
@@ -96,10 +118,11 @@ containing the applied project and pending fields (30 MB maximum). This differs
 from an applied `.rstix.json` project. **Download draft source** saves the current
 raw text even if it cannot yet pass project validation. A failed or superseded
 asynchronous import preserves the editor's current project and drafts. Native
-project/RST exports contain applied, validated data.
+project and Documents ZIP exports contain applied, validated data.
 
-**Save project** preserves source and graph layout. **RST ZIP** exports RST files
-only; imported non-RST assets and `conf.py` are not included. **needs.json** exports
+**Save project** preserves source and graph layout. **Documents ZIP** exports
+all Markdown and RST files with imported assets such as images and `conf.py`.
+**needs.json** exports
 the parsed need fields and supported dependency options; use native/RST exports
 when preserving arbitrary custom options is important. Existing newline style is
 retained by need edits. Source imports do not execute directives, include files,
@@ -133,6 +156,12 @@ Checks: `node rstiX/model-test.cjs`; with the server running,
 `node rstiX/browser-test.cjs`. The browser test covers graphical/source edits,
 Undo/Redo, portable documents, graph/ontology downloads, actual scoped agent-memory
 save/load, atomic invalid imports and mobile width without calling an AI provider.
+`node rstiX/document-editor-browser-test.cjs` additionally checks named multiline
+textbox semantics for editable RST/Markdown headings, paragraphs and list items,
+along with source-only directive, unknown role, literal block and reference
+preservation beside edited prose, CRLF retention on rewritten blocks, and the
+narrow viewport. Edited visual blocks retain their original line-ending style;
+unsupported syntax remains source-only and is kept verbatim.
 `node rstiX/memory-session-test.cjs` and `node rstiX/memory-browser-test.cjs`
 cover concurrent revisions, request scoping, stale reads and uncertain saves.
 `node rstiX/drafts-test.cjs` and `node rstiX/drafts-browser-test.cjs` cover draft
@@ -151,4 +180,12 @@ Expand **Server projects & files** to open saved projects, **Save now**, or **Sa
 
 The server defaults to `projects/` beside provider settings; change `--projects-root` or its restart setting. Run the Python suite server rather than a static-only HTTP server. Check the save status before closing. Conflicting tabs must reopen or save a new copy. Server projects survive browser recovery removal and server restart. See [storage details and limits](../server/README.md#server-backed-editor-projects).
 
-Folder and ZIP imports keep non-RST assets (including `conf.py` and binary images) beside editable RST files on the server. Assets remain data and are never executed. RST ZIP export and native project JSON include them; source edits and Undo/Redo retain their matching asset set.
+Folder and ZIP imports keep non-markup assets (including `conf.py` and binary images) beside editable Markdown and RST files on the server. Assets remain data and are never executed. Documents ZIP export and native project JSON include them; source edits and Undo/Redo retain their matching asset set.
+
+In Visual and Split document modes, use the structure toolbar to add a heading,
+paragraph, list or code block after the focused block (or at the end when no
+block is focused). **Delete block** removes only supported visual blocks; source-
+only directives, roles and reference definitions cannot be deleted from this
+control. Insertions use the document's line ending and do not rewrite adjacent
+source. Toolbar actions are keyboard accessible. Apply or discard the resulting
+source draft using the existing document controls.

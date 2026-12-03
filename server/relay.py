@@ -8,7 +8,10 @@ import threading
 import time
 import uuid
 import http.client
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
+import re
 from server import http_trace
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -190,12 +193,36 @@ class Handler(SimpleHTTPRequestHandler):
                 profile=self.server.store.active()
                 messages=[{'role':'user','content':'Reply with OK.'}]
             else:
-                if not isinstance(data,dict) or not {'messages'}<=set(data) or set(data)-{'messages','app','modalities','trace','profileId','profileRevision','routingRevision'}: raise ValueError('Send messages and an optional app ID; provider configuration belongs to the relay')
+                # routingRevision is ignored for compatibility with installed
+                # extension builds; current routes are always read per request.
+                if not isinstance(data,dict) or not {'messages'}<=set(data) or set(data)-{'messages','app','modalities','trace','profileId','profileRevision','routingRevision','sessionSkills'}: raise ValueError('Send messages and an optional app ID; provider configuration belongs to the relay')
                 if 'trace' in data and not isinstance(data['trace'],bool):raise ValueError('trace must be boolean')
                 if 'profileId' in data and (not isinstance(data['profileId'],str) or not data['profileId']):raise ValueError('Invalid provider profile ID')
+                if 'sessionSkills' in data:
+                    skills=data['sessionSkills']
+                    if not isinstance(skills,list) or len(skills)>20:raise ValueError('Send at most 20 session skills')
+                    total=0
+                    for skill in skills:
+                        if not isinstance(skill,dict) or set(skill)-{'id','name','description','content','contentHash','enabled'}:raise ValueError('Invalid session skill')
+                        if not isinstance(skill.get('id'),str) or not skill['id'] or len(skill['id'])>120 or not isinstance(skill.get('name'),str) or not skill['name'].strip() or len(skill['name'])>200 or not isinstance(skill.get('content'),str) or not skill['content'].strip() or len(skill['content'])>20000:raise ValueError('Invalid session skill fields')
+                        if 'description' in skill and (not isinstance(skill['description'],str) or len(skill['description'])>500):raise ValueError('Invalid session skill description')
+                        if 'contentHash' in skill and (not isinstance(skill['contentHash'],str) or re.fullmatch(r'[a-f0-9]{64}',skill['contentHash']) is None):raise ValueError('Invalid session skill revision')
+                        if 'enabled' in skill and not isinstance(skill['enabled'],bool):raise ValueError('Invalid session skill state')
+                        total+=len(skill['content'].encode('utf-8'))
+                    if len({skill['id'] for skill in skills})!=len(skills):raise ValueError('Session skill IDs must be unique')
+                    if total>512000:raise ValueError('Session skill context exceeds 512 KB')
                 hosting=getattr(self.server,'model_hosting',None)
-                profile=hosting.select_profile(data['messages'],data.get('routingRevision')) if hosting and (hosting.has_routes() or 'routingRevision' in data) and 'profileId' not in data else self.server.store.active(data.get('profileId'))
-                if 'profileRevision' in data and data['profileRevision']!=relay_config.profile_identity(profile):raise ValueError('Saved model profile changed. Reload policy or start a new session.')
+                requested_profile=self.server.store.active(data.get('profileId'))
+                local_profile=bool(requested_profile and requested_profile.get('provider')=='local')
+                if local_profile:
+                    if not hosting or not hosting.has_routes():raise HostingUnavailable('Configure a default Lighter model in the Local profile settings first.')
+                    if 'profileRevision' in data and data['profileRevision']!=relay_config.profile_identity(requested_profile):raise ValueError('Saved model profile changed. Reload policy or start a new session.')
+                    profile=hosting.select_profile(data['messages'],force_local=True)
+                elif hosting and hosting.has_routes() and 'profileId' not in data:
+                    profile=hosting.select_profile(data['messages'])
+                else:
+                    profile=requested_profile or self.server.store.active()
+                if 'profileRevision' in data and not local_profile and data['profileRevision']!=relay_config.profile_identity(profile):raise ValueError('Saved model profile changed. Reload policy or start a new session.')
                 messages=data['messages']
                 if hasattr(self.server,'skill_catalog'):
                     from server.skill_api import augment
@@ -238,7 +265,21 @@ class Handler(SimpleHTTPRequestHandler):
                 408: 'Provider timed out. Try a smaller request or retry later.',
                 429: 'Provider rate limit or quota exceeded. Check billing or retry later.',
             }
-            self.send_json(502, {'error': f'Provider request failed (HTTP {error.code}). '+hints.get(error.code, 'Check provider availability and relay settings.'), 'code':'provider_http_error', 'providerStatus':error.code})
+            failure = {'error': f'Provider request failed (HTTP {error.code}). '+hints.get(error.code, 'Check provider availability and relay settings.'), 'code':'provider_http_error', 'providerStatus':error.code}
+            retry_after = error.headers.get('Retry-After') if error.headers else None
+            if retry_after:
+                retry_after = retry_after.strip()
+                try:
+                    if retry_after.isdigit() and len(retry_after) <= 9:
+                        seconds = int(retry_after)
+                    else:
+                        reset = parsedate_to_datetime(retry_after)
+                        if reset.tzinfo is None: reset = reset.replace(tzinfo=timezone.utc)
+                        seconds = max(0, int((reset - datetime.now(timezone.utc)).total_seconds() + 0.999))
+                    if seconds <= 366 * 24 * 60 * 60: failure['retryAfter'] = str(seconds)
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            self.send_json(502, failure)
         except relay_config.ProviderResponseError as error:
             self.send_json(502, {'error':str(error), 'code':error.code})
         except (json.JSONDecodeError, UnicodeDecodeError):

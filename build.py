@@ -57,7 +57,7 @@ def plan(target, install=False):
         steps += [(folder / "javascript", ["npm", "pack", "--pack-destination", str(output)])]
     else:
         output = ROOT / "dist/rust/package"
-        steps += [(ROOT, [cargo, "package", "--locked", "--manifest-path", str(folder / "rust/Cargo.toml"),
+        steps += [(ROOT, [cargo, "package", "--locked", "--allow-dirty", "--manifest-path", str(folder / "rust/Cargo.toml"),
                           "--target-dir", str(ROOT / "dist/rust")])]
     return steps, output
 

@@ -192,3 +192,28 @@ test('References paginate large/multiple text attachments and read specific file
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('Controller enforces native tool allowlists while preserving separately configured role delegation', async () => {
+  const requests = [];
+  let turns = 0;
+  const worker = {
+    async call(method) {
+      if (method === 'agent_start') return { id: 'mux-tools', goal: 'Inspect safely', status: 'running', events: [] };
+      if (method === 'agent_next') return { sessionId: 'mux-tools', step: ++turns, goal: 'Inspect safely', events: [], tools: [{ name: 'read_file' }, { name: 'search_text' }, { name: 'write_file' }], permissions: { allowEdits: true, allowCommands: true } };
+      if (method === 'agent_submit') return { status: 'complete' };
+      return {};
+    },
+    async dispatch() { return {}; },
+    async interrupt() {},
+  };
+  const controller = new Controller(worker, async (request) => {
+    requests.push(request.tools.map(tool => tool.name));
+    return { sessionId: request.sessionId, step: request.step, status: 'done', plan: 'Read only', summary: 'Inspected.' };
+  });
+  const result = await controller.run('Inspect safely', { edits: true, commands: true }, 2, false, [], [], 'run', 0, 'build', {
+    toolNames: ['read_file', 'search_text'],
+    groupConfig: { enabled: true, maxConcurrency: 1, roles: [{ id: 'reviewer', title: 'Reviewer', enabled: true }] },
+  });
+  assert.equal(result.status, 'complete');
+  assert.deepEqual(requests, [['read_file', 'search_text', 'spawn_agents']]);
+});

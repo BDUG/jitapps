@@ -36,7 +36,7 @@ const assert = require("node:assert/strict"),
       setTimeout(() => reject(Error("Startup timeout")), 10000).unref();
     });
     browser = await chromium.launch({
-      executablePath: "/usr/bin/chromium",
+      executablePath: (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),
       args: ["--no-sandbox"],
     });
     const page = await browser.newPage({

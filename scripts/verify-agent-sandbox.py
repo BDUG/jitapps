@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Explicit opt-in checks against an already-installed, approved pinned image.
 
-Image must have Python as its ENTRYPOINT; no images are pulled or built.
+Image must provide python3; no images are pulled or built.
 """
 import argparse
 import json
@@ -9,9 +9,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import uuid
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from codingagentlib.python.docker_sandbox import DockerSandbox
+from codingagentlib.python.docker_sandbox import DockerSandbox, build_docker_args
 
 
 def main():
@@ -62,7 +64,26 @@ print(json.dumps({'nonRoot':True,'network':'none','readOnlyWorkspace':True,'read
             checked=subprocess.run(['docker','inspect',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
             assert checked.returncode!=0,'Container remains after cleanup: '+name
         results.append({'case':'cleanup','passed':True})
-    print(json.dumps({'image':args.image,'cases':results,'limitations':['One local Linux image/daemon; host SIGKILL cleanup, other platforms and full release qualification remain separate.']}))
+        # Simulate the relay and its Docker client being killed after task start.
+        name='suite-orphan-'+uuid.uuid4().hex[:16]
+        argv=build_docker_args(directory,['-c',"import time;print('watchdog-started',flush=True);time.sleep(120)"],image=args.image,entrypoint='python3',watchdog_seconds=4)
+        argv[2:2]=['--name',name]
+        client=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        try:
+            assert client.stdout.readline().strip()=='watchdog-started','watchdog task did not start'
+            client.kill();client.wait(timeout=3)
+            deadline=time.monotonic()+9
+            while time.monotonic()<deadline:
+                checked=subprocess.run(['docker','inspect',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
+                if checked.returncode:break
+                time.sleep(.2)
+            else:raise AssertionError('Orphaned task container survived its in-container deadline')
+            results.append({'case':'host-client-crash','passed':True,'watchdogSeconds':4})
+        finally:
+            if client.poll() is None:client.kill();client.wait(timeout=3)
+            client.stdout.close();client.stderr.close()
+            subprocess.run(['docker','rm','--force',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False)
+    print(json.dumps({'image':args.image,'cases':results,'limitations':['One local Linux image/daemon; host power loss, other platforms and full release qualification remain separate.']}))
 
 
 if __name__=='__main__':main()

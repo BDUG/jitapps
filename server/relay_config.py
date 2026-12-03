@@ -11,12 +11,13 @@ TEMPLATES = {
  'openai': ('OpenAI', 'openai', 'https://api.openai.com/v1/chat/completions', 'gpt-4o-mini'),
  'gemini': ('Google Gemini', 'gemini', 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', 'gemini-2.5-flash'),
  'litellm': ('LiteLLM', 'openai', 'http://localhost:4000/v1/chat/completions', 'gpt-4o-mini'),
+ 'local': ('Lighter local hosting', 'openai', 'http://127.0.0.1:1234/v1/chat/completions', 'local-model'),
  'edenai': ('Eden AI', 'openai', 'https://api.edenai.run/v3/llm/chat/completions', 'openai/gpt-4o-mini'),
  'openrouter': ('OpenRouter', 'openai', 'https://openrouter.ai/api/v1/chat/completions', 'openai/gpt-4o-mini'),
 }
 def preset(provider):
     name, protocol, endpoint, model = TEMPLATES[provider]
-    return dict(id=provider, provider=provider, name=name, protocol=protocol, endpoint=endpoint, model=model, apiKey='', upstreamProvider='openai', maxTokens=4096, tokenLimitEnabled=True, temperature=0.2,inputModalities=['text'])
+    return dict(id=provider, provider=provider, name=name, protocol=protocol, endpoint=endpoint, model=model, apiKey='', enabled=True, upstreamProvider='openai', maxTokens=4096, tokenLimitEnabled=True, temperature=0.2,inputModalities=['text'])
 
 def normalize(data, previous=None):
     if not isinstance(data, dict) or data.get('format') not in {'architex-relay-providers','architex-provider-configs'} or data.get('version') != 1:
@@ -29,6 +30,9 @@ def normalize(data, previous=None):
         if not isinstance(raw,dict) or raw.get('provider') not in TEMPLATES:
             raise ValueError('Unknown provider')
         p = {k: raw.get(k) for k in preset(raw['provider'])}
+        p['enabled'] = raw.get('enabled', True)
+        if type(p['enabled']) is not bool:
+            raise ValueError('Provider enabled must be true or false')
         p['inputModalities']=raw.get('inputModalities',['text'])
         if not isinstance(p['inputModalities'],list) or not p['inputModalities'] or any(not isinstance(m,str) or m not in {'text','image','audio','video','file'} for m in p['inputModalities']):raise ValueError('Invalid provider input modalities')
         p['inputModalities']=sorted(set(['text',*p['inputModalities']]))
@@ -53,6 +57,8 @@ def normalize(data, previous=None):
     ids = {p['id'] for p in result}
     if len(ids)!=len(result) or data.get('activeProfileId') not in ids:
         raise ValueError('Duplicate profile IDs or unknown active profile')
+    if not next(p for p in result if p['id']==data['activeProfileId'])['enabled']:
+        raise ValueError('The default provider must be enabled')
     origins=data.get('allowedOrigins',[])
     if not isinstance(origins,list) or len(origins)>30 or any(not isinstance(o,str) for o in origins):
         raise ValueError('Invalid allowed origins')
@@ -212,7 +218,7 @@ def response_content(p,data):
 
 def profile_identity(profile):
     import hashlib
-    keys=('id','endpoint','model','protocol','inputModalities','temperature','tokenLimitEnabled','maxTokens','upstreamProvider')
+    keys=('id','endpoint','model','protocol','inputModalities','temperature','tokenLimitEnabled','maxTokens','upstreamProvider','enabled')
     revision=hashlib.sha256(json.dumps({key:profile.get(key) for key in keys},sort_keys=True).encode()).hexdigest()
     return profile['id']+'@'+revision
 
@@ -232,6 +238,7 @@ class Store:
             selected=profile_id if profile_id is not None else self.data['activeProfileId']
             profile=next((p for p in self.data['profiles'] if p['id']==selected),None)
             if profile is None:raise ValueError('Unknown provider profile')
+            if not profile.get('enabled',True):raise ValueError('Provider profile is disabled. Enable it in relay settings before using it.')
             return dict(profile)
     def handoff(self):
         with self.lock:
@@ -239,6 +246,7 @@ class Store:
             for role,key in [('primary','primaryProfileId'),('continuation','continuationProfileId'),('detector','detectorProfileId')]:
                 identity=value.get(key) or (self.data['activeProfileId'] if role=='primary' else '')
                 profile=next((p for p in self.data['profiles'] if p['id']==identity),None)
+                if profile and not profile.get('enabled',True): profile=None
                 if profile:
                     roles[role]={'id':profile_identity(profile),'profileId':profile['id'],'modalities':profile.get('inputModalities',['text'])}
                 else:roles[role]=None
@@ -246,7 +254,7 @@ class Store:
 
     def model_profiles(self):
         with self.lock:
-            return [dict(id=profile_identity(p),profileId=p['id'],name=p['name'],modalities=p.get('inputModalities',['text'])) for p in self.data['profiles']]
+            return [dict(id=profile_identity(p),profileId=p['id'],name=p['name'],modalities=p.get('inputModalities',['text']),enabled=p.get('enabled',True)) for p in self.data['profiles'] if p.get('enabled',True)]
 
     def collaboration(self):
         with self.lock:
@@ -254,7 +262,10 @@ class Store:
             def reference(profile):
                 return {'id':profile_identity(profile),'profileId':profile['id'],'name':profile['name'],'modalities':profile.get('inputModalities',['text'])}
             profiles={profile['id']:profile for profile in self.data['profiles']}
-            return {'mode':value['mode'],'maxConsultations':value['maxConsultations'],'interval':value['interval'],'coordinator':reference(profiles[self.data['activeProfileId']]),'members':[{**reference(profiles[member['profileId']]),'role':member['role']} for member in value['members']]}
+            coordinator=profiles.get(self.data['activeProfileId'])
+            if not coordinator or not coordinator.get('enabled',True):
+                coordinator=next((p for p in profiles.values() if p.get('enabled',True)),coordinator)
+            return {'mode':value['mode'],'maxConsultations':value['maxConsultations'],'interval':value['interval'],'coordinator':reference(coordinator) if coordinator and coordinator.get('enabled',True) else None,'members':[{**reference(profiles[member['profileId']]),'role':member['role']} for member in value['members'] if profiles[member['profileId']].get('enabled',True)]}
 
     def save(self,data,keep_keys=True):
         with self.lock:

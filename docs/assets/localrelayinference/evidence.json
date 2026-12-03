@@ -20,7 +20,6 @@
     "endpoint": "http://127.0.0.1:43115/api/chat",
     "model": "server-routing",
     "modelHosting.serverUrl": "http://127.0.0.1:43115",
-    "modelRoutingRevision": "48d4110ac3e037f8fd3dcdf43a5ee2ea8a42293cd6fad64338c2baa7746f478b",
     "inputModalities": [
       "text"
     ],
@@ -82,8 +81,7 @@
     "research.rag.apiKey",
     "judgeMode",
     "judgeModel",
-    "modelHosting.serverUrl",
-    "modelRoutingRevision"
+    "modelHosting.serverUrl"
   ],
   "launcherParameters": [
     "backup",

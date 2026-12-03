@@ -70,6 +70,8 @@
           },
         },
       },
+      requirements: { type: 'array', maxItems: 1000, items: { type: 'object', required: ['id', 'issueKey', 'text', 'version'], properties: { id: { type: 'string', minLength: 1, maxLength: 100 }, issueKey: { type: 'string', minLength: 2, maxLength: 24 }, text: { type: 'string', minLength: 1, maxLength: 2000 }, command: { type: 'string', maxLength: 500 }, args: { type: 'array', maxItems: 100, items: { type: 'string', maxLength: 20000 } }, version: { type: 'integer', minimum: 1, maximum: 1000000 }, createdAt: { type: 'string', maxLength: 40 } } } },
+      evidence: { type: 'array', maxItems: 2000, items: { type: 'object' } },
     },
   };
 
@@ -155,6 +157,8 @@
           comments: [],
         },
       ],
+      requirements: [],
+      evidence: [],
     };
   }
 
@@ -170,6 +174,10 @@
     }
     if (!Array.isArray(candidate.sprints)) throw Error('sprints must be an array.');
     if (!Array.isArray(candidate.issues)) throw Error('issues must be an array.');
+    if (candidate.requirements !== undefined && !Array.isArray(candidate.requirements)) throw Error('requirements must be an array.');
+    if ((candidate.requirements || []).length > 1000) throw Error('Acceptance requirements are limited to 1000 records.');
+    if (candidate.evidence !== undefined && !Array.isArray(candidate.evidence)) throw Error('evidence must be an array.');
+    if ((candidate.evidence || []).length > 2000) throw Error('Evidence is limited to 2000 records.');
 
     const sprintIds = new Set();
     const sprints = candidate.sprints.map((s, idx) => {
@@ -241,8 +249,204 @@
     const activeId = candidate.activeId && issueIds.has(String(candidate.activeId))
       ? String(candidate.activeId)
       : (issues[0]?.id || null);
+    const revisions = Object.fromEntries(issues.map(issue => [issue.key, issueRevision(issue)]));
+    const requirementIds = new Set();
+    const requirements = Array.isArray(candidate.requirements) ? candidate.requirements.map((item, index) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw Error('Invalid acceptance requirement.');
+      const id = String(item.id || `requirement-${index + 1}`).trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(id) || requirementIds.has(id)) throw Error('Acceptance requirement IDs must be unique and safe.');
+      requirementIds.add(id);
+      const issueKey = String(item.issueKey || '').trim().toUpperCase();
+      if (!issueKeys.has(issueKey)) throw Error(`Acceptance requirement references unknown issue: ${issueKey}`);
+      const text = redactEvidenceText(item.text).trim();
+      if (!text || text.length > 2000) throw Error('Acceptance requirement text must be 1–2000 characters.');
+      const command = String(item.command || '').trim();
+      if (command.length > 500 || command.includes('\0')) throw Error('Acceptance check executable must be at most 500 characters without NUL.');
+      const args = item.args === undefined ? [] : item.args;
+      if (!Array.isArray(args) || args.length > 100 || args.some(arg => typeof arg !== 'string' || arg.includes('\0') || arg.length > 20000)
+        || args.reduce((total, arg) => total + new TextEncoder().encode(arg).length, 0) > 64000) throw Error('Acceptance check arguments must be up to 100 text arguments totaling at most 64 KB.');
+      const version = item.version === undefined ? 1 : item.version;
+      if (!Number.isInteger(version) || version < 1 || version > 1000000) throw Error('Acceptance requirement version must be 1–1000000.');
+      const createdAt = String(item.createdAt || new Date(0).toISOString()).slice(0, 40);
+      return { id, issueKey, text, ...(command ? { command, args: args.slice() } : {}), version, createdAt };
+    }) : [];
+    const requirementById = new Map(requirements.map(item => [item.id, item]));
+    const evidence = Array.isArray(candidate.evidence) ? candidate.evidence.slice(-2000).map((item, index) => {
+      if (!item || typeof item !== 'object') throw Error('Invalid evidence entry.');
+      const type = ['goal', 'session', 'checkpoint', 'trace', 'commit', 'diff', 'check', 'review', 'merge'].includes(item.type) ? item.type : '';
+      if (!type) throw Error('Evidence type is not supported.');
+      const issueKey = String(item.issueKey || '').trim().toUpperCase();
+      if (!issueKeys.has(issueKey)) throw Error(`Evidence references unknown issue: ${issueKey}`);
+      const text = redactEvidenceText(item.text).trim();
+      if (!text || text.length > 4000) throw Error('Evidence text must be 1–4000 characters.');
+      const source = String(item.source || 'manual').slice(0, 40);
+      const status = ['pass', 'fail', 'blocked', 'pending', 'stale'].includes(item.status) ? item.status : 'pending';
+      const id = String(item.id || `evidence-${index + 1}`).slice(0, 100);
+      const createdAt = String(item.createdAt || new Date(0).toISOString()).slice(0, 40);
+      const version = Math.max(1, Math.min(1000000, Number.isInteger(item.version) ? item.version : 1));
+      const inputRevision = String(item.inputRevision || revisions[issueKey]).slice(0, 64);
+      const normalized = { id, type, issueKey, text, source, status, createdAt, version, inputRevision };
+      if (item.requirementId !== undefined && item.requirementId !== '') {
+        const requirementId = String(item.requirementId).trim();
+        const requirementVersion = item.requirementVersion;
+        if (type !== 'check' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(requirementId)
+          || !Number.isInteger(requirementVersion) || requirementVersion < 1 || requirementVersion > 1000000) {
+          throw Error('Linked check evidence has invalid requirement revision details.');
+        }
+        const requirement = requirementById.get(requirementId);
+        if (requirement && requirement.issueKey !== issueKey) throw Error('Linked check evidence references a requirement on another issue.');
+        normalized.requirementId = requirementId;
+        normalized.requirementVersion = requirementVersion;
+        normalized.requirementRevision = String(item.requirementRevision || '').slice(0, 64);
+      }
+      return normalized;
+    }) : [];
+    if (new Set(evidence.map(item => item.id)).size !== evidence.length) throw Error('Duplicate evidence id.');
+    if (new Set(evidence.filter(item => item.type === 'goal').map(item => item.issueKey)).size !== evidence.filter(item => item.type === 'goal').length) throw Error('Only one current goal record is allowed per issue.');
     const nextNumber = Math.max(Number.isInteger(candidate.nextNumber) ? candidate.nextNumber : 1, maxNum + 1);
-    return { kind: 'trackix-project', version: 1, name, projectKey, nextNumber, activeId, sprints, issues };
+    return { kind: 'trackix-project', version: 2, name, projectKey, nextNumber, activeId, sprints, issues, requirements, evidence };
+  }
+
+  function issueRevision(issue) {
+    const text = JSON.stringify({ key: issue.key, summary: issue.summary, description: issue.description, status: issue.status, labels: issue.labels, blockedBy: issue.blockedBy });
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return (hash >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function redactEvidenceText(value) {
+    return String(value || '')
+      .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
+      .replace(/\b(api[_-]?key|token|password|secret)\s*([=:]\s*|\s+)[^\s,;]+/gi, '$1$2[REDACTED]')
+      .replace(/\b(?:sk|ghp|github_pat|xox[baprs]|AIza)[-_][A-Za-z0-9_-]{12,}\b/g, '[REDACTED]');
+  }
+
+  function requirementRevision(requirement) {
+    const revision = { id: requirement.id, issueKey: requirement.issueKey, text: requirement.text, version: requirement.version };
+    if (requirement.command) { revision.command = requirement.command; revision.args = requirement.args || []; }
+    const text = JSON.stringify(revision);
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return (hash >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function evidenceStatus(item, doc) {
+    const issue = doc.issues.find(entry => entry.key === item.issueKey);
+    if (!issue || item.inputRevision !== issueRevision(issue)) return 'stale';
+    if (item.requirementId) {
+      const requirement = (doc.requirements || []).find(entry => entry.id === item.requirementId && entry.issueKey === item.issueKey);
+      if (!requirement || requirement.version !== item.requirementVersion || requirementRevision(requirement) !== item.requirementRevision) return 'stale';
+    }
+    return item.status;
+  }
+
+  function importTrailBundle(bundle) {
+    if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle) || bundle.kind !== 'codingagent-trail' || bundle.version !== 1) throw Error('Unsupported coding-agent trail bundle.');
+    if (bundle.origin !== 'vscode-rabbithole-multiplexer') throw Error('Unrecognized trail bundle origin.');
+    if (!Array.isArray(bundle.records) || bundle.records.length > 1000) throw Error('Trail bundle must contain at most 1000 records.');
+    const seen = new Set();
+    return bundle.records.map(record => {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) throw Error('Invalid trail record.');
+      const taskId = String(record.taskId || ''), sessionId = String(record.sessionId || '');
+      const issueKey = String(record.issueKey || '').toUpperCase(), recordType = record.recordType || 'session';
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(taskId) || (sessionId && !/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) || (recordType !== 'git' && !sessionId)) throw Error('Trail record contains an invalid task or session ID.');
+      if (!/^[A-Z][A-Z0-9]{1,11}-\d+$/.test(issueKey)) throw Error('Trail record contains an invalid issue key.');
+      if (!['session', 'check', 'git', 'trace', 'checkpoint'].includes(recordType)) throw Error('Trail record contains an invalid record type.');
+      const identity = taskId + '\0' + sessionId + '\0' + recordType + '\0' + String(record.callId || record.checkName || '');
+      if (seen.has(identity)) throw Error('Trail bundle contains a duplicate task/session record.');
+      seen.add(identity);
+      const dateValue = record.observedAt;
+      const capturedAt = typeof dateValue === 'string' && Number.isFinite(Date.parse(dateValue)) ? new Date(dateValue).toISOString() : new Date(0).toISOString();
+      const count = (value, label) => {
+        if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000) throw Error(`Trail record has an invalid ${label}.`);
+        return value;
+      };
+      if (recordType === 'git') {
+        const commit = String(record.commit || '').toLowerCase();
+        const branch = redactEvidenceText(record.branch || '').trim();
+        const paths = record.paths;
+        const count = (value, label) => {
+          if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000) throw Error(`Trail Git snapshot has an invalid ${label}.`);
+          return value;
+        };
+        if (!/^[a-f0-9]{40,64}$/.test(commit) || branch.length > 120 || /[\u0000-\u001f\u007f]/.test(branch)) throw Error('Trail Git snapshot contains invalid commit or branch metadata.');
+        if (!Array.isArray(paths) || paths.length > 100) throw Error('Trail Git snapshot contains too many paths.');
+        const safePaths = [...new Set(paths.map(value => {
+          const file = redactEvidenceText(value).trim();
+          if (!file || file.length > 240 || file.startsWith('/') || file.includes('\\') || /^[A-Za-z]:/.test(file)
+            || /[\u0000-\u001f\u007f]/.test(file) || !file.split('/').every(part => part && part !== '.' && part !== '..')) {
+            throw Error('Trail Git snapshot contains an unsafe repository-relative path.');
+          }
+          return file;
+        }))];
+        return {
+          recordType, taskId, sessionId, issueKey, commit, branch, paths: safePaths,
+          omittedPaths: count(record.omittedPaths ?? 0, 'omitted-path count'),
+          insertions: count(record.insertions ?? 0, 'insertion count'),
+          deletions: count(record.deletions ?? 0, 'deletion count'), createdAt: capturedAt,
+        };
+      }
+      if (recordType === 'trace') {
+        if (!Array.isArray(record.events) || record.events.length > 50) throw Error('Trail trace has too many events.');
+        let previousIndex = -1;
+        const events = record.events.map((event) => {
+          if (!event || typeof event !== 'object' || Array.isArray(event)) throw Error('Trail trace contains an invalid event.');
+          const index = count(event.index, 'trace event index');
+          if (index <= previousIndex) throw Error('Trail trace event indexes must increase.');
+          previousIndex = index;
+          const kind = String(event.kind || '');
+          if (kind === 'assistant') {
+            const status = String(event.status || '');
+            if (!['act', 'ask', 'done', 'unknown'].includes(status)) throw Error('Trail trace contains an invalid assistant status.');
+            const step = event.step === undefined ? undefined : count(event.step, 'trace step');
+            const tool = String(event.tool || '');
+            if (tool && !/^[a-z][a-z0-9_]{0,63}$/.test(tool)) throw Error('Trail trace contains an invalid tool name.');
+            return { index, kind, status, ...(step === undefined ? {} : { step }), ...(tool ? { tool } : {}) };
+          }
+          if (kind === 'observation') {
+            const status = String(event.status || '');
+            const tool = String(event.tool || ''), callId = String(event.callId || '');
+            if (!['passed', 'failed', 'unknown'].includes(status) || (tool && !/^[a-z][a-z0-9_]{0,63}$/.test(tool))
+              || (callId && !/^[A-Za-z0-9_.:-]{1,120}$/.test(callId))) throw Error('Trail trace contains invalid observation metadata.');
+            return { index, kind, status, ...(tool ? { tool } : {}), ...(callId ? { callId } : {}) };
+          }
+          if (kind === 'user' && ['prompt', 'follow_up'].includes(event.status)) return { index, kind, status: event.status };
+          throw Error('Trail trace contains an unsupported event kind.');
+        });
+        const omittedEvents = count(record.omittedEvents ?? 0, 'omitted-event count');
+        const toolEvents = count(record.toolEvents ?? events.filter(event => event.kind === 'observation').length, 'tool-event count');
+        const failedEvents = count(record.failedEvents ?? events.filter(event => event.kind === 'observation' && event.status === 'failed').length, 'failed-event count');
+        if (failedEvents > toolEvents || toolEvents > events.length + omittedEvents) throw Error('Trail trace event counts are inconsistent.');
+        const lastIndex = count(record.lastIndex ?? previousIndex, 'last trace index');
+        if (events.length && lastIndex < previousIndex) throw Error('Trail trace last index precedes its final event.');
+        return { recordType, taskId, sessionId, issueKey, events, omittedEvents, toolEvents, failedEvents, lastIndex, createdAt: capturedAt };
+      }
+      if (recordType === 'checkpoint') {
+        const state = String(record.state || '');
+        if (!['draft', 'queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'interrupted'].includes(state)) throw Error('Trail checkpoint contains an invalid task state.');
+        if (!Array.isArray(record.verificationStatuses) || record.verificationStatuses.length > 50
+          || record.verificationStatuses.some(status => !['missing', 'passed', 'failed', 'stale', 'unavailable'].includes(status))) throw Error('Trail checkpoint contains invalid verification statuses.');
+        const eventCount = count(record.eventCount, 'checkpoint event count'), capturedEvents = count(record.capturedEvents, 'checkpoint captured-event count');
+        const omittedEvents = count(record.omittedEvents, 'checkpoint omitted-event count'), toolEvents = count(record.toolEvents, 'checkpoint tool-event count');
+        const failedEvents = count(record.failedEvents, 'checkpoint failed-event count'), lastIndex = count(record.lastIndex, 'checkpoint last-event index');
+        if (eventCount !== capturedEvents + omittedEvents || failedEvents > toolEvents || toolEvents > capturedEvents
+          || (eventCount > 0 && lastIndex >= eventCount)) throw Error('Trail checkpoint counts are inconsistent.');
+        return { recordType, taskId, sessionId, issueKey, state, eventCount, capturedEvents, omittedEvents, toolEvents, failedEvents, lastIndex, verificationStatuses: [...record.verificationStatuses], createdAt: capturedAt };
+      }
+      const state = String(record.state || '');
+      if (recordType === 'session' && !['draft', 'queued', 'running', 'paused', 'completed', 'failed', 'cancelled', 'interrupted'].includes(state)) throw Error('Trail record contains an invalid task state.');
+      if (recordType === 'session') {
+        const date = typeof record.updatedAt === 'string' && Number.isFinite(Date.parse(record.updatedAt)) ? new Date(record.updatedAt).toISOString() : capturedAt;
+        return { recordType, taskId, sessionId, issueKey, state, createdAt: date };
+      }
+      const checkName = redactEvidenceText(record.checkName).trim();
+      const status = String(record.status || 'unavailable');
+      const callId = String(record.callId || '');
+      if (!checkName || checkName.length > 120 || !['missing', 'passed', 'failed', 'stale', 'unavailable'].includes(status)) throw Error('Trail record contains invalid verification details.');
+      if (callId && !/^[A-Za-z0-9_.:-]{1,120}$/.test(callId)) throw Error('Trail record contains an invalid verification receipt ID.');
+      const reason = redactEvidenceText(record.reason).trim().slice(0, 240);
+      return { recordType, taskId, sessionId, issueKey, checkName, status, callId, reason, createdAt: capturedAt };
+    });
   }
 
   function metrics(doc) {
@@ -275,7 +479,7 @@
     return [header, ...rows].map(r => r.map(esc).join(',')).join('\r\n');
   }
 
-  const api = { STATUSES, STATUS_LABELS, TYPES, PRIORITIES, schema, createDefault, validate, metrics, toCsv };
+  const api = { STATUSES, STATUS_LABELS, TYPES, PRIORITIES, schema, createDefault, validate, metrics, toCsv, issueRevision, requirementRevision, evidenceStatus, redactEvidenceText, importTrailBundle };
   root.Trackix = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

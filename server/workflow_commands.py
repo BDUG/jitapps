@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 class Commands:
-    def __init__(self, allowed=(), cwd=None):
+    def __init__(self, allowed=(), cwd=None, sandbox=None):
         self.allowed = {}
         for name in allowed:
             executable = shutil.which(name)
@@ -19,6 +19,7 @@ class Commands:
             for alias in {name, Path(name).name, executable}:
                 self.allowed[alias] = executable
         self.cwd = str(Path(cwd or '.').resolve())
+        self.sandbox = sandbox
         if not Path(self.cwd).is_dir():
             raise ValueError('Workflow working directory does not exist.')
         self.lock = threading.Lock()
@@ -52,6 +53,9 @@ class Commands:
             raise ValueError('Expected a command request object.')
         job = self.job_id(data.get('id'))
         command, args, stdin, timeout = (data.get(k) for k in ('command','args','stdin','timeout'))
+        sandboxed=data.get('sandbox',False)
+        if type(sandboxed) is not bool:raise ValueError('sandbox must be boolean')
+        if sandboxed and self.sandbox is None:raise PermissionError('Sandboxed workflow commands require a host-configured Docker image')
         if not isinstance(command, str) or command not in self.allowed:
             raise PermissionError('This executable is not on the server workflow allowlist.')
         if not isinstance(args,list) or len(args)>100 or any(not isinstance(a,str) or '\0' in a or len(a)>20000 for a in args):
@@ -78,6 +82,9 @@ class Commands:
                     self.cancelled.discard(job)
             if event.is_set():
                 return {'stdout':'','stderr':'','exitCode':-1,'cancelled':True,'timedOut':False,'truncated':False}
+            if sandboxed:
+                result=self.sandbox.run_task(args,entrypoint=Path(command).name,stdin=stdin,timeout_ms=int(timeout),watchdog_seconds=min(610,int(timeout/1000)+10),cancel_event=event)
+                return {'stdout':result.get('stdout',''),'stderr':result.get('stderr',''),'exitCode':result.get('exitCode',1),'cancelled':result.get('cancelled',False),'timedOut':result.get('timedOut',False),'truncated':result.get('outputLimited',False),'execution':'docker','image':result.get('image')}
             proc = subprocess.Popen([self.allowed[command], *args], cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, start_new_session=os.name!='nt')
             def kill():
                 try:

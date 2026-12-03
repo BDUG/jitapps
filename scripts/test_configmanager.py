@@ -152,6 +152,18 @@ class ConfigManagerTests(unittest.TestCase):
             for key,raw in payloads.items():archive.writestr(key,raw)
         self.run_cli('restore',bad,'--overwrite',ok=False)
         self.assertFalse((self.root/'server/server.py').exists())
+    def test_source_digests_ignore_generated_rust_snapshots(self):
+        package=self.root/'codingagentlib/vscode/package.json';package.parent.mkdir(parents=True);package.write_text('{}')
+        active=self.root/'automatextiX/owner.js';active.parent.mkdir();active.write_text('localStorage.setItem("flow", "{}");\n')
+        snapshot=self.root/'.codingagentlib-rust/snapshots/job/files/automatextiX/owner.js';snapshot.parent.mkdir(parents=True);snapshot.write_text('localStorage.setItem("flow", "snapshot");\n')
+        fixture=self.root/'codingagentlib/vscode/test/conflict-browser.cjs';fixture.parent.mkdir(parents=True);fixture.write_text('process.env.CHROMIUM_PATH;\n')
+        files=['codingagentlib/vscode/package.json','automatextiX/owner.js','.codingagentlib-rust/snapshots/job/files/automatextiX/owner.js','codingagentlib/vscode/test/conflict-browser.cjs']
+        with patch.object(cm,'ROOT',self.root), patch.object(cm.subprocess,'check_output',return_value=('\0'.join(files)+'\0').encode()):
+            digests=cm.source_digests()
+        self.assertIn('automatextiX/owner.js',digests)
+        self.assertNotIn('.codingagentlib-rust/snapshots/job/files/automatextiX/owner.js',digests)
+        self.assertNotIn('codingagentlib/vscode/test/conflict-browser.cjs',digests)
+
     def test_inventory_gate_rejects_unreviewed_source(self):
         import io
         from contextlib import redirect_stderr

@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),{chromium}=require('playwright');
-(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});try{
+(async()=>{const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});try{
  const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/mockiX/');await page.waitForFunction(()=>window.MockixApp&&document.querySelector('.brand .suite-app-icon')?.complete);
  const before=await page.evaluate(()=>JSON.stringify(MockixApp.snapshot()));

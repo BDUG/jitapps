@@ -8,9 +8,9 @@ A local-first coding-agent platform and app suite. This repository brings togeth
 
 1. **[RabbitHole VS Code Extension (`codingagentlib/vscode/`)](#vscode-extension--rabbithole)** — A standalone native coding agent for VS Code powered by a bundled Rust worker (`codingagent-worker`), requiring neither Python nor an external server.
 2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Feature-parity **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents with guarded workspace execution, layered memory, research/RAG pipelines, and MCP/A2A/OTel interoperability.
-3. **[24 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-24-local-first-apps)** — Twenty-four local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
+3. **[25 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-25-local-first-apps)** — Twenty-five local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
 
-[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-24-local-first-apps) · [Build & Verify](#build-and-verification) · [SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Specs](specs/README.md)
+[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-25-local-first-apps) · [Build & Verify](#build-and-verification) · [SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Specs](specs/README.md)
 
 ## Repository map
 
@@ -19,7 +19,7 @@ A local-first coding-agent platform and app suite. This repository brings togeth
 | `codingagentlib/` | Python, JavaScript/TypeScript and Rust SDKs, CLI, examples and RabbitHole VS Code extension. |
 | `shared-suite/`, `shared-ai/`, `shared-agent/` | Shared browser app shell, AI interfaces and coding-agent UI/integration. |
 | `server/` | Local Python server and relay used by the browser suite and optional integrations. |
-| `*iX/` app directories | The 24 standalone suite applications. Each app has its own README. |
+| `*iX/` app directories | The 25 standalone suite applications. Each app has its own README. |
 | `desktop-tauri/` | Optional Tauri 2 shell and packaged server sidecar. |
 | `docs/`, `specs/` | Build/configuration guides, SDK handbook, specifications and observed status reports. |
 
@@ -129,9 +129,9 @@ All three SDKs and the VS Code extension include an isolated **Research Module**
 
 ---
 
-## Exemplary Implementations · The 24 Local-First Apps
+## Exemplary Implementations · The 25 Local-First Apps
 
-This repository also ships **24 local-first single-page apps (`TLAL OS`)** as exemplary end-to-end applications built around the Coding Agent SDK, shared AI chat (`shared-ai/`), shared workspace/virtual disk (`shared-suite/`), and the local Python relay (`server/`).
+This repository also ships **25 local-first single-page apps (`TLAL OS`)** as exemplary end-to-end applications built around the Coding Agent SDK, shared AI chat (`shared-ai/`), shared workspace/virtual disk (`shared-suite/`), and the local Python relay (`server/`).
 
 ### Get Started with the Exemplary Suite
 
@@ -152,7 +152,7 @@ configuration and operation details.
 | --- | --- | --- |
 | **[codeiX](codeiX/README.md)** | [/codeiX/](codeiX/) | Project files, code search/editing, local-workspace integration, coding-agent execution (`nodejs`, `python3`, `run_command`), and source/Tauri 2 ZIP export. |
 | **[shelliX](shelliX/README.md)** | [/shelliX/](shelliX/) | Goal-driven AI shell with allowlisted server commands, retained stdout/stderr, history search, and saved sessions. |
-| **[automatextiX](automatextiX/README.md)** | [/automatextiX/](automatextiX/) | Visual automation pipelines connecting transforms, AI calls, virtual-disk files, web requests, and allowed local commands. |
+| **[automatextiX](automatextiX/README.md)** | [/automatextiX/](automatextiX/) | Visual workflow canvas connecting transforms, AI calls, durable bounded Coding Agent tasks, virtual-disk files, web requests, and allowed local commands. |
 | **[reportiX](reportiX/README.md)** | [/reportiX/](reportiX/) | Source discovery, public-page crawling, source libraries, cited comparison reports, and SVG charts. |
 | **[appiX](appiX/README.md)** | [/appiX/](appiX/) | Generate SPAs, design screens and logic, preview safely, and export standalone apps or a Rust Cargo project. |
 | **[architeX](architex/README.md)** | [/architex/](architex/) | Metamodels, instance graphs, nested components, directional ports, validation, and draw.io/SVG/Mermaid/PlantUML/XLSX/RST interchange. |
@@ -196,7 +196,7 @@ configuration and operation details.
 
 ### Optional Tauri 2 Desktop
 
-Package the desktop launcher, all 24 exemplary apps, and a frozen Python server sidecar with [`desktop-tauri/`](desktop-tauri/README.md):
+Package the desktop launcher, all 26 exemplary apps, and a frozen Python server sidecar with [`desktop-tauri/`](desktop-tauri/README.md):
 
 ```sh
 ./build.sh desktop --install-deps

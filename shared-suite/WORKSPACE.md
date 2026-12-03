@@ -393,7 +393,7 @@ codes do not satisfy numeric filters. Export refuses a stale session snapshot
 until Refresh. This inventory never runs a command or rewrites the audit log.
 
 Browser verification: `CHROMIUM_PATH=/path/to/chrome node shared-suite/inventory-fields-browser-test.cjs`.
-The test starts a private temporary server and visits all 24 apps, checks native
+The test starts a private temporary server and visits all 26 apps, checks native
 inventory access, exercises field controls with deterministic inventory records,
 verifies full filtered exports and unchanged source, and covers native preview,
 Apply and recovery in the four newly wired document editors. It separately checks

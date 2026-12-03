@@ -14,11 +14,11 @@ test('multipart responses preserve split structured text and never execute media
  for(const content of [[{type:'image_url',image_url:{url:'https://example.com/output.png'}}],[{type:'refusal',text:'{"status":"done"}'}]])await assert.rejects(()=>complete(config,'',request,null,async()=>Response.json({choices:[{message:{content}}]})),/no text/);
  await assert.rejects(()=>complete(config,'',request,null,async()=>Response.json({choices:[{message:{content:[{type:'text',text:'{"status":"done"}'}]},finish_reason:'length'}]})),/truncated/);
 });
-test('routed relay requests pin selection and preserve video as native input',async()=>{
+test('routed relay requests use current server routes and preserve video as native input',async()=>{
  const video={name:'clip.mp4',path:'clip.mp4',kind:'video',mimeType:'video/mp4',dataUrl:'data:video/mp4;base64,YQ=='};
- await complete({endpoint:'http://127.0.0.1:8000/api/chat',transport:'relay',modelRoutingRevision:'pinned-selection'},'',
+ await complete({endpoint:'http://127.0.0.1:8000/api/chat',transport:'relay'},'',
   {instructions:['Inspect video'],events:[{kind:'user',value:{status:'reference_files',attachments:[video]}}]},null,async(url,options)=>{
-   const body=JSON.parse(options.body);assert.equal(body.routingRevision,'pinned-selection');
+   const body=JSON.parse(options.body);assert.ok(!('routingRevision'in body));
    assert.equal(body.messages[1].content[2].type,'video_url');assert.equal(body.messages[1].content[2].video_url.url,video.dataUrl);
    return Response.json({text:'{"status":"ask"}'});
   });
@@ -54,4 +54,11 @@ test('relay-wrapped upstream rejections do not retry or expose response bodies',
   sleep:async()=>assert.fail('A deterministic rejection must not retry')
  }),error=>{assert.equal(error.code,'provider_http');assert.equal(error.status,400);const recovery=Recovery.from(error);assert.match(recovery.title,/HTTP 400/);assert.match(recovery.advice[0],/context limit/);assert.ok(!JSON.stringify(recovery).includes('private upstream'));return true;});
  assert.equal(calls,1);
+});
+
+test('relay provider reset metadata reaches the rate-limit recovery path',async()=>{
+ const {completeWithRetry}=require('../src/provider.cjs');
+ await assert.rejects(()=>completeWithRetry({transport:'relay',endpoint:'http://127.0.0.1:8000/api/chat',maxModelRetries:0},'',{instructions:[]},null,{
+  transport:async()=>Response.json({code:'provider_http_error',providerStatus:429,retryAfter:'120',error:'private upstream body'},{status:502}),
+ }),error=>{assert.equal(error.code,'provider_rate_limit');assert.equal(error.retryAfterMs,120000);assert.ok(!error.message.includes('private upstream'));return true;});
 });

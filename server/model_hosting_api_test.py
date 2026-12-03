@@ -74,19 +74,21 @@ class HostingHTTPTests(unittest.TestCase):
         self.assertEqual(self.request(data={'action':'start','id':'unknown'})[0],503)
         self.assertEqual(self.request(data={'action':'start','id':'unknown','command':'sh'})[0],400)
 
-    def test_default_per_input_override_explicit_profile_and_stale_revision(self):
+    def test_current_default_per_input_override_and_explicit_profile(self):
         self.assertFalse(self.request('/api/health')[1]['inputModelRouting'])
         self.assertEqual(self.chat('legacy')[1]['text'],'a')
         status,snapshot=self.save({'default':{'kind':'remote','id':'b'},'inputs':{'text':{'kind':'remote','id':'a'}}})
         self.assertEqual(status,200)
         self.assertTrue(self.request('/api/health')[1]['inputModelRouting'])
-        self.assertEqual(self.chat('text',routingRevision=snapshot['revision'])[1]['text'],'a')
+        self.assertEqual(self.chat('text')[1]['text'],'a')
+        # Older editor builds may still send this field; it is ignored and
+        # current saved routes remain authoritative.
+        self.assertEqual(self.chat('text',routingRevision='outdated')[1]['text'],'a')
         media=[{'type':'text','text':'inspect'},{'type':'image_url','image_url':{'url':'data:image/png;base64,AQ=='}}]
         self.assertEqual(self.chat(media)[1]['text'],'b')
         self.assertEqual(self.upstream.seen[-1]['messages'][0]['content'],media)
         self.assertEqual(self.chat('explicit',profileId='b')[1]['text'],'b')
-        self.assertEqual(self.chat('stale',routingRevision='outdated')[0],400)
-        self.assertEqual(len(self.upstream.seen),4)
+        self.assertEqual(len(self.upstream.seen),5)
 
     def test_local_route_never_auto_starts(self):
         config={'format':'suite-model-hosting','version':1,'models':[
@@ -96,6 +98,28 @@ class HostingHTTPTests(unittest.TestCase):
         self.assertEqual(self.chat('no implicit launch')[0],503)
         self.assertFalse(self.server.model_hosting.processes)
         self.assertFalse(self.upstream.seen)
+
+    def test_lighter_local_provider_profile_routes_explicit_profile_to_hosted_model(self):
+        local=relay_config.preset('local');local.update(id='lighter-local',name='Lighter local hosting')
+        saved=self.server.store.snapshot(True);saved['profiles'].append(local)
+        self.server.store.save(saved)
+        config={'format':'suite-model-hosting','version':1,'models':[
+            {'id':'cpu','repository':'org/model','revision':'a'*40}],
+            'routes':{'default':{'kind':'remote','id':'b'},'inputs':{}}}
+        self.assertEqual(self.request(data={'action':'save','config':config})[0],200)
+        class Running:
+            @staticmethod
+            def poll(): return None
+        model=self.server.model_hosting.data['models'][0]
+        self.server.model_hosting.processes['cpu']={'process':Running(),'status':'ready','port':self.upstream.server_port,
+            'served':'lighter-cpu','token':'local-test-token','model':model,'logs':[]}
+        self.server.model_hosting.close=lambda: None
+        profile=self.server.store.active('lighter-local')
+        status,result=self.chat('run locally',profileId='lighter-local',
+            profileRevision=relay_config.profile_identity(profile))
+        self.assertEqual(status,200)
+        self.assertEqual(result['text'],'lighter-cpu')
+        self.assertEqual(self.upstream.seen[-1]['model'],'lighter-cpu')
 
 
 if __name__ == '__main__':

@@ -30,9 +30,11 @@ exports.run = async () => {
   } finally { await new Promise(resolve => relay.close(resolve)); }
 
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['open', 'attachFile', 'attachSelection', 'reviewChanges', 'stop']) {
+  for (const command of ['open', 'openMultiplexer', 'attachFile', 'attachSelection', 'reviewChanges', 'stop']) {
     assert.ok(commands.includes('codingagent.' + command));
   }
+  await vscode.commands.executeCommand('codingagent.openMultiplexer');
+  console.log('Opened dedicated Agent Multiplexer view without starting a task.');
   const uri = vscode.Uri.file(path.join(root, 'source.js'));
   const document = await vscode.workspace.openTextDocument(uri);
   const editor = await vscode.window.showTextDocument(document);
@@ -75,7 +77,7 @@ exports.run = async () => {
     assert.equal((await fs.readFile(archive.path)).subarray(0, 2).toString(), 'PK');
     await fs.writeFile(process.env.CODINGAGENT_HOST_TEST_RESULT, JSON.stringify({passed: true,
       vscode: vscode.version, platform: process.platform, arch: process.arch,
-      checks: ['activation', 'commands', 'diagnostics', 'attachments', 'native-verification', 'zip-export']}));
+      checks: ['activation', 'commands', 'multiplexer-view-open-no-launch', 'diagnostics', 'attachments', 'native-verification', 'zip-export']}));
     console.log('PASS actual VS Code host: activation, commands, editor selection/diagnostics, attachment commands, native verified execution and ZIP export.');
   } finally {
     diagnostics.dispose();

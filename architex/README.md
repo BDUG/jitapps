@@ -26,7 +26,7 @@ If port 8000 is occupied, use `python3 server/server.py --port 8001` and replace
 1. Open the relay UI at `/relay`.
 2. Select a provider profile, or choose **New provider → Add example profile**. Examples cover Eden AI, OpenAI, Gemini, LiteLLM and OpenRouter.
 3. Enter the provider endpoint, a model available to your account, and the API key. For Eden AI, the example endpoint is `https://api.edenai.run/v3/llm/chat/completions` and the example model is `openai/gpt-4o-mini`.
-4. Click **Save & activate**, then **Test active provider**. A successful test confirms the saved configuration can contact the provider.
+4. Save provider settings, activate the profile if needed, set the default provider, then click **Test default provider**. A successful test confirms the saved configuration can contact the provider.
 
 Provider settings and keys are stored on the relay server, by default in `~/.config/architex-relay/providers.json` (or under `XDG_CONFIG_HOME`). Choose another file with `--config /path/to/providers.json`. Saved keys are hidden in the UI; leave the key field blank to retain an existing key. Configuration imports and exports are also in the relay UI; exports omit keys unless **Include API keys** is selected.
 
@@ -37,7 +37,7 @@ Provider settings and keys are stored on the relay server, by default in `~/.con
 3. Click **Save relay URL**, then **Test relay**.
 4. Use **Open provider settings** whenever you need to change providers or keys.
 
-Architex configures only this relay URL. It sends conversation messages to the relay; the relay selects the active provider and handles authentication. **Test relay** checks the connection to the relay. **Test active provider** in the relay UI checks the upstream AI service.
+Architex configures only this relay URL. It sends conversation messages to the relay; the relay selects the active provider and handles authentication. **Test relay** checks the connection to the relay. **Test default provider** in the relay UI checks the upstream AI service.
 
 Legacy browser provider settings are not used by the shared chat. Provider configuration is managed in the relay UI.
 
@@ -78,7 +78,7 @@ Use the header arrows to fold panels; drag their dividers to resize them. **Hide
 | Symptom | What to do |
 | --- | --- |
 | Relay unavailable or “Failed to fetch” | Keep `server.py` running, verify the relay origin and port, then use **Test relay**. A static web host alone has no relay. |
-| Provider authentication, model or quota error | Open `/relay`, correct the active profile, **Save & activate**, and **Test active provider**. |
+| Provider authentication, model or quota error | Open `/relay`, correct the profile, save it, set it as default, and **Test default provider**. |
 | CORS when the editor is hosted separately | In the relay UI, save the editor's exact origin under **Allowed Architex origins**. Architex's relay settings show the origin to use. |
 | Request says protocol version 2 is required | Restart the relay using the current `server/server.py`. |
 | Missing template/schema files | Serve the whole repository; preserve `llm-handover.md`, `schemas/` and the app scripts together. Open the served app rather than a `file://` URL for chat. |

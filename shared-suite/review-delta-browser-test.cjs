@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict"),
   { chromium } = require("playwright"),
-  fs = require("node:fs/promises"),
+  fs = require("node:fs/promises"), fsSync = require("node:fs"),
   os = require("node:os"),
   path = require("node:path"),
   { spawn } = require("node:child_process");
@@ -34,7 +34,7 @@ const assert = require("node:assert/strict"),
     setTimeout(() => reject(Error(stderr)), 10000).unref();
   });
   const browser = await chromium.launch({
-    executablePath: "/usr/bin/chromium",
+    executablePath: process.env.CHROMIUM_PATH || (fsSync.existsSync((process.env.CHROMIUM_PATH || '/usr/bin/google-chrome')) ? (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome') : "/usr/bin/google-chrome"),
     args: ["--no-sandbox"],
   });
   try {

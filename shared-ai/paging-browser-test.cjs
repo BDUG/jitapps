@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),{chromium}=require('playwright');
-(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});try{
+(async()=>{const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});try{
  for(const tool of ['textiX','codeiX']){
   const page=await browser.newPage({viewport:{width:1600,height:1050}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto((process.env.BASE_URL||'http://localhost:8000')+'/'+tool+'/');await page.evaluate(()=>SuiteChatPaging.configure({mode:'paged',inputChars:1000,outputChars:512,batch:3}));
   const parts=new Map();let fragments,outputIndex=0,failed=false,read=false,calls=0,inputFault=false,outputFault=false,finalFault=false,inputRepairSource=null;

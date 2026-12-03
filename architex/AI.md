@@ -12,7 +12,7 @@ python3 server/server.py
 
 Open `/relay` on that server to configure providers. Open `/architex/` for the architecture workspace. There are no Python package dependencies.
 
-The relay UI includes example profiles for Eden AI, OpenAI, Gemini, LiteLLM and OpenRouter. Select a profile, edit its endpoint/model, enter its key, then **Save & activate**. **Test active provider** sends a small probe without architecture data. Eden uses `https://api.edenai.run/v3/llm/chat/completions` with example model `openai/gpt-4o-mini`; use a model available to your account. Legacy Eden v2 is also supported. Provider examples are editable; loading one does not make a provider call.
+The relay UI includes example profiles for Eden AI, OpenAI, Gemini, LiteLLM and OpenRouter. Select a profile, edit its endpoint/model, enter its key, and save changes. Use **Set as default** to choose the standard provider, or **Deactivate provider** to make a saved profile unavailable to inference; **Activate provider** restores it. **Test default provider** sends a small probe without architecture data. Eden uses `https://api.edenai.run/v3/llm/chat/completions` with example model `openai/gpt-4o-mini`; use a model available to your account. Legacy Eden v2 is also supported. Provider examples are editable; loading one does not make a provider call.
 
 Provider configuration is persisted on the relay in `~/.config/architex-relay/providers.json` (or under `XDG_CONFIG_HOME`). Use `--config /path/to/providers.json` for a different location. The file is saved atomically with owner-only permissions. It must be backed up as a credential. The server never serves this file through its static routes, even if a custom location is inside the web root.
 
@@ -63,7 +63,7 @@ The shared response is JSON containing `requestId`, `documentDigest`, `answer`, 
 - `node architex/ai-test.cjs`: client proposal/rule validation and absence of provider adapters.
 - `node architex/shared-chat-browser-test.cjs`: shared chat launch, model/rule/schema handover, history reset, reviewed edits, Undo, invalid references and compatibility with other apps.
 
-Tests use local mock upstreams. Live provider credentials, account model availability, quota and production responses must be verified with **Test active provider** in the relay UI.
+Tests use local mock upstreams. Live provider credentials, account model availability, quota and production responses must be verified with **Test default provider** in the relay UI.
 
 AI chat replies have no application response-size limit in the shared chat UI, codeiX chat or relay. Restart the relay after updating to remove the former 2 MB provider-response cap. Provider token configuration, model limits, external network timeouts and available memory still apply.
 

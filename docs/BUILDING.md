@@ -43,9 +43,9 @@ manifests; no version numbers are changed.
 - **Python SDK:** `python -m pip install 'build>=1,<2'`. Builds a wheel and source
   distribution using the package's isolated setuptools build backend.
 - **JavaScript SDK:** npm; `npm pack` creates the local installable tarball.
-- **Rust SDK:** Rust stable/Cargo; `cargo package --locked` creates and verifies
-  the crate, without publishing it. Cargo requires committed crate sources;
-  commit any local changes inside `codingagentlib/rust/` before packaging.
+- **Rust SDK:** Rust stable/Cargo; `cargo package --locked --allow-dirty` creates
+  and verifies the crate, including local working-tree changes, without publishing
+  it. Review those changes before distributing the resulting package.
 
 `--install-deps` requires network access and does not install OS libraries,
 Node, Rust or Python. Cargo may fetch locked dependencies; Python isolated

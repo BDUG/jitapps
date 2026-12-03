@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"),
   { agentControl } = require("./browser-tools.cjs");
 (async () => {
   const browser = await chromium.launch({
-    executablePath: "/usr/bin/chromium",
+    executablePath: (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),
     args: ["--no-sandbox"],
   });
   try {

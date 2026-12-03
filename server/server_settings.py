@@ -82,7 +82,13 @@ class Settings:
             runtime = self.server.agent_runtime
             if changed and (self.active_requests or any(s.get('status') == 'running' or s.get('_running') for s in runtime.sessions.values()) or self.server.workflow_commands.active):
                 raise ValueError('Agent or workflow work is active. Pause or finish it before applying live changes.')
-            runner = workflow_commands.Commands(proposal['allow_workflow_command'], proposal['workflow_cwd']) if changed & {'allow_workflow_command','workflow_cwd'} else None
+            runner = None
+            if changed & {'allow_workflow_command','workflow_cwd'}:
+                runtime_sandbox=self.server.workflow_commands.sandbox
+                if sandbox and Path(proposal['workflow_cwd']).resolve()!=sandbox.workspace:
+                    from codingagentlib.python.docker_sandbox import DockerSandbox
+                    runtime_sandbox=DockerSandbox(proposal['workflow_cwd'],default_image=sandbox.default_image,allowed_images=sandbox.allowed_images,allow_network=sandbox.allow_network,require_digest=sandbox.require_digest,output_limit=sandbox.output_limit)
+                runner = workflow_commands.Commands(proposal['allow_workflow_command'], proposal['workflow_cwd'], sandbox=runtime_sandbox)
             allowed = {}
             if changed & {'agent_no_commands','agent_allow_command'} and runtime.root and not proposal['agent_no_commands']:
                 commands = proposal['agent_allow_command'] if proposal['agent_allow_command'] is not None else self.default_commands

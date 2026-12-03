@@ -119,9 +119,9 @@ def choose_context(args):
           f'{args.threads} CPU threads.', flush=True)
 
 
-def editor_settings(origin, revision, timeout):
+def editor_settings(origin, timeout):
     return {'transport':'relay','endpoint':origin+'/api/chat','model':'server-routing',
-            'webProvider':[],'modelRoutingRevision':revision,'inputModalities':['text'],
+            'webProvider':[],'inputModalities':['text'],
             'requestTimeoutSeconds':timeout,'purposeModels':{},'decisionModel':{},'reviewerModel':{},
             'judgeModel':{},'handoffMode':'off','handoffContinuation':{},'handoffDetector':{}}
 
@@ -285,20 +285,20 @@ def run(args):
         snapshot = request(origin,data={'action':'save','config':catalog})
         print('Checking actual local inference before configuring RabbitHole…',flush=True)
         try:
-            inference = request(origin,'/api/chat',{'messages':[{'role':'user','content':args.test_prompt or 'Reply with OK.'}],
-                'routingRevision':snapshot['revision']},timeout=args.request_timeout+5)
+            inference = request(origin,'/api/chat',{'messages':[{'role':'user','content':args.test_prompt or 'Reply with OK.'}]},
+                timeout=args.request_timeout+5)
             if not isinstance(inference,dict) or not isinstance(inference.get('text'),str) or not inference['text'].strip():
                 raise ValueError('Local inference returned no text')
         except (ValueError,OSError):
             request(origin,data={'action':'save','config':staged})
             raise ValueError('Local chat preflight failed; RabbitHole settings were not changed. Inspect '+str(log)) from None
-        settings = editor_settings(origin,snapshot['revision'],args.request_timeout)
+        settings = editor_settings(origin,args.request_timeout)
         applied = None
         if not args.no_vscode:
             applied = cm.editor_exchange(args,args.vscode_user_dir,{'settings':settings},action='configure')
             if applied['settings'] != settings:raise ValueError('VS Code effective settings did not match the local relay')
         report = {'format':'tlal-local-relay-inference/v1','relay':{'origin':origin,'pid':relay.pid,'command':command},
-                  'model':entry,'routes':snapshot['routes'],'routingRevision':snapshot['revision'],
+                  'model':entry,'routes':snapshot['routes'],
                   'vscode':{'configured':not args.no_vscode,'adapted':settings,'effective':applied},
                   'launcher':{key:str(value) if isinstance(value,Path) else value for key,value in vars(args).items()},
                   'backupArchive':str(archive) if archive else None,'lighterExecutable':str(binary)}

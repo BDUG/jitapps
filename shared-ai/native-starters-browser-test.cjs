@@ -34,7 +34,7 @@ const assert = require("node:assert/strict"),
     setTimeout(() => reject(Error(stderr)), 10000).unref();
   });
   const browser = await chromium.launch({
-    executablePath: "/usr/bin/chromium",
+    executablePath: (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),
     args: ["--no-sandbox"],
   });
   try {
@@ -51,15 +51,16 @@ const assert = require("node:assert/strict"),
     for (const app of apps) {
       console.log("Native starter " + app);
       await page.goto(base + "/" + app + "/");
-      const standalone = ["mockiX", "shelliX"].includes(app);
-      if (!standalone) await page.evaluate(() => SuiteCodingAgent.open());
-      else if (app === "mockiX") await page.locator("#sai-launch").click();
-      else await page.locator("#terminal-input-mode").selectOption("agent");
+      const hasCodingAgent = await page.evaluate(() => typeof window.SuiteCodingAgent !== "undefined");
+      const standalone = app === "shelliX" || !hasCodingAgent;
+      if (app === "shelliX") await page.locator("#terminal-input-mode").selectOption("agent");
+      else if (standalone) await page.locator("#sai-launch").click();
+      else await page.evaluate(() => SuiteCodingAgent.open());
       const input =
-          app === "mockiX"
-            ? "#sai-prompt"
-            : app === "shelliX"
-              ? "#prompt"
+          app === "shelliX"
+            ? "#prompt"
+            : standalone
+              ? "#sai-prompt"
               : "#ag-goal",
         launch = standalone
           ? "#suite-prompt-library-chat"

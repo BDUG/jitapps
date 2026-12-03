@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import queue
 import socket
+import tempfile
 import urllib.parse
 import urllib.request
 import re
@@ -114,7 +115,7 @@ TOOLS = [
  {'name':'restore_file','description':'Restore a file changed through file tools from its original session recovery copy; expectedHash guards the current content. Command-only edits have no automatic copy.','arguments':{'path':'relative file','expectedHash':'current SHA-256 or missing'}},
  {'name':'python_env','description':'Manage isolated Python virtual environments (preferring uv, falling back to stdlib venv + pip). Environments live in the private agent state directory.','arguments':{'action':'list|status|create|install|uninstall|packages|freeze|remove','name':'environment name, default default','packages':'array of PEP 508 package specs','python':'optional Python version for uv','upgrade':'boolean'}},
  {'name':'script_run','description':'Run a managed script, inline source, or saved libraryId inside a managed Python virtual environment with structured JSON input (AGENT_INPUT_JSON / agent_io.load_input()), result capture (AGENT_RESULT: / agent_io.emit()), PEP 723 dependency bootstrap, and optional auto-capture into script_library.','arguments':{'path':'managed script path','source':'inline script source','filename':'filename for inline source (default inline.py)','libraryId':'saved script library ID','revision':'optional library revision','env':'environment name, default default','requirements':'optional array of pip packages','input':'JSON input object','args':'CLI argv array','cwd':'relative directory','timeout':'milliseconds','autoCapture':'boolean, default true','save':'optional {id,description,tags} to save/update'}},
-{'name':'docker_run_task','description':'Execute a bounded task inside an isolated Docker sandbox container (network disabled by default).','arguments':{'command':'shell or command string to run inside the container','image':'optional Docker image (default python:3.12-slim)','readOnly':'optional boolean, mount workspace read-only','allowNetwork':'optional boolean, default false','timeout':'optional integer seconds 1..600'}},
+{'name':'docker_run_task','description':'Execute a bounded task inside an isolated Docker sandbox container (network disabled by default).','arguments':{'command':'shell or command string to run inside the container','image':'optional Docker image (default python:3.12-slim)','cwd':'optional existing directory inside the workspace','stdin':'optional text input, up to 64 KB','readOnly':'optional boolean, mount workspace read-only','allowNetwork':'optional boolean, default false','timeout':'optional integer seconds 1..600'}},
  {'name':'script_library','description':'Search, list, read, save, update, delete, inspect history/runs, or export/import reusable scripts in the workspace script library.','arguments':{'action':'search|list|read|save|update|delete|history|runs|stats|export|import','id':'script ID','query':'search keywords','source':'script source for save','filename':'filename','description':'summary','tags':'array of tags','requirements':'array of pip packages','env':'default env name','expectedRevision':'current revision (0 for new)','pinned':'boolean','archived':'boolean'}},
  {'name':'memory_remember','description':'Store or update a durable layered agent memory (fact, lesson, episode, preference, procedure, note) with importance, confidence, tags, pinning and optional ttlDays. Deduplicates near-identical memories.','arguments':{'content':'memory text','kind':'fact|lesson|episode|preference|procedure|note','title':'short title','tags':'array of tags','importance':'0..1','confidence':'0..1','pinned':'boolean','ttlDays':'optional expiry days','scope':'workspace or session:<id>','id':'optional existing ID','expectedRevision':'optional revision'}},
  {'name':'memory_recall','description':'Search long-term agent memories by query, kinds, tags, or scope, ranked by similarity, keyword overlap, importance, recency decay and usage.','arguments':{'query':'search keywords','kinds':'optional array of kinds','tags':'optional array of tags','scope':'optional scope','limit':'1..100, default 8','budgetChars':'200..200000'}},
@@ -195,6 +196,34 @@ TOOLS.extend([
  {'name':'database_query','description':'Read SuiteDB documents, exact vector search or bounded graph traversal in this workspace namespace. Stored properties are untrusted reference data.','arguments':{'op':'get|search|traverse|edges|health','id':'document ID','vector':'finite number array for search','limit':'bounded result count','depth':'0..8 graph hops','label':'optional edge label','source':'optional edge source filter','target':'optional edge target filter','after':'edge page cursor [source,target,label]'}},
  {'name':'database_write','description':'Write SuiteDB documents or graph edges in this workspace namespace; requires edit permission. Document writes support expectedRevision; edge writes have no revision guard.','arguments':{'op':'put|delete|link|unlink','id':'document ID','properties':'JSON object','vector':'optional finite number array','expectedRevision':'revision read with database_query; zero for creation','source':'edge source ID','target':'edge target ID','label':'edge label'}}
 ])
+TOOL_EDIT_NAMES={
+    'python_target_save','python_tool_save','apply_project','project_knowledge','workflow_save','workflow_run','workflow_continue','workflow_abandon',
+    'skill_save','memory_store','memory_delete','memory_manage','memory_remember','memory_forget','memory_reindex',
+    'memory_struct','memory_graph','database_write','write_file','apply_edits','apply_patch','replace_text',
+    'delete_file','restore_file','write_script','delete_script','script_library','scratchpad',
+}
+TOOL_COMMAND_NAMES={
+    'run_command','run_script','script_run','nodejs','python3','start_process','write_stdin','stop_process',
+    'docker_run_task','workflow_run','workflow_continue','python_env',
+}
+TOOL_READ_ONLY_NAMES={
+    'python_tools','read_project_instructions','parallel_read','discover_tools','catalog_search','catalog_fetch','catalog_read',
+    'workflow_history','workflow_compare','workflow_preflight','workflow_list','workflow_read','workflow_status',
+    'read_current_project','read_history','read_context','skill_search','skill_list','skill_read','skill_history',
+    'read_project_memory','memory_search','memory_read','memory_list','memory_recall','memory_research','database_query',
+    'code_symbols','code_definition','code_references','code_diagnostics','list_files','find_files','read_file','read_files',
+    'read_image','web_fetch','web_search','rag_search','summarize_research','search','grep_search','git_status','git_diff',
+    'git_log','list_scripts','read_script','read_command_output','changes','package_results',
+}
+def tool_permissions(name):
+    permissions=[]
+    if name in TOOL_EDIT_NAMES:permissions.append('edits')
+    if name in TOOL_COMMAND_NAMES:permissions.append('commands')
+    if name not in TOOL_EDIT_NAMES|TOOL_COMMAND_NAMES|TOOL_READ_ONLY_NAMES:
+        # New tools fail closed until their permission behavior is reviewed.
+        permissions=['edits','commands']
+    return permissions
+
 for _tool in TOOLS:
     if _tool['name'] in {'database_query','database_write'}:
         _tool['parameters'] = {'type':'object','required':['op'],'additionalProperties':False,'properties':{
@@ -208,7 +237,7 @@ for _tool in TOOLS:
             'limit':{'type':'integer','minimum':1,'maximum':1000}}}
 
 class Runtime:
-    def __init__(self, workspace=None, commands=(), embedding_dir=None, navigation_dir=None, tool_library=None, state_dir=None, remember_sessions=True, command_wrapper=None, research_config=None, rag_config=None, tool_approval_config=None, tool_reviewers=None, docker_sandbox=None):
+    def __init__(self, workspace=None, commands=(), embedding_dir=None, navigation_dir=None, tool_library=None, state_dir=None, remember_sessions=True, command_wrapper=None, research_config=None, rag_config=None, tool_approval_config=None, tool_reviewers=None, docker_sandbox=None, docker_sandbox_authorized=False, command_isolation='host'):
         if not isinstance(remember_sessions, bool): raise ValueError('remember_sessions must be boolean')
         if command_wrapper is not None and not callable(command_wrapper): raise ValueError('command_wrapper must be callable')
         from .config_toml import get_tool_approval_reviewer
@@ -219,6 +248,13 @@ class Runtime:
         if tool_reviewers is not None and not isinstance(tool_reviewers, dict):raise ValueError('Reviewers must be a host registry')
         self.tool_reviewers = dict(tool_reviewers or {})
         self.docker_sandbox = docker_sandbox
+        if type(docker_sandbox_authorized) is not bool:raise ValueError('docker_sandbox_authorized must be boolean')
+        if docker_sandbox_authorized and docker_sandbox is None:raise ValueError('Docker sandbox authorization requires a configured DockerSandbox')
+        self.docker_sandbox_authorized = docker_sandbox_authorized
+        if command_isolation not in {'host','docker'}:raise ValueError('command_isolation must be host or docker')
+        if command_isolation=='docker' and (docker_sandbox is None or not docker_sandbox_authorized):raise ValueError('Docker command isolation requires a host-authorized DockerSandbox')
+        if command_isolation=='docker' and command_wrapper is not None:raise ValueError('Choose one command isolation backend')
+        self.command_isolation = command_isolation
         self.command_wrapper = command_wrapper
         self.remember_sessions = remember_sessions
         merged_research = dict(research_config or {})
@@ -269,8 +305,11 @@ class Runtime:
         self.script_library=ScriptLibrary(self.state/'script-library.sqlite3') if self.state else None
         self.agent_memory=MemoryManager(self.state/'agent-memory.sqlite3') if self.state else None
         self.memory_suite=UnifiedMemorySuite(self.state/'agent-memory-suite.sqlite3',memory_manager=self.agent_memory) if self.state else None
+    def available_tools(self):
+        excluded={'start_process','write_stdin','stop_process','script_run','python_env'} if self.command_isolation=='docker' else set()
+        return [tool for tool in TOOLS if tool['name'] not in excluded]
     def health(self):
-        return {'toolApproval':{'configured':bool(self.tool_approval_config.get('tools')),'tools':sorted(self.tool_approval_config.get('tools',{}))},'dockerSandbox':{'configured':self.docker_sandbox is not None},'projectKnowledge':{'features':['ontology','source-provenance','graph-neighborhoods','annotations','history','revision-guards','query-fallback-v1'],'automatic':True,'scope':'project','format':'codingagentlib/project-knowledge-v1','ontologyFormat':'codingagentlib/project-ontology-v1'},'pythonTools':{'scope':'configured library','language':'python','implicitCapture':'tagged successful parameterized scripts only','execution':'separate permission-checked run_script'},'pythonEnvironments':self.pyenvs.health() if self.pyenvs else None,'scriptLibrary':self.script_library.stats() if self.script_library else None,'agentMemory':self.agent_memory.stats() if self.agent_memory else None,'memoryArchitectures':self.memory_suite.stats() if self.memory_suite else None,'rememberSessions':self.remember_sessions,'sharedSkills':{'available':bool(self.shared_skills),'scope':'all suite apps','backend':'SQLite vector catalog'},'workflows':{'scope':'workspace','storage':'local SQLite revision library','format':'suite-tool-workflow/v1'},'skills':{'scope':'workspace','storage':'local SQLite revision library','format':'Markdown'},'navigation':self.navigation.health(),'memory':{**(self.memory.health() if self.memory else {}),'embeddingBackend':self.memory.health().get('backend') if self.memory else None,'backend':'sqlite','storage':'sqlite','scope':'session'},'enabled':bool(self.root),'workspace':str(self.root) if self.root else None,'stateDirectory':str(self.state) if self.state else None,'commands':sorted(set(self.allowed)-{'*'}),'commandPolicy':'all' if '*' in self.allowed else 'allowlist','commandPolicyNote':'All resolvable executables allowed; commands lists installed starter examples, not a restriction.' if '*' in self.allowed else 'Only listed executable names are allowed.', 'tools':TOOLS,'protocol':'suite-coding-agent/v1','acceptanceVersion':1,'changeReviewVersion':1,'inspectVersion':1,'workflowVersion':2,'workflowContracts':['suite-tool-workflow/v1','suite-tool-workflow/v2'],'workflowFeatures':['skill-pins-v1'],'planningVersion':1,'independentReviewVersion':1,'commandIsolation':'custom command_wrapper' if self.command_wrapper else 'OS permissions of the relay process; not sandboxed','fileRecovery':'File-tool edits only; command-side edits require your own backups/version control'}
+        return {'toolApproval':{'configured':bool(self.tool_approval_config.get('tools')),'tools':sorted(self.tool_approval_config.get('tools',{}))},'dockerSandbox':{'configured':self.docker_sandbox is not None,'hostAuthorized':self.docker_sandbox_authorized,'image':self.docker_sandbox.default_image if self.docker_sandbox else None,'requiresDigest':self.docker_sandbox.require_digest if self.docker_sandbox else None,'networkAllowed':self.docker_sandbox.allow_network if self.docker_sandbox else None},'projectKnowledge':{'features':['ontology','source-provenance','graph-neighborhoods','annotations','history','revision-guards','query-fallback-v1'],'automatic':True,'scope':'project','format':'codingagentlib/project-knowledge-v1','ontologyFormat':'codingagentlib/project-ontology-v1'},'pythonTools':{'scope':'configured library','language':'python','implicitCapture':'tagged successful parameterized scripts only','execution':'separate permission-checked run_script'},'pythonEnvironments':self.pyenvs.health() if self.pyenvs else None,'scriptLibrary':self.script_library.stats() if self.script_library else None,'agentMemory':self.agent_memory.stats() if self.agent_memory else None,'memoryArchitectures':self.memory_suite.stats() if self.memory_suite else None,'rememberSessions':self.remember_sessions,'sharedSkills':{'available':bool(self.shared_skills),'scope':'all suite apps','backend':'SQLite vector catalog'},'workflows':{'scope':'workspace','storage':'local SQLite revision library','format':'suite-tool-workflow/v1'},'skills':{'scope':'workspace','storage':'local SQLite revision library','format':'Markdown'},'navigation':self.navigation.health(),'memory':{**(self.memory.health() if self.memory else {}),'embeddingBackend':self.memory.health().get('backend') if self.memory else None,'backend':'sqlite','storage':'sqlite','scope':'session'},'enabled':bool(self.root),'workspace':str(self.root) if self.root else None,'stateDirectory':str(self.state) if self.state else None,'commands':sorted(set(self.allowed)-{'*'}),'commandPolicy':'all' if '*' in self.allowed else 'allowlist','commandPolicyNote':'All resolvable executables allowed; commands lists installed starter examples, not a restriction.' if '*' in self.allowed else 'Only listed executable names are allowed.','protocol':'suite-coding-agent/v1','acceptanceVersion':1,'changeReviewVersion':1,'inspectVersion':1,'independentReviewVersion':1,'workflowVersion':2,'workflowContracts':['suite-tool-workflow/v1','suite-tool-workflow/v2'],'workflowFeatures':['skill-pins-v1'],'commandIsolation':'Docker container; network disabled' if self.command_isolation=='docker' else 'custom command_wrapper' if self.command_wrapper else 'OS permissions of the relay process; not sandboxed','fileRecovery':'File-tool edits only; command-side edits require your own backups/version control','tools':[dict(tool,permissions=tool_permissions(tool['name'])) for tool in self.available_tools()]}
     def enabled(self):
         if not self.root: raise PermissionError('Coding agent is disabled. Start the server with --agent-workspace /path/to/project')
     def path(self, value='.', directory=False, base=None, private=False):
@@ -440,6 +479,45 @@ class Runtime:
         def run(argv,*,env=None,cwd=None,timeout=600000,label=None,cancel_event=None):
             return self.command(s,{'command':argv[0],'args':argv[1:],'timeout':timeout},env_override=env,executable_override=argv[0])
         return PythonEnvironments(self.state/'pyenvs',runner=run,resolve=self.resolve_command,uv=self.pyenvs.uv_override,python=self.pyenvs.python_override)
+    def _container_path(self,value,session_dir=None):
+        if not isinstance(value,str):return value
+        roots=[(self.root,'/workspace')]
+        if session_dir is not None:roots.append((Path(session_dir).resolve(),'/agent-data'))
+        for source,target in roots:
+            prefix=str(source)
+            if value==prefix:return target
+            if value.startswith(prefix+os.sep):return target+'/'+Path(value).relative_to(source).as_posix()
+            if '=' in value:
+                option,path=value.split('=',1)
+                if path==prefix:return option+'='+target
+                if path.startswith(prefix+os.sep):return option+'='+target+'/'+Path(path).relative_to(source).as_posix()
+        return value
+    def _run_sandboxed_command(self,s,args,executable,argv,stdin,timeout,cwd,script):
+        if not self.docker_sandbox_authorized or self.docker_sandbox is None:raise PermissionError('Docker command isolation requires a host-configured pinned image')
+        if script is not None or any(self._container_path(x)!=x for x in argv):
+            staging_root=self.state/'docker-staging';staging_root.mkdir(parents=True,exist_ok=True,mode=0o700)
+            stage=tempfile.TemporaryDirectory(prefix='command-',dir=staging_root)
+            session_dir=Path(stage.name).resolve()
+            # Docker executes as an unprivileged container user. Expose only
+            # this per-command scratch directory and staged files to it.
+            session_dir.chmod(0o755)
+        else:
+            stage=None;session_dir=None
+        try:
+            container_argv=[]
+            if script is not None:
+                staged=Path(stage.name)/('program'+Path(script).suffix)
+                shutil.copyfile(script,staged)
+                staged.chmod(0o644)
+                container_argv.append('/agent-data/'+staged.name)
+            container_argv.extend(self._container_path(value,session_dir) for value in argv)
+            requested=args.get('command') or executable
+            mapped_executable=self._container_path(str(executable),session_dir)
+            entrypoint=mapped_executable if mapped_executable.startswith(('/workspace/','/agent-data/')) else Path(str(requested)).name
+            result=self.docker_sandbox.run_task(container_argv,entrypoint=entrypoint,session_data=session_dir,cwd=cwd,stdin=stdin,timeout_ms=timeout,watchdog_seconds=min(610,timeout//1000+10),cancel_event=s['_cancel'])
+            return {**result,'entrypoint':entrypoint,'args':container_argv,'cwd':str(cwd.relative_to(self.root))}
+        finally:
+            if stage is not None:stage.cleanup()
     def command(self,s,args,script=None,env_override=None,executable_override=None):
         if not s['allowCommands']: raise PermissionError('Commands were not enabled for this session')
         if executable_override is not None:
@@ -459,6 +537,7 @@ class Runtime:
             try:requested_cwd=str(Path(requested_cwd).relative_to(self.root)) or '.'
             except ValueError:raise ValueError('Command working directory must stay inside the configured workspace') from None
         cwd=self.path(requested_cwd,directory=True)
+        if self.command_isolation=='docker' and env_override is not None:raise PermissionError('This command requires a host Python environment and is unavailable in Docker command isolation')
         if script is not None and not Path(script).is_file():raise FileNotFoundError('Managed script not found; use write_script before run_script')
         if not self.slots.acquire(blocking=False): raise ValueError('Two commands are already running; retry later')
         job=uuid.uuid4().hex;paths={stream:s['_dir']/'logs'/(job+'.'+stream) for stream in ('stdout','stderr')};proc=None
@@ -467,42 +546,58 @@ class Runtime:
             verification_before=agent_verification.capture(self,s)
             script_hash_before=file_hash(Path(script)) if script else None
             with paths['stdout'].open('wb') as out,paths['stderr'].open('wb') as err:
-                try:
-                    cmd_argv=[executable,*([str(script)] if script else []),*argv]
-                    if self.command_wrapper is not None:
-                        cmd_argv=list(self.command_wrapper(cmd_argv,cwd,env_override))
-                        if not cmd_argv or any(not isinstance(x,str) or '\0' in x for x in cmd_argv):raise ValueError('command_wrapper must return a nonempty list of strings without NUL')
-                    proc=subprocess.Popen(cmd_argv,cwd=cwd,env=env_override,stdin=subprocess.PIPE,stdout=out,stderr=err,shell=False,start_new_session=os.name!='nt')
-                except OSError as error:
-                    code={errno.ENOENT:'missing_executable_or_interpreter',errno.EACCES:'launch_permission',errno.ENOEXEC:'invalid_executable_format'}.get(error.errno,'launch_os_error')
-                    diagnostic=str(error);raw=diagnostic.encode('utf-8');err.write(raw);err.flush()
-                    result={'jobId':job,'command':args['command'],'launchedExecutable':executable,'resolvedExecutable':str(Path(executable).resolve()),'args':([str(script)] if script else [])+argv,'cwd':str(cwd.relative_to(self.root)),'exitCode':None,'started':False,'cancelled':False,'timedOut':False,'finishedAt':now(),'launchError':{'code':code,'errno':error.errno,'message':diagnostic},'outputPaged':len(raw)>6000}
-                    command_log_receipts(paths,result)
-                    with s['_lock']:
-                        agent_verification.record(self,s,verification_before,result)
-                        s['jobs'][job]=result;self.persist(s)
-                    raise CommandLaunchError(result) from error
-                with s['_lock']: s['_active']=proc
-                def feed():
-                    try:proc.stdin.write(stdin.encode('utf-8'));proc.stdin.flush()
-                    except (BrokenPipeError,OSError):pass
-                    finally:
-                        try:proc.stdin.close()
-                        except OSError:pass
-                threading.Thread(target=feed,daemon=True).start();deadline=time.monotonic()+timeout/1000;timed_out=False
-                while proc.poll() is None:
-                    if s['_cancel'].is_set() or time.monotonic()>=deadline:
-                        timed_out=not s['_cancel'].is_set();self.kill(proc);break
-                    s['_cancel'].wait(.025)
-                proc.wait(timeout=5)
-                if os.name!='nt': self.kill(proc)
-            result={'jobId':job,'command':args['command'],'resolvedExecutable':str(Path(executable).resolve()),'launchedExecutable':executable,'args':([str(script)] if script else [])+argv,'cwd':str(cwd.relative_to(self.root)),'exitCode':proc.returncode,'cancelled':s['_cancel'].is_set(),'timedOut':timed_out,'finishedAt':now()}
-            command_log_receipts(paths,result)
+                if self.command_isolation=='docker':
+                    try:
+                        result_container=self._run_sandboxed_command(s,args,executable,argv,stdin,timeout,cwd,script)
+                    except OSError as error:
+                        diagnostic=str(error);err.write(diagnostic.encode('utf-8'));err.flush()
+                        result={'jobId':job,'command':args.get('command'),'resolvedExecutable':str(Path(executable).resolve()),'launchedExecutable':Path(str(args.get('command') or executable)).name,'args':([str(script)] if script else [])+argv,'cwd':str(cwd.relative_to(self.root)),'exitCode':None,'started':False,'cancelled':s['_cancel'].is_set(),'timedOut':False,'execution':'docker','finishedAt':now(),'launchError':{'code':'sandbox_launch_error','errno':error.errno,'message':diagnostic}}
+                        command_log_receipts(paths,result)
+                        with s['_lock']:
+                            agent_verification.record(self,s,verification_before,result)
+                            s['jobs'][job]=result;self.persist(s)
+                        raise CommandLaunchError(result) from error
+                    raw_stdout=result_container.get('stdout','').encode('utf-8');raw_stderr=result_container.get('stderr','').encode('utf-8')
+                    out.write(raw_stdout);err.write(raw_stderr)
+                    result={'jobId':job,'command':args.get('command'),'resolvedExecutable':str(Path(executable).resolve()),'launchedExecutable':result_container['entrypoint'],'args':([str(script)] if script else [])+argv,'cwd':result_container['cwd'],'exitCode':result_container.get('exitCode'),'cancelled':result_container.get('cancelled',False),'timedOut':result_container.get('timedOut',False),'outputLimited':result_container.get('outputLimited',False),'execution':'docker','image':result_container.get('image'),'containerName':result_container.get('containerName'),'finishedAt':now()}
+                else:
+                    try:
+                        cmd_argv=[executable,*([str(script)] if script else []),*argv]
+                        if self.command_wrapper is not None:
+                            cmd_argv=list(self.command_wrapper(cmd_argv,cwd,env_override))
+                            if not cmd_argv or any(not isinstance(x,str) or '\0' in x for x in cmd_argv):raise ValueError('command_wrapper must return a nonempty list of strings without NUL')
+                        proc=subprocess.Popen(cmd_argv,cwd=cwd,env=env_override,stdin=subprocess.PIPE,stdout=out,stderr=err,shell=False,start_new_session=os.name!='nt')
+                    except OSError as error:
+                        code={errno.ENOENT:'missing_executable_or_interpreter',errno.EACCES:'launch_permission',errno.ENOEXEC:'invalid_executable_format'}.get(error.errno,'launch_os_error')
+                        diagnostic=str(error);raw=diagnostic.encode('utf-8');err.write(raw);err.flush()
+                        result={'jobId':job,'command':args['command'],'launchedExecutable':executable,'resolvedExecutable':str(Path(executable).resolve()),'args':([str(script)] if script else [])+argv,'cwd':str(cwd.relative_to(self.root)),'exitCode':None,'started':False,'cancelled':False,'timedOut':False,'finishedAt':now(),'launchError':{'code':code,'errno':error.errno,'message':diagnostic},'outputPaged':len(raw)>6000}
+                        command_log_receipts(paths,result)
+                        with s['_lock']:
+                            agent_verification.record(self,s,verification_before,result)
+                            s['jobs'][job]=result;self.persist(s)
+                        raise CommandLaunchError(result) from error
+                if self.command_isolation=='host':
+                    with s['_lock']: s['_active']=proc
+                    def feed():
+                        try:proc.stdin.write(stdin.encode('utf-8'));proc.stdin.flush()
+                        except (BrokenPipeError,OSError):pass
+                        finally:
+                            try:proc.stdin.close()
+                            except OSError:pass
+                    threading.Thread(target=feed,daemon=True).start();deadline=time.monotonic()+timeout/1000;timed_out=False
+                    while proc.poll() is None:
+                        if s['_cancel'].is_set() or time.monotonic()>=deadline:
+                            timed_out=not s['_cancel'].is_set();self.kill(proc);break
+                        s['_cancel'].wait(.025)
+                    proc.wait(timeout=5)
+                    if os.name!='nt': self.kill(proc)
+                    result={'jobId':job,'command':args['command'],'resolvedExecutable':str(Path(executable).resolve()),'launchedExecutable':executable,'args':([str(script)] if script else [])+argv,'cwd':str(cwd.relative_to(self.root)),'exitCode':proc.returncode,'cancelled':s['_cancel'].is_set(),'timedOut':timed_out,'finishedAt':now()}
             if script:
                 try:
                     captured=self.tool_library.harvest(Path(script),result,script_hash_before)
                     if captured:result['reusableTool']={k:captured[k] for k in ('id','revision','sha256')}
                 except (ValueError,OSError,SyntaxError,TypeError) as error:result['toolLibraryNote']='Recipe not promoted: '+str(error)[:200]
+            command_log_receipts(paths,result)
             with s['_lock']:
                 agent_verification.record(self,s,verification_before,result)
                 s['jobs'][job]=result;self.persist(s)
@@ -603,7 +698,7 @@ class Runtime:
             if action not in {'query','refresh'}:raise PermissionError('Agent knowledge tools are read-only query/refresh')
             return self.knowledge.dispatch({'project':s.get('knowledgeProject',self.root.name),'action':action,'query':a.get('query',''),'nodeIds':a.get('nodeIds',[]),'hops':a.get('hops',1),'limit':a.get('limit',12),'direction':a.get('direction','both'),'relations':a.get('relations',[]),'fallback':a.get('fallback','inventory')},self)
         if name=='read_project_instructions':return agent_instructions.read(self,a.get('path','.'))
-        if name=='discover_tools':return agent_tool_discovery.search(TOOLS,a)
+        if name=='discover_tools':return agent_tool_discovery.search(self.available_tools(),a)
         if name in {'code_symbols','code_definition','code_references','code_diagnostics'}:return self.navigation.run(self,name.removeprefix('code_'),a)
         if name in {'catalog_search','catalog_read','catalog_fetch'}:
             if not self.shared_skills:raise ValueError('Shared skill catalog is unavailable on this runtime')
@@ -901,6 +996,7 @@ class Runtime:
             if name=='read_script':return self.page(p,a)
             if name=='delete_script':self.edits(s);p.unlink();return {'deleted':a['path']}
             return self.command(s,a,script=p)
+        if self.command_isolation=='docker' and name in {'start_process','write_stdin','stop_process','script_run','python_env'}:raise PermissionError('This tool needs host process or environment access and is unavailable in Docker command isolation')
         if name=='run_command':return self.command(s,a)
         if name in {'nodejs','python3'}:return self._interpreter_tool(s,name,a)
         if name=='start_process':return self._start_process(s,a)
@@ -926,8 +1022,10 @@ class Runtime:
             if type(read_only) is not bool:raise ValueError('readOnly must be boolean')
             if not read_only:self.edits(s)
             if self.docker_sandbox is None:raise ValueError('Host must configure a DockerSandbox explicitly')
-            if self.docker_sandbox._runner is None and not self.resolve_command('docker'):raise PermissionError('Docker must be explicitly allowlisted')
-            return self.docker_sandbox.run_task(a.get('command',''),image=a.get('image'),read_only=read_only,allow_network=a.get('allowNetwork',False),timeout=a.get('timeout',60),cancel_event=s['_cancel'])
+            task_timeout=a.get('timeout',60)
+            if type(task_timeout) is not int or not 1<=task_timeout<=600:raise ValueError('timeout must be 1..600 seconds')
+            if self.docker_sandbox._runner is None and not self.docker_sandbox_authorized and not self.resolve_command('docker'):raise PermissionError('Docker must be explicitly allowlisted or host-authorized for the sandbox tool')
+            return self.docker_sandbox.run_task(['-lc',a.get('command','')],image=a.get('image'),entrypoint='sh',watchdog_seconds=min(610,task_timeout+10),read_only=read_only,allow_network=a.get('allowNetwork',False),timeout=task_timeout,cwd=a.get('cwd'),stdin=a.get('stdin',''),cancel_event=s['_cancel'])
         if name=='script_library':
             action=a.get('action','list')
             if action=='list':return self.script_library.list(cursor=a.get('cursor',0),limit=a.get('limit',50),tag=a.get('tag'),include_archived=a.get('includeArchived') is True,language=a.get('language'))

@@ -174,10 +174,11 @@ class LauncherTests(unittest.TestCase):
         updated=launch.adapt_catalog(old,{'id':'new'})
         self.assertEqual(updated['routes']['inputs']['image'],old['routes']['inputs']['image'])
         self.assertEqual(old['models'],[{'id':'old'}])
-        settings=launch.editor_settings('http://127.0.0.1:8765','revision',1800)
+        settings=launch.editor_settings('http://127.0.0.1:8765',1800)
         self.assertEqual(settings['transport'],'relay');self.assertEqual(settings['endpoint'],'http://127.0.0.1:8765/api/chat')
         self.assertEqual(settings['purposeModels'],{});self.assertEqual(settings['handoffMode'],'off')
         self.assertNotIn('apiKey',settings);self.assertNotIn('allowEdits',settings)
+        self.assertNotIn('modelRoutingRevision',settings)
     def test_backup_filename_is_literal_and_eof_is_no(self):
         self.assertEqual(launch.backup_name('local $(echo nope)'), 'local $(echo nope).zip')
         for value in ('','..','a/b','a\\b'):

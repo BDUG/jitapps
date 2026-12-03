@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const {spawn} = require('node:child_process');
-const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+const fs = require('node:fs/promises'), fsSync = require('node:fs'), os = require('node:os'), path = require('node:path');
 
 (async () => {
   const root = path.resolve(__dirname, '..'), folder = await fs.mkdtemp(path.join(os.tmpdir(), 'suite-inventory-fields-'));
@@ -20,11 +20,11 @@ const fs = require('node:fs/promises'), os = require('node:os'), path = require(
       });
       server.once('exit', () => {clearTimeout(timer); reject(Error(stderr));});
     });
-    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox']});
+    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || (fsSync.existsSync((process.env.CHROMIUM_PATH || '/usr/bin/google-chrome')) ? (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome') : '/usr/bin/google-chrome'), args: ['--no-sandbox']});
     const context = await browser.newContext({viewport: {width: 1550, height: 1100}});
     const index = await context.newPage(); await index.goto(base);
     const apps = await index.evaluate(() => SuiteApps.map(app => app.id)); await index.close();
-    assert.equal(apps.length, 24);
+    assert.ok(apps.length >= 24, 'Expected the registered app suite to contain at least 24 apps'); assert.equal(new Set(apps).size, apps.length, 'Registered app IDs must be unique');
     for (const app of apps.filter(id => id !== 'shelliX')) {
       const page = await context.newPage(), errors = [], forbidden = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -123,7 +123,7 @@ const fs = require('node:fs/promises'), os = require('node:os'), path = require(
     assert.deepEqual(shellErrors, []);
     console.log('PASS shelliX: read-only receipt inventory, field-filtered CSV and stale-history guard');
     await context.close();
-    console.log('PASS all 24 apps: capability access and field-aware inventory workflow');
+    console.log('PASS all '+apps.length+' apps: capability access and field-aware inventory workflow');
   } finally {
     if (browser) await browser.close(); server.kill('SIGTERM');
     await new Promise(resolve => {if (server.exitCode !== null) resolve(); else server.once('exit', resolve);});

@@ -36,6 +36,36 @@ fn tool(agent: &mut Agent, session: &str, name: &str, call: &str, args: Value) -
     agent.dispatch(json!({"op":"tool","session":session,"tool":name,"callId":call,"args":args}))
 }
 #[test]
+fn host_browser_tool_receipts_are_correlated_and_never_replayed_after_interrupt() -> Result<()> {
+    let w = Workspace::new()?;
+    let mut agent = Agent::new(&w.0, &[])?;
+    let session = start(&mut agent, false, false)?;
+    let request = agent.dispatch(json!({"op":"turn","session":session}))?;
+    let response = json!({"sessionId":session,"step":request["step"],"status":"act","plan":"Inspect the page","action":{"tool":"browser_navigate","args":{"url":"https://example.test/"}}});
+    let started = agent.request("agent_host_tool_begin", json!({"session_id":session,"response":response}))?;
+    assert_eq!(started["state"], "started");
+    let finished = agent.request("agent_host_tool_finish", json!({"session_id":session,"callId":started["callId"],"fingerprint":started["fingerprint"],"outcome":{"ok":true,"result":{"url":"https://example.test/","title":"Example"}}}))?;
+    assert_eq!(finished["observation"]["ok"], true);
+    let saved = agent.dispatch(json!({"op":"session","session":session}))?;
+    assert_eq!(saved["pending"], Value::Null);
+    assert_eq!(saved["receipts"][started["callId"].as_str().unwrap()]["state"], "complete");
+    assert!(saved["events"].as_array().unwrap().iter().any(|e| e["kind"] == "observation" && e["value"]["tool"] == "browser_navigate"));
+
+    let next = agent.dispatch(json!({"op":"turn","session":session}))?;
+    let interrupted = json!({"sessionId":session,"step":next["step"],"status":"act","plan":"Click the page control","action":{"tool":"browser_click","args":{"selector":"button"}}});
+    let pending = agent.request("agent_host_tool_begin", json!({"session_id":session,"response":interrupted}))?;
+    assert_eq!(pending["state"], "started");
+    drop(agent);
+    let mut recovered = Agent::new(&w.0, &[])?;
+    recovered.dispatch(json!({"op":"resume","session":session}))?;
+    let saved = recovered.dispatch(json!({"op":"session","session":session}))?;
+    assert_eq!(saved["receipts"][pending["callId"].as_str().unwrap()]["state"], "interrupted");
+    let observation = saved["receipts"][pending["callId"].as_str().unwrap()]["observation"].clone();
+    assert_eq!(observation["code"], "uncertain_host_action");
+    assert!(saved["events"].as_array().unwrap().iter().any(|e| e["kind"] == "observation" && e["value"]["code"] == "uncertain_host_action"));
+    Ok(())
+}
+#[test]
 #[allow(deprecated)]
 fn no_interpreter_or_worker_required() -> Result<()> {
     let w = Workspace::new()?;
@@ -98,6 +128,38 @@ fn persisted_sessions_receipts_stale_hash_and_lock() -> Result<()> {
     )?;
     assert_eq!(replace["ok"], true);
     assert_eq!(fs::read_to_string(w.0.join("a.txt"))?, "two");
+    Ok(())
+}
+
+#[test]
+fn task_message_action_records_a_host_delivery_receipt_without_starting_a_child() -> Result<()> {
+    let w = Workspace::new()?;
+    let mut agent = Agent::new(&w.0, &[])?;
+    let session = start(&mut agent, false, false)?;
+    let request = agent.next(&session)?;
+    let response = json!({
+        "sessionId": session,
+        "step": request["step"],
+        "status": "act",
+        "plan": "Hand the investigation to the queued reviewer task",
+        "action": { "tool": "send_task_message", "args": {
+            "targetTaskId": "mux_review_1",
+            "message": "Please inspect the API migration edge cases."
+        }}
+    });
+    let ticket = agent.request("agent_task_message_begin", json!({ "session_id": session, "response": response }))?;
+    assert!(ticket["callId"].as_str().is_some());
+    let observation = agent.request("agent_task_message_finish", json!({
+        "session_id": session,
+        "callId": ticket["callId"],
+        "result": { "messageId": "msg_fixture", "targetTaskId": "mux_review_1", "targetTitle": "Review API", "status": "delivered" }
+    }))?;
+    assert_eq!(observation["ok"], true);
+    assert_eq!(observation["result"]["format"], "codingagentlib/task-message-receipt/v1");
+    assert_eq!(observation["result"]["status"], "delivered");
+    assert_eq!(agent.dispatch(json!({ "op": "session", "session": session }))?["delegationPending"], Value::Null);
+    let call_id = ticket["callId"].as_str().unwrap();
+    assert_eq!(agent.dispatch(json!({ "op": "session", "session": session }))?["receipts"][call_id]["state"], "complete");
     Ok(())
 }
 #[test]

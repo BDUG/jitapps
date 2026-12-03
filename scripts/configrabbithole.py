@@ -71,7 +71,7 @@ def configure(args):
         raise ValueError('Relay origin must be a loopback HTTP origin without a path')
     port = parsed.port or 80
     settings = {'transport': 'relay', 'endpoint': origin+'/api/chat', 'model': profile['model'],
-                'webProvider': [], 'modelRoutingRevision': '',
+                'webProvider': [],
                 'purposeModels': {}, 'decisionModel': {}, 'reviewerModel': {}, 'judgeModel': {},
                 'handoffMode': 'off', 'handoffContinuation': {}, 'handoffDetector': {}}
     # Check the installed bridge before changing relay files.

@@ -4,7 +4,7 @@ function createRoleModel(role,{base,secret=async()=>'',beforeRequest=async()=>{}
  const purpose=new Map([['architect','planning'],['reviewer','review'],['judge','judge']]).get(role.id)||'primary';
  const selected={...Purpose.resolvePurposeConfig(JSON.parse(JSON.stringify(base)),purpose),webComplete:base.webComplete};
  if(role.model)selected.model=role.model;
- const modelId=crypto.createHash('sha256').update(JSON.stringify({endpoint:selected.endpoint,model:selected.model,transport:selected.transport,...(selected.modelRoutingRevision?{routingRevision:selected.modelRoutingRevision}:{})})).digest('hex');
+ const modelId=crypto.createHash('sha256').update(JSON.stringify({endpoint:selected.endpoint,model:selected.model,transport:selected.transport})).digest('hex');
  return async(request,signal)=>{
   if(signal?.aborted)throw Object.assign(Error('Cancelled'),{name:'AbortError'});
   await beforeRequest(request);

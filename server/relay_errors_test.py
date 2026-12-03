@@ -68,6 +68,7 @@ class ProviderErrors(unittest.TestCase):
                 (TimeoutError('secret-test-key'), 'provider_timeout'),
                 (ConnectionRefusedError('secret-test-key'), 'provider_connection_refused'),
                 (urllib.error.HTTPError('https://example.org',401,'secret-test-key',{},None), 'provider_http_error'),
+                (urllib.error.HTTPError('https://example.org',429,'secret-test-key',{'Retry-After':'120'},None), 'provider_http_error'),
                 (b'<html>secret-test-key</html>', 'provider_invalid_json'),
                 (b'{"choices":[]}', 'provider_empty_response'),
                 (b'{"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}','provider_output_limit'),
@@ -83,6 +84,7 @@ class ProviderErrors(unittest.TestCase):
                                 with client.open(req,timeout=4) as response:status=response.status;data=json.load(response)
                             except urllib.error.HTTPError as error:status=error.code;data=json.load(error)
                             self.assertNotIn('secret-test-key',json.dumps(data))
+                            if isinstance(result,urllib.error.HTTPError) and result.code==429:self.assertEqual(data.get('retryAfter'),'120')
                             if code:self.assertEqual(status,502);self.assertEqual(data['code'],code)
                             else:self.assertEqual(status,200);self.assertEqual(data['text'],'working answer')
             finally:http.shutdown();http.server_close();thread.join()

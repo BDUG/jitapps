@@ -82,7 +82,7 @@ const { agentControl } = require("./browser-tools.cjs");
       });
     });
     browser = await chromium.launch({
-      executablePath: "/usr/bin/chromium",
+      executablePath: (process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),
       args: ["--no-sandbox"],
     });
     const page = await browser.newPage({

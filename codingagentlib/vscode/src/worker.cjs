@@ -30,6 +30,16 @@ class Worker {
   if(!this.closed)this.terminate();
  }
  terminate(){if(this.child.exitCode!==null||this.child.signalCode!==null)return;this.child.kill();if(!this.killTimer){this.killTimer=setTimeout(()=>{if(this.child.exitCode===null)this.child.kill('SIGKILL');},250);this.killTimer.unref();}}
+ waitForExit(timeout){
+  if(this.child.exitCode!==null||this.child.signalCode!==null)return Promise.resolve(true);
+  return new Promise(resolve=>{
+   let settled=false;
+   const finish=exited=>{if(settled)return;settled=true;clearTimeout(timer);this.child.removeListener('exit',onExit);resolve(exited);};
+   const onExit=()=>finish(true),timer=setTimeout(()=>finish(false),timeout);
+   this.child.once('exit',onExit);
+   if(this.child.exitCode!==null||this.child.signalCode!==null)finish(true);
+  });
+ }
  call(method,params={},options={}){
   if(this.failure)return Promise.reject(this.failure);
   if(this.closed)return Promise.reject(Error('Native worker is closed'));
@@ -53,8 +63,15 @@ class Worker {
   try{
    await Promise.race([deadline,(async()=>{if(this.failure)return;await this.interrupt();if(this.failure)return;await this.call('close',{}, {timeoutMs:this.controlTimeout});this.child.stdin.end();})()]);
   }catch(error){this.fail(error);}finally{
-   clearTimeout(timer);this.closed=true;
-   if(this.child.exitCode===null)this.terminate();
+   clearTimeout(timer);
+   if(this.child.exitCode===null&&this.child.signalCode===null){
+    this.terminate();
+    if(!await this.waitForExit(this.controlTimeout)){
+     this.child.kill('SIGKILL');
+     await this.waitForExit(this.controlTimeout);
+    }
+   }
+   this.closed=true;
   }
  }
 }

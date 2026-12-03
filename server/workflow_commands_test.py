@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 import uuid
+from pathlib import Path
 from server.workflow_commands import Commands
 
 class CommandTests(unittest.TestCase):
@@ -24,6 +25,26 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(json.loads(result['stdout']),[value,'input data',directory])
             result=runner.run(self.request(['-c','import sys; print("bad",file=sys.stderr);sys.exit(7)']))
             self.assertEqual(result['exitCode'],7);self.assertIn('bad',result['stderr'])
+    def test_sandbox_dispatch_preserves_host_allowlist_stdin_and_receipt(self):
+        class Sandbox:
+            def __init__(self):self.call=None
+            def run_task(self,args,**kwargs):
+                self.call=(args,kwargs)
+                return {'stdout':'sandbox output','stderr':'','exitCode':0,'cancelled':False,'timedOut':False,'outputLimited':True,'image':'pinned@sha256:'+('a'*64)}
+        with tempfile.TemporaryDirectory() as directory:
+            sandbox=Sandbox();runner=Commands([sys.executable],directory,sandbox=sandbox)
+            request={**self.request(['-c','pass']),'sandbox':True,'stdin':'payload'}
+            result=runner.run(request)
+            args,options=sandbox.call
+            self.assertEqual(args,['-c','pass'])
+            self.assertEqual(options['entrypoint'],Path(sys.executable).name)
+            self.assertEqual(options['stdin'],'payload')
+            self.assertEqual(options['timeout_ms'],2000)
+            self.assertEqual(options['watchdog_seconds'],12)
+            self.assertTrue(result['truncated'])
+            self.assertEqual(result['execution'],'docker')
+            self.assertTrue(result['image'].endswith('a'*64))
+            with self.assertRaises(PermissionError):Commands([sys.executable],directory).run(request)
     def test_timeout_output_limit_and_cancel(self):
         runner=Commands([sys.executable])
         result=runner.run({**self.request(['-c','import time;time.sleep(10)']),'timeout':100})

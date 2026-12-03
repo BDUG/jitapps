@@ -138,6 +138,14 @@ impl Agent {
                     result=>result,
                 }
             },
+            "agent_task_message_begin" => {
+                let id=session()?;
+                match delegation::begin_task_message(&mut self.runtime,id,&params["response"],&self.cancel) {
+                    Err(error) if self.runtime.sessions.get(id).is_some_and(|s|s["delegationPending"].is_null()) => delegation::reject(&mut self.runtime,id,&params["response"],&error.to_string()),
+                    result=>result,
+                }
+            },
+            "agent_task_message_finish" => delegation::finish_task_message(&mut self.runtime,session()?,&params),
             "agent_delegate_child" => delegation::child(&mut self.runtime,session()?,&params,&self.cancel),
             "agent_delegate_finish" => delegation::finish(&mut self.runtime,session()?,&params),
             "agent_delegate_inspect" => {
@@ -149,6 +157,8 @@ impl Agent {
             },
             "agent_next" => self.next(session()?),
             "agent_submit" => self.submit(session()?, params["response"].clone()),
+            "agent_host_tool_begin" => self.runtime.host_tool_begin(session()?, &params["response"]),
+            "agent_host_tool_finish" => self.runtime.host_tool_finish(session()?, params["callId"].as_str().ok_or("Missing callId")?, params["fingerprint"].as_str().ok_or("Missing fingerprint")?, &params["outcome"]),
             "agent_project_knowledge" => {
                 let id=session()?;let saved=self.runtime.session(id)?;
                 if saved["status"]!="running" {return Err("Project knowledge binding requires an active session".into());}

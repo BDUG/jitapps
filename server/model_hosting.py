@@ -97,12 +97,6 @@ class Hosting:
         with self.lock:
             return self.data["routes"] is not None
 
-    def revision(self):
-        with self.lock:
-            value = {"hosting":self.data,"active":self.providers.active()["id"],
-                     "providers":[relay_config.profile_identity(p) for p in self._profiles()]}
-            return hashlib.sha256(json.dumps(value,sort_keys=True).encode()).hexdigest()
-
     def snapshot(self):
         with self.lock:
             result = copy.deepcopy(self.data)
@@ -120,7 +114,7 @@ class Hosting:
                     status = 'failed'
                 states.append({'id': identity, 'status': status, 'pid': process.pid,
                     'exitCode': process.poll(), 'error': record.get('error'), 'logs': list(record['logs'])})
-            return {**result, 'revision': self.revision(), 'enabled': self.executable is not None, 'states': states,
+            return {**result, 'enabled': self.executable is not None, 'states': states,
                     'inputTypes': list(model_routing.INPUT_TYPES), 'remoteProfiles': self._profiles()}
 
     def save(self, data):
@@ -297,17 +291,32 @@ class Hosting:
             record['status'] = 'stopped'
         return self.snapshot()
 
-    def select_profile(self, messages, revision=None):
+    def select_profile(self, messages, *, force_local=False):
         with self.lock, self.providers.lock:
-            if revision is not None and revision != self.revision():
-                raise ValueError('Saved input model routes changed; refresh model selection before continuing')
-            chosen = model_routing.select(messages, self.data['routes'], self._profiles(), self.data['models'],
-                                           legacy_default=self.providers.active()['id'])
+            if force_local:
+                required = model_routing.required_inputs(messages)
+                routes = model_routing.normalize_routes(self.data['routes'], self._profiles(), self.data['models'],
+                                                        legacy_default=self.providers.active()['id'])
+                selection = routes['inputs'].get('text') or routes['default']
+                local_id = selection['id'] if selection['kind'] == 'local' else None
+                model = next((entry for entry in self.data['models'] if entry['id'] == local_id), None)
+                if model is None and self.data['models']:
+                    model = self.data['models'][0]
+                if model is None:
+                    raise HostingUnavailable('Add a Lighter model in the Local profile settings first.')
+                if not required <= set(model['inputModalities']):
+                    raise HostingUnavailable('The selected Lighter model supports text input only.')
+                chosen = {'kind':'local','id':model['id'],'model':model}
+            else:
+                chosen = model_routing.select(messages, self.data['routes'], self._profiles(), self.data['models'],
+                                               legacy_default=self.providers.active()['id'])
             if chosen['kind'] == 'remote':
+                if not chosen['model'].get('enabled', True):
+                    raise HostingUnavailable('Selected provider is disabled; reactivate it in relay settings or choose another route.')
                 return self.providers.active(chosen['id'])
             record = self.processes.get(chosen['id'])
             if not record or record['status'] != 'ready' or record['process'].poll() is not None:
-                raise HostingUnavailable('Selected local model is not ready; start it in Model Hosting')
+                raise HostingUnavailable('Selected local model is not ready; start it in the Local provider settings.')
             profile = relay_config.preset('litellm')
             profile.update(id='local:'+chosen['id'], name=chosen['model']['name'],
                 endpoint=f"http://127.0.0.1:{record['port']}/v1/chat/completions", model=record['served'],

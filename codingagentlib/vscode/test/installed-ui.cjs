@@ -6,9 +6,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
-const crypto = require('node:crypto');
 const {spawn, spawnSync} = require('node:child_process');
 const {chromium} = require('playwright');
+const Provenance = require('../scripts/release-provenance.cjs');
 
 async function waitFor(check, message, timeout = 30000) {
   const end = Date.now() + timeout;
@@ -17,13 +17,18 @@ async function waitFor(check, message, timeout = 30000) {
 }
 async function panel(page) {
   return waitFor(async () => {
-    for (const frame of page.frames()) {try {if (await frame.locator('#goal').count()) return frame;} catch {}}
+    for (const frame of page.frames()) {try {if (await frame.locator('#goal').count() && await frame.frameElement().then(element => element.isVisible())) return frame;} catch {}}
   }, 'RabbitHole webview did not open');
+}
+async function multiplexerFrame(page) {
+  return waitFor(async () => {
+    for (const frame of page.frames()) {try {if (await frame.locator('#task-graph').count() && await frame.frameElement().then(element => element.isVisible())) return frame;} catch {}}
+  }, 'Agent Multiplexer webview did not open');
 }
 async function command(page, title) {
   await page.bringToFront();
   const shortcut = page.getByText('Show All Commands', {exact: true});
-  if (await shortcut.count()) await shortcut.click();
+  if (await shortcut.isVisible().catch(() => false)) await shortcut.click();
   else await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P');
   const input = page.locator('.quick-input-widget input').first();
   await input.fill('>' + title); await page.keyboard.press('Enter');
@@ -33,18 +38,23 @@ async function approval(page, accept) {
   await button.waitFor({state: 'visible'}); await button.click();
 }
 async function status(frame, expected) {
-  await waitFor(async () => (await frame.locator('#status').textContent()).includes(expected), 'Missing status ' + expected);
-  await waitFor(async () => !(await frame.locator('#start').isDisabled()), 'Run did not finish preparing');
-  assert.ok((await frame.locator('#status').textContent()).includes(expected), 'Final status differs from ' + expected);
+  await waitFor(async () => !(await frame.locator('#start').isDisabled()) &&
+    (await frame.locator('#status').textContent()).includes(expected), 'Run did not finish with status ' + expected);
 }
 
 exports.run = async config => {
   if (!config.executable || !config.cli) throw Error('Set VSCODE_EXECUTABLE (Electron) and VSCODE_CLI (code launcher).');
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'installed-rabbithole-'));
   const workspace = path.join(temporary, 'workspace'), profile = path.join(temporary, 'profile'), extensions = path.join(temporary, 'extensions');
-  const checks = []; let calls = 0, child, browser, page, server, processLog = '';
+  const checks = []; let calls = 0, browserModelCalls = 0, child, browser, page, server, browserFixtureServer, browserResultObserved = false, browserTaskId = '', processLog = '';
   const script = "require('node:assert/strict').equal(require('./source.js').add(2,3),5)";
   const environment = {...process.env}; delete environment.ELECTRON_RUN_AS_NODE; delete environment.VSCODE_IPC_HOOK_CLI;
+  // Keep Electron/Snap configuration and shared storage inside this disposable
+  // test root instead of the user's normal home directory.
+  environment.HOME = path.join(temporary, 'home');
+  environment.XDG_CONFIG_HOME = path.join(environment.HOME, '.config');
+  environment.XDG_DATA_HOME = path.join(environment.HOME, '.local', 'share');
+  environment.XDG_CACHE_HOME = path.join(environment.HOME, '.cache');
   const record = name => {checks.push({name, passed: true}); console.log('PASS installed VSIX: ' + name);};
   const stopEditor = async () => {
     await browser?.close().catch(() => {}); browser = null;
@@ -68,9 +78,13 @@ exports.run = async config => {
     await command(page, 'RabbitHole: Open Chat');
     return panel(page);
   };
-  let result;
+  let result, source, artifact;
   try {
-    await fs.mkdir(workspace); await fs.mkdir(path.join(profile, 'User'), {recursive: true});
+    source = await Provenance.sourceIdentity();
+    artifact = await Provenance.artifactIdentity(config.vsix);
+    await fs.mkdir(workspace); await fs.mkdir(environment.HOME, {recursive: true}); await fs.mkdir(path.join(profile, 'User'), {recursive: true});
+    await fs.mkdir(path.join(workspace, '.agents', 'skills', 'installed-audit'), {recursive: true});
+    await fs.writeFile(path.join(workspace, '.agents', 'skills', 'installed-audit', 'SKILL.md'), '---\nname: installed-audit\ndescription: Installed multiplexer qualification fixture\n---\nRead current files and report observed evidence.\n');
     await fs.writeFile(path.join(workspace, 'source.js'), 'exports.add = (a,b) => a-b;\n');
     await fs.writeFile(path.join(workspace, 'reference.txt'), 'A'.repeat(12000) + 'B'.repeat(12000) + 'C'.repeat(12000));
     server = http.createServer(async (request, response) => {
@@ -90,7 +104,16 @@ exports.run = async config => {
           else if (!observed('replace_text')) action = {tool: 'replace_text', args: {path: 'source.js', find: 'a-b', replacement: 'a+b', expectedHash: observed('read_file').hash}};
           else if (!observed('run_command')) action = {tool: 'run_command', args: {command: process.execPath, args: ['-e', script]}};
         } else if (r.goal.includes('Cancellable command')) action = {tool: 'run_command', args: {command: process.execPath, args: ['-e', "require('fs').writeFileSync('command-started.txt','started');setTimeout(()=>{},60000)"], timeout: 120000}};
-        else if (r.goal.includes('Restart and resume')) {
+        else if (r.goal.includes('Installed browser task')) {
+          browserModelCalls++;
+          const navigation = observed('browser_navigate');
+          if (!navigation) action = {tool: 'browser_navigate', args: {url: `http://127.0.0.1:${browserFixtureServer.address().port}/fixture`}};
+          else {
+            assert.equal(navigation.title, 'Installed browser fixture');
+            assert.match(navigation.url, /127\.0\.0\.1/);
+            browserResultObserved = true;
+          }
+        } else if (r.goal.includes('Restart and resume')) {
           if (!observed('write_file')) action = {tool: 'write_file', args: {path: 'resumed.txt', content: 'persisted before restart', expectedHash: 'missing'}};
           else if (!r.events.some(e => e.kind === 'user' && e.value.status === 'follow_up')) {state = 'ask'; question = 'Continue verification after restart?';}
           else if (!observed('run_command')) action = {tool: 'run_command', args: {command: process.execPath, args: ['-e', script]}};
@@ -102,8 +125,14 @@ exports.run = async config => {
       } catch (error) {response.writeHead(500); response.end(JSON.stringify({error: {message: error.message}}));}
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    browserFixtureServer = http.createServer((request, response) => {
+      response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+      response.end('<!doctype html><title>Installed browser fixture</title><main>Browser action reached the installed editor fixture.</main>');
+    });
+    await new Promise(resolve => browserFixtureServer.listen(0, '127.0.0.1', resolve));
     const settings = {'window.dialogStyle': 'custom', 'files.simpleDialog.enable': true, 'workbench.startupEditor': 'none',
       'extensions.autoUpdate': false, 'chat.disableAIFeatures': true, 'security.workspace.trust.enabled': false,
+      'codingagent.parallelReviewer': 'off',
       'codingagent.endpoint': 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions', 'codingagent.model': 'installed-fixture',
       'codingagent.allowedCommands': [process.execPath], 'codingagent.maxSteps': 12,
       'codingagent.verificationCommands': [{name: 'Addition', command: process.execPath, args: ['-e', script], cwd: '.'}]};
@@ -113,16 +142,57 @@ exports.run = async config => {
     assert.equal(installed.status, 0, installed.stderr + installed.stdout);
     record('exact VSIX installed into a disposable profile');
     let frame = await startEditor();
+    const callsBeforeMultiplexer = calls;
+    await command(page, 'RabbitHole: Open Agent Multiplexer');
+    const mux = await multiplexerFrame(page);
+    await waitFor(async () => (await mux.locator('#workspace').textContent()).includes(path.basename(workspace)), 'Multiplexer did not bind the installed fixture workspace');
+    await mux.locator('#new-task').click();
+    await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0, 'Multiplexer draft was not created');
+    await mux.locator('#title').fill('Installed flow node');
+    await mux.locator('#goal').fill('Review the isolated API change');
+    await mux.locator('#agent').selectOption('reviewer');
+    await mux.locator('#provider').selectOption('default');
+    await mux.locator('#skills input').check();
+    await mux.locator('#discover-task-tools').click();
+    await waitFor(async () => Promise.all([
+      mux.locator('#tool-names option[value="read_file"]').count(),
+      mux.locator('#tool-names option[value="browser_navigate"]').count(),
+    ]).then(([nativeCount, browserCount]) => nativeCount === 1 && browserCount === 1), 'Installed native and browser tool catalogs did not load');
+    await mux.locator('#tool-names').selectOption('read_file');
+    await mux.locator('#edits').check();
+    await mux.locator('#save-task').click();
+    await waitFor(() => mux.locator('.task-node text').filter({hasText: 'Installed flow node'}).count().then(count => count === 1), 'Installed task did not render on the flow canvas');
+    const installedNode = mux.locator('.task-node[aria-label*="Installed flow node"]');
+    await waitFor(() => installedNode.getAttribute('aria-label').then(label => label?.includes('agent reviewer') && label.includes('skills installed-audit') && label.includes('tools read_file')), 'Installed graph node omitted its selected agent, skill, or tool policy');
+    assert.equal(calls, callsBeforeMultiplexer, 'opening and configuring the multiplexer must not call a model');
+    record('installed multiplexer opens, persists a rich task draft, and renders its graph node without inference');
+    await mux.locator('#new-task').click();
+    await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0, 'Browser task draft was not created');
+    browserTaskId = await mux.locator('#task-id').inputValue();
+    await mux.locator('#title').fill('Installed browser approval');
+    await mux.locator('#goal').fill('Installed browser task: navigate to the local fixture and report its title.');
+    await mux.locator('#tool-names').selectOption('browser_navigate');
+    assert.deepEqual(await mux.locator('#tool-names').evaluate(element => [...element.selectedOptions].map(option => option.value)), ['browser_navigate'], 'browser tool selection must be present in the task form');
+    await mux.locator('#save-task').click();
+    const browserTaskCardBeforeQueue = mux.locator(`#tasks .task-card[data-task-id="${browserTaskId}"]`);
+    await waitFor(async () => (await browserTaskCardBeforeQueue.innerText()).includes('1 native tools'), 'Saved browser tool selection was not shown on the task card');
+    assert.equal(calls, callsBeforeMultiplexer, 'queuing a configured browser task must not call a model');
+    record('browser configuration persists as an unrun draft without inference');
+    await command(page, 'RabbitHole: Open Chat'); frame = await panel(page);
+    const callsBeforeDeniedRun = calls;
     await frame.locator('#goal').fill('Denied write'); await frame.locator('#edits').check(); await frame.locator('#start').click();
     await approval(page, false); await waitFor(async () => !(await frame.locator('#start').isDisabled()), 'Denied run stayed busy');
-    assert.equal(calls, 0); await assert.rejects(fs.access(path.join(workspace, 'forbidden.txt')));
+    assert.equal(calls, callsBeforeDeniedRun); await assert.rejects(fs.access(path.join(workspace, 'forbidden.txt')));
     record('denied run sends no provider request and makes no edit');
     await frame.locator('#goal').fill('/plan Plan must reject writes'); await frame.locator('#start').click(); await approval(page, true);
     await status(frame, 'plan_action_blocked'); await assert.rejects(fs.access(path.join(workspace, 'forbidden.txt')));
     record('Plan blocks a model-proposed write in the installed package');
     await frame.locator('#goal').fill('/plan Reference page @file:reference.txt#page=2'); await frame.locator('#start').click(); await approval(page, true); await status(frame, 'complete');
     record('composer page reference reaches the actual provider request intact');
-    await frame.locator('#execution-mode').selectOption('build'); await frame.locator('#edits').check(); await frame.locator('#commands').check();
+    await frame.locator('#new-session-top').click();
+    await frame.locator('#mode-pill').click();
+    await waitFor(async () => (await frame.locator('#mode-pill').textContent()).trim() === 'Build', 'Could not start a fresh Build session');
+    await frame.locator('#edits').check(); await frame.locator('#commands').check();
     await frame.locator('#goal').fill('/build Repair addition'); await frame.locator('#start').click(); await approval(page, true); await status(frame, 'complete');
     assert.match(await fs.readFile(path.join(workspace, 'source.js'), 'utf8'), /a\+b/);
     record('approved Build edits source and satisfies actual configured verification');
@@ -136,22 +206,28 @@ exports.run = async config => {
     await frame.locator('#goal').fill('/build Restart and resume'); await frame.locator('#start').click(); await approval(page, true); await status(frame, 'waiting');
     assert.equal(await fs.readFile(path.join(workspace, 'resumed.txt'), 'utf8'), 'persisted before restart');
     await stopEditor(); frame = await startEditor();
-    await frame.locator('[data-command="sessions"]').click();
-    const pick = page.locator('.quick-input-widget input').first(); await pick.fill('Restart and resume'); await page.keyboard.press('Enter');
+    await frame.locator('#more-actions').click(); await frame.locator('[data-command="openSessions"]').click();
+    await frame.locator('#sessions-drawer').waitFor({state: 'visible'});
+    await frame.locator('#sessions-filter').fill('Restart and resume');
+    await frame.locator('.session-item').filter({hasText: 'Restart and resume'}).click();
     await frame.locator('#goal').fill('Proceed with verification'); await frame.locator('#resume').click(); await approval(page, true); await status(frame, 'complete');
     assert.equal(await fs.readFile(path.join(workspace, 'resumed.txt'), 'utf8'), 'persisted before restart');
     record('editor restart restores a paused edited session and resumes verification');
-    await frame.locator('#agent-tools > summary').click();
+    await frame.locator('#more-actions').click();
     await frame.locator('[data-command="package"]').click();
     const save = page.locator('.quick-input-widget input').first();
-    await save.fill(path.join(workspace, 'result.zip')); await page.keyboard.press('Enter');
-    await waitFor(() => fs.access(path.join(workspace, 'result.zip')).then(() => true, () => false), 'ZIP save did not complete');
+    await save.waitFor({state: 'visible'});
+    const exportPath = await save.inputValue();
+    assert.ok(exportPath.startsWith(workspace) && exportPath.endsWith('.zip'), 'Save dialog default must stay inside the disposable workspace');
+    await page.keyboard.press('Enter');
+    await waitFor(() => fs.access(exportPath).then(() => true, () => false), 'ZIP save did not complete');
     const archiveCheck = spawnSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-c',
-      "import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);assert any(z.read(n)==b'persisted before restart' for n in z.namelist() if not n.endswith('/'))", path.join(workspace, 'result.zip')], {encoding: 'utf8'});
+      "import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);assert any(z.read(n)==b'persisted before restart' for n in z.namelist() if not n.endswith('/'))", exportPath], {encoding: 'utf8'});
     assert.equal(archiveCheck.status, 0, archiveCheck.stderr);
     record('actual Save dialog exports a ZIP containing the retained edited artifact');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+P' : 'Control+P');
-    const openFile = page.locator('.quick-input-widget input').first(); await openFile.fill('source.js'); await page.keyboard.press('Enter');
+    const openFile = page.locator('.quick-input-widget input').first(); await openFile.fill('source.js');
+    await page.locator('.quick-input-list .monaco-list-row').first().click();
     await page.locator('.monaco-editor').first().waitFor({state: 'visible'});
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
     await page.keyboard.type('// dirty editor marker\n');
@@ -169,11 +245,44 @@ exports.run = async config => {
     await approval(page, true); await status(frame, 'complete');
     assert.match(await fs.readFile(path.join(workspace, 'source.js'), 'utf8'), /dirty editor marker/);
     record('explicit Save all resolves dirty buffers before run approval and inspection');
+    await command(page, 'RabbitHole: Open Agent Multiplexer');
+    const browserMux = await multiplexerFrame(page);
+    const queuedBrowserTask = browserMux.locator(`#tasks .task-card[data-task-id="${browserTaskId}"]`);
+    await waitFor(() => queuedBrowserTask.getAttribute('data-status').then(status => status === 'draft'), 'Saved browser task did not survive editor recovery');
+    // Select the restored task directly; the separate Edit action asks the
+    // host to echo it back asynchronously, adding a second message round trip
+    // that is irrelevant to checking task-board recovery after restart.
+    const restoredBrowserTitle = queuedBrowserTask.locator('button.task-title');
+    await restoredBrowserTitle.scrollIntoViewIfNeeded();
+    await restoredBrowserTitle.click();
+    await waitFor(async () => await browserMux.locator('#task-id').inputValue() === browserTaskId
+      && (await browserMux.locator('#goal').inputValue()).includes('Installed browser task'),
+    `Browser task configuration was not loaded before run (id=${await browserMux.locator('#task-id').inputValue()}, goal=${await browserMux.locator('#goal').inputValue()})`);
+    const callsBeforeBrowserTask = calls;
+    await browserMux.locator('#run-task').click();
+    try { await approval(page, true); } catch (error) {
+      const taskStatus = await browserMux.locator('#status').textContent().catch(() => 'unavailable');
+      const taskCard = await queuedBrowserTask.innerText().catch(() => 'unavailable');
+      throw Error(`Browser task run approval did not appear: ${error.message}; status=${taskStatus}; card=${taskCard.slice(0, 1000)}`);
+    }
+    const browserApproval = page.getByRole('button', {name: 'Run browser action', exact: true});
+    await browserApproval.waitFor({state: 'visible', timeout: 30000}).catch(() => {
+      throw Error(`Installed browser approval did not appear (model calls=${calls}, browser turns=${browserModelCalls}, receipt=${browserResultObserved}, task=${browserTaskId}).`);
+    });
+    assert.match(await page.locator('.monaco-dialog-box').innerText(), /browser operation|untrusted data/i);
+    await browserApproval.click();
+    await waitFor(() => calls >= callsBeforeBrowserTask + 2 && browserResultObserved, 'The installed model did not receive the successful browser receipt');
+    record('installed browser tool reaches real Chrome only after its modal action approval');
+    const editorVersion = spawnSync(config.cli, ['--version'], {env: environment, encoding: 'utf8'}).stdout.trim().split('\n')[0];
     result = {format: 'installed-vsix-qualification/v1', passed: true, createdAt: new Date().toISOString(), platform: process.platform,
-      arch: process.arch, editorVersion: spawnSync(config.cli, ['--version'], {env: environment, encoding: 'utf8'}).stdout.trim().split('\n')[0], artifact: {path: config.vsix, sha256: crypto.createHash('sha256').update(await fs.readFile(config.vsix)).digest('hex')}, checks, modelCalls: calls,
+      arch: process.arch, editorVersion, tools: {node: process.version},
+      command: ['node', path.resolve(process.argv[1]), ...process.argv.slice(2)], source, artifact, checks, modelCalls: calls,
       limitations: ['Deterministic provider; not a live-model quality score.', 'Only the recorded platform is qualified.']};
   } catch (error) {
-    result = {format: 'installed-vsix-qualification/v1', passed: false, platform: process.platform, arch: process.arch, checks, error: error.message, workspace: temporary};
+    result = {format: 'installed-vsix-qualification/v1', passed: false, platform: process.platform, arch: process.arch,
+      tools: {node: process.version}, command: ['node', path.resolve(process.argv[1]), ...process.argv.slice(2)],
+      ...(source ? {source} : {}), ...(artifact ? {artifact} : {}), checks, error: error.message,
+      diagnostics: {modelCalls: calls, browserModelCalls, browserResultObserved, browserTaskId}, workspace: temporary};
     if (page) await page.screenshot({path: path.join(temporary, 'failure.png')}).catch(() => {});
     if (page) await fs.writeFile(path.join(temporary, 'inputs.json'), JSON.stringify(await page.locator('input').evaluateAll(nodes => nodes.map(n => ({value:n.value,placeholder:n.placeholder,aria:n.getAttribute('aria-label')}))))).catch(() => {});
     await fs.writeFile(path.join(temporary, 'editor.log'), processLog);
@@ -181,6 +290,7 @@ exports.run = async config => {
   } finally {
     await stopEditor();
     if (server) {server.closeAllConnections(); await new Promise(resolve => server.close(resolve));}
+    if (browserFixtureServer) {browserFixtureServer.closeAllConnections(); await new Promise(resolve => browserFixtureServer.close(resolve));}
     if (result) {await fs.mkdir(path.dirname(config.report), {recursive: true}); await fs.writeFile(config.report, JSON.stringify(result, null, 2) + '\n');}
     if (!config.keep) await fs.rm(temporary, {recursive: true, force: true});
     else console.log('Installed test artifacts: ' + temporary);

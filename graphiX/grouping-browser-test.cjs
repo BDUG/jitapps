@@ -1,5 +1,5 @@
 const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=require('node:fs');
-(async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});try{
+(async()=>{const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});try{
 const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto((process.env.BASE_URL||'http://127.0.0.1:8000')+'/graphiX/');
 async function load(svg){await page.locator('#file').setInputFiles({name:'groups.svg',mimeType:'image/svg+xml',buffer:Buffer.from(svg)});await page.waitForFunction(()=>document.querySelector('#artboard #a'));}
 const fixture='<svg xmlns="http://www.w3.org/2000/svg" width="500" height="400"><rect id="a" x="30" y="30" width="70" height="50" fill="#aa3344" transform="rotate(8 65 55)"/><rect id="b" x="160" y="30" width="60" height="50" fill="#3344aa"/><circle id="c" cx="300" cy="70" r="20" fill="#33aa44"/></svg>';

@@ -3,10 +3,12 @@
   'use strict';
   const root = document.createElement('section');
   root.id = 'model-hosting';
-  root.innerHTML = `<h2>Local model hosting</h2><p>Manage pinned Hugging Face models with Lighter. Managed Lighter inference currently accepts text only. Saved provider profiles may point to local or remote services with other input capabilities. Starting a model may download weights and consume substantial memory. Saving never starts a model.</p><p data-enabled></p><div class="actions"><button type="button" data-refresh>Refresh status</button><button type="button" data-add>Add model</button></div><form><div data-models></div><h3>Default model and input routes</h3><p>Overrides inherit the default when left empty. Save routes before using a model in chats. Stop running models before editing the catalogue.</p><div class="fields" data-routes></div><button type="submit">Save catalogue and routes</button></form><p data-status role="status" aria-live="polite"></p><div data-processes></div>`;
-  document.querySelector('main').append(root);
+  root.hidden = true;
+  root.innerHTML = `<h3>Lighter local model</h3><p>Configure and start a pinned local model, then choose it as the default or as an input route. This host accepts text only. Starting a model may download weights and consume substantial memory; saving never starts one.</p><p data-enabled></p><div class="actions"><button type="button" data-refresh>Refresh status</button><button type="button" data-add>Add model</button></div><form><div data-models></div><h3>Default and input routes</h3><p>Choose a hosted model here, or a saved provider profile. Input overrides inherit the default when empty.</p><div class="fields" data-routes></div><button type="submit">Save model and routes</button></form><p data-status role="status" aria-live="polite"></p><div data-processes></div>`;
+  document.querySelector('#profileLocalSettings').append(root);
+  window.addEventListener('relay-profile-selected',event=>{root.hidden=event.detail?.provider!=='local';});
   const $ = selector => root.querySelector(selector);
-  let state, busy = false, dirty = false;
+  let state, busy = false, dirty = false, selectedLocalProfileId = null;
   const fields = {id:'ID', name:'Name', repository:'Hugging Face owner/model', revision:'Pinned commit SHA (40 hex characters)', chatTemplate:'Chat template', maxInputTokens:'Maximum input tokens', maxTokens:'Maximum output tokens', requestTimeoutSeconds:'Inference timeout (seconds)', port:'Port (0 chooses an available port)'};
   const numeric = {maxInputTokens:[1,32768], maxTokens:[1,4096], requestTimeoutSeconds:[1,1800], port:[0,65535]};
   async function request(data) {
@@ -52,15 +54,18 @@
   }
   function routes(value) {
     $('[data-routes]').replaceChildren();
+    const remoteProfiles=state.remoteProfiles.filter(model=>model.provider!=='local');
     for(const type of ['default',...state.inputTypes]) {
       const label=document.createElement('label');label.textContent=type==='default'?'Default model':`${type} input override`;
       const select=document.createElement('select');select.name=type;
       select.add(new Option(type==='default'?'Choose a default':'Inherit default',''));select.required=type==='default';
-      for(const [kind,models] of [['remote',state.remoteProfiles],['local',entries()]]) for(const model of models) {
+      for(const [kind,models] of [['remote',remoteProfiles],['local',entries()]]) for(const model of models) {
         if(type!=='default' && !(model.inputModalities || ['text']).includes(type)) continue;
-        select.add(new Option(`${kind==='local'?'Hosted local':profileLabel(model)}: ${model.name || model.id}`,JSON.stringify({kind,id:model.id})));
+        const option=new Option(`${kind==='local'?'Hosted local':profileLabel(model)}: ${model.name || model.id}${model.enabled===false?' · inactive':''}`,JSON.stringify({kind,id:model.id}));option.disabled=model.enabled===false;select.add(option);
       }
-      const target=type==='default'?value?.default:value?.inputs?.[type];
+      let target=type==='default'?value?.default:value?.inputs?.[type];
+      if(type==='default'&&selectedLocalProfileId&&entries().length)target={kind:'local',id:entries()[0].id};
+      if(target?.kind==='remote'&&state.remoteProfiles.some(model=>model.id===target.id&&model.provider==='local'))target=entries().length?{kind:'local',id:entries()[0].id}:null;
       if(target) select.value=JSON.stringify(target);
       label.append(select);$('[data-routes]').append(label);
     }
@@ -92,6 +97,7 @@
     catch(error) {$('[data-status]').textContent=error.message;}
     finally {controls.forEach((node,i)=>{if(node.isConnected)node.disabled=disabled[i];});busy=false;root.removeAttribute('aria-busy');}
   }
+  window.addEventListener('relay-profile-selected',event=>{selectedLocalProfileId=event.detail?.provider==='local'?event.detail.id:null;if(state)routes(state.routes);});
   $('form').addEventListener('input',()=>{dirty=true;});
   $('[data-models]').addEventListener('change',()=>routes(readRoutes()));
   $('[data-add]').onclick=()=>{if(!state)return;const previous=readRoutes();add({id:'',name:'',repository:'',revision:'',chatTemplate:'chatml',maxInputTokens:1024,maxTokens:128,requestTimeoutSeconds:300,port:0});dirty=true;routes(previous);};

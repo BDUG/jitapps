@@ -79,6 +79,22 @@ class FeatureGapTests(unittest.TestCase):
             self.assertEqual(args[:3],['docker','rm','--force'])
             self.assertTrue(args[3].startswith('suite-agent-'))
 
+    def test_watchdog_wraps_task_with_a_bounded_in_container_deadline(self):
+        with tempfile.TemporaryDirectory() as root:
+            calls=[]
+            sandbox=DockerSandbox(root,runner=lambda argv,**kw:calls.append((argv,kw)) or {'exitCode':0,'stdout':'ok'})
+            result=sandbox.run_task(['-c','print(1)'],entrypoint='python3',watchdog_seconds=12)
+            argv,options=calls[0]
+            self.assertTrue(result['ok'])
+            self.assertEqual(options['timeout'],60)
+            self.assertEqual(argv[argv.index('--entrypoint')+1],'python3')
+            self.assertTrue(any('deadline=time.monotonic()+limit' in arg for arg in argv))
+            self.assertEqual(argv[-4:],['12','python3','-c','print(1)'])
+            with self.assertRaises(ValueError):
+                sandbox.run_task(['-c','print(1)'],watchdog_seconds=12)
+            unsupported=DockerSandbox(root,runner=lambda *_a,**_kw:{'exitCode':127,'stdout':'','stderr':'python3 missing'})
+            self.assertFalse(unsupported.watchdog_available())
+
     def test_mcp_retains_native_tool_parameters(self):
         with tempfile.TemporaryDirectory() as root:
             runtime=Runtime(root,remember_sessions=False);self.addCleanup(runtime.close)
