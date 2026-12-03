@@ -193,7 +193,9 @@ class MultiplexerCliSupervisor {
         try { onOutput({ stream: event.stream, text: event.text }); } catch {}
       }
       if (TERMINAL.has(state.status)) return state;
-      await new Promise((resolve) => { const timer = setTimeout(resolve, POLL_MS); timer.unref?.(); });
+      // Keep the poll referenced: it is the only handle that can resume this
+      // await, so unreferencing it lets the loop drain before the next check.
+      await new Promise((resolve) => { setTimeout(resolve, POLL_MS); });
     }
   }
 

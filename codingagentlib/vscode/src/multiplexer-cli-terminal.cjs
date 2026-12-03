@@ -33,7 +33,6 @@ async function run(vscode, task, { workspaceRoot, signal, timeoutMs = 0 } = {}) 
   return new Promise((resolve) => {
     let settled = false, timedOut = false, cancelled = false, pollTimer;
     const timer = setTimeout(() => { timedOut = true; terminal.dispose(); }, timeout);
-    timer.unref?.();
     const cleanup = () => { clearTimeout(timer); clearInterval(pollTimer); signal?.removeEventListener('abort', abort); close?.dispose?.(); };
     const finish = (event) => {
       if (settled) return;
@@ -45,9 +44,10 @@ async function run(vscode, task, { workspaceRoot, signal, timeoutMs = 0 } = {}) 
     const abort = () => { cancelled = true; terminal.dispose(); };
     const close = vscode.window.onDidCloseTerminal((closed) => { if (closed === terminal) finish(closed); });
     // VS Code can keep an exited terminal tab open. Poll the public exitStatus
-    // so completion does not depend on closeOnExit user settings.
+    // so completion does not depend on closeOnExit user settings. The poll stays
+    // referenced because it can be the only handle that settles this promise;
+    // cleanup() clears it as soon as the task finishes.
     pollTimer = setInterval(() => { if (terminal.exitStatus) finish(terminal); }, 250);
-    pollTimer.unref?.();
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
     if (terminal.exitStatus) finish(terminal);
