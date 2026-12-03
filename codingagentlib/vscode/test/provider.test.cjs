@@ -62,3 +62,37 @@ test('relay provider reset metadata reaches the rate-limit recovery path',async(
   transport:async()=>Response.json({code:'provider_http_error',providerStatus:429,retryAfter:'120',error:'private upstream body'},{status:502}),
  }),error=>{assert.equal(error.code,'provider_rate_limit');assert.equal(error.retryAfterMs,120000);assert.ok(!error.message.includes('private upstream'));return true;});
 });
+
+test('configured extra headers reach the provider and cannot rewrite transport-owned fields',()=>{
+ const {extraHeaders}=require('../src/provider.cjs');
+ const gateway={'CF-Access-Client-Id':'client.access','CF-Access-Client-Secret':'gateway-secret'};
+ assert.deepEqual(extraHeaders(gateway),gateway);
+ for(const value of [undefined,null])assert.deepEqual(extraHeaders(value),{});
+ // Reserved, hop-by-hop and malformed names stay with the transport.
+ for(const bad of [{'Content-Type':'text/plain'},{Host:'evil.example'},{'Content-Length':'0'},{Connection:'close'},
+  {'Transfer-Encoding':'chunked'},{Cookie:'session=1'},{'Proxy-Authorization':'Basic x'},
+  {'X Bad Name':'v'},{'X-Bad:Name':'v'},{'':'v'},{'X-Inject':'a\r\nInjected: 1'},{'X-Null':'a\0b'},
+  {'X-Long':'v'.repeat(10001)},{'X-Type':1},{'X-Dup':'a','x-dup':'b'}])assert.throws(()=>extraHeaders(bad));
+ assert.throws(()=>extraHeaders([['X-H','v']]));
+ assert.throws(()=>extraHeaders(Object.fromEntries(Array.from({length:21},(_,n)=>['X-H'+n,'v']))));
+});
+
+test('extra headers travel on direct and relay requests and may override the protocol credential',async()=>{
+ const gateway={'CF-Access-Client-Id':'client.access','CF-Access-Client-Secret':'gateway-secret'};
+ for(const transport of ['openai','relay']){
+  let seen=null;
+  await complete({endpoint:'https://example.com/api/chat',transport,model:'test',headers:gateway},'private-key',{instructions:[],sessionId:'id',step:1},null,
+   async(url,options)=>{seen=options.headers;return Response.json(transport==='relay'?{text:'{"status":"ask"}'}:{choices:[{message:{content:'{"status":"ask"}'}}]});});
+  assert.equal(seen['CF-Access-Client-Id'],'client.access');
+  assert.equal(seen['CF-Access-Client-Secret'],'gateway-secret');
+  assert.equal(seen['Content-Type'],'application/json');
+ }
+ // Applied after the protocol header, so a gateway scheme wins when set.
+ let auth=null;
+ await complete({endpoint:'https://example.com/api/chat',transport:'openai',model:'test',headers:{Authorization:'Token gateway'}},'private-key',{instructions:[]},null,
+  async(url,options)=>{auth=options.headers.Authorization;return Response.json({choices:[{message:{content:'{"status":"ask"}'}}]});});
+ assert.equal(auth,'Token gateway');
+ // An unusable header map fails the attempt instead of sending a broken request.
+ await assert.rejects(()=>complete({endpoint:'https://example.com/api/chat',transport:'openai',model:'test',headers:{Host:'evil.example'}},'',{instructions:[]},null,
+  async()=>Response.json({choices:[{message:{content:'{"status":"ask"}'}}]})),/Unsupported extra provider header/);
+});

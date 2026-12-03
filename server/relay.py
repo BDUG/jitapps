@@ -55,7 +55,11 @@ def validate_request(data):
         raise ValueError('Invalid provider headers or chat body')
     headers = {}
     for key, value in data['headers'].items():
-        if not isinstance(key, str) or key.lower() not in ALLOWED_HEADERS or not isinstance(value, str) or len(value) > 10000 or '\r' in value or '\n' in value:
+        # Protocol headers keep their fixed allowlist; configured extra headers
+        # are accepted only as strict tokens outside the reserved set.
+        permitted = isinstance(key, str) and (key.lower() in ALLOWED_HEADERS or (
+            relay_config.HEADER_NAME.match(key) and key.lower() not in relay_config.FORBIDDEN_HEADERS))
+        if not permitted or not isinstance(value, str) or len(value) > 10000 or '\r' in value or '\n' in value:
             raise ValueError('Unsupported provider header')
         headers[key] = value
     if not any(key.lower() == 'content-type' and value == 'application/json' for key, value in headers.items()):

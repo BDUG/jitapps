@@ -64,6 +64,20 @@ The wizard stores the key in **VS Code SecretStorage**. Leave `codingagent.apiKe
 
 Use HTTPS for remote endpoints; loopback HTTP is supported for local services. Clear the enabled web-provider list when switching manually to API or relay settings; the setup wizard does this automatically.
 
+When the endpoint sits behind an API gateway that needs its own credentials, add them with `codingagent.headers`, a map of header names to string values. A Cloudflare Access service token looks like this:
+
+```json
+"codingagent.headers": {
+  "CF-Access-Client-Id": "<client id>",
+  "CF-Access-Client-Secret": "<client secret>",
+  "User-Agent": "TLAL-OS-extension/1.0"
+}
+```
+
+`User-Agent` replaces the HTTP client's default. Some gateways and bot-protection rules reject a default agent such as `Python-urllib/...` with a 403 HTML page even when the service token is valid, so set a plain agent string when an endpoint is only reachable that way.
+
+They are sent on every direct and relay request, applied after `Authorization` so a gateway scheme can replace it. `Content-Type`, `Host`, `Cookie`, `Content-Length` and hop-by-hop headers belong to the transport and are rejected. Per-role overrides (`codingagent.purposeModels`, `handoffContinuation`, `handoffDetector`, `decisionModel`, `reviewerModel`) accept the same `headers` map and otherwise inherit the primary one. Unlike the API key, these values have no SecretStorage path yet and are stored in Settings as plaintext.
+
 ### Local models or the suite relay
 
 For the repository's local LFM3 setup, run `./localrelayinference.sh` from the checkout and follow [the launcher guide](LOCALRELAYINFERENCE.md). It starts/configures the local services and adapts RabbitHole's editor settings.

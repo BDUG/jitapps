@@ -18,6 +18,10 @@ Provider configuration is persisted on the relay in `~/.config/architex-relay/pr
 
 Saved keys are not returned to the relay UI: it receives only a `hasApiKey` indicator. Leave the key field empty to retain the stored key; check **Remove stored API key** to clear it. Changing the provider endpoint/protocol clears an omitted stored key. The UI does not use browser localStorage for credentials.
 
+A profile may also carry a `headers` map of extra request headers for a provider reached through an API gateway, such as the `CF-Access-Client-Id`/`CF-Access-Client-Secret` pair of a Cloudflare Access service token. The relay sends them after the protocol's own credential header, so a gateway scheme can replace it; `Content-Type`, `Host`, `Cookie`, `Content-Length` and hop-by-hop headers stay with the relay and are rejected, as are names that are not plain header tokens. At most 20 headers are allowed per profile. These values are credentials and follow the API-key rules above: the UI receives only a `headerNames` list, omitting `headers` retains the stored values for an unchanged destination, and changing the endpoint, protocol or provider clears them.
+
+`User-Agent` is accepted as an extra header and replaces the default one the relay's HTTP client sends. Some gateways and bot-protection rules reject the default `Python-urllib/...` agent with a 403 HTML page even when the service token is valid, which the relay reports as a provider HTTP 403 or as an invalid-JSON response. Set a plain agent string such as `TLAL-OS-relay/1.0` alongside the gateway token when a provider is only reachable that way.
+
 **Import configuration** replaces the server library. It accepts `architex-relay-providers` version 1 and previous `architex-provider-configs` exports for migration. Imported keys, if present, are persisted on the relay. **Export configuration** omits keys by default; explicitly select **Include API keys** for a credential-bearing export. An Eden example is in [examples/eden-ai-provider.json](examples/eden-ai-provider.json).
 
 ## Connect Architex
