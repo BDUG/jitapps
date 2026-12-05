@@ -38,8 +38,23 @@ async function approval(page, accept) {
   await button.waitFor({state: 'visible'}); await button.click();
 }
 async function status(frame, expected) {
-  await waitFor(async () => !(await frame.locator('#start').isDisabled()) &&
-    (await frame.locator('#status').textContent()).includes(expected), 'Run did not finish with status ' + expected);
+  try {
+    await waitFor(async () => !(await frame.locator('#start').isDisabled()) &&
+      (await frame.locator('#status').textContent()).includes(expected), 'run completion controls not ready', 30000);
+  } catch {
+    const state = await frame.evaluate(() => ({
+      status: document.querySelector('#status')?.textContent?.trim(),
+      startDisabled: document.querySelector('#start')?.disabled,
+      spinnerHidden: document.querySelector('#spinner')?.hidden,
+      stopDisabled: document.querySelector('#stop')?.disabled,
+      pauseDisabled: document.querySelector('#pause')?.disabled,
+    }));
+    throw Error(`Run did not finish with status ${expected}; observed ${JSON.stringify(state)}`);
+  }
+}
+async function openDisclosure(frame, selector) {
+  const disclosure = frame.locator(selector);
+  if (!(await disclosure.evaluate(node => node.open))) await disclosure.locator('summary').first().click();
 }
 
 exports.run = async config => {
@@ -95,7 +110,7 @@ exports.run = async config => {
         calls++;
         const observed = tool => r.events.filter(e => e.kind === 'observation' && e.value.tool === tool && e.value.ok).at(-1)?.value.result;
         let action = null, state = 'done', question;
-        if (r.goal.includes('Plan must reject writes')) action = {tool: 'write_file', args: {path: 'forbidden.txt', content: 'bad', expectedHash: 'missing'}};
+        if (r.goal.includes('Plan must reject writes')) action = {tool: 'write_file', args: {path: 'forbidden.txt', content: 'bad'}};
         else if (r.goal.includes('Reference page')) {
           const references = r.events.filter(e => e.kind === 'user').flatMap(e => e.value.attachments || []);
           assert.ok(references.some(f => f.page === 1 && f.content === 'B'.repeat(12000)));
@@ -147,43 +162,69 @@ exports.run = async config => {
     const mux = await multiplexerFrame(page);
     await waitFor(async () => (await mux.locator('#workspace').textContent()).includes(path.basename(workspace)), 'Multiplexer did not bind the installed fixture workspace');
     await mux.locator('#new-task').click();
-    await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0, 'Multiplexer draft was not created');
-    await mux.locator('#title').fill('Installed flow node');
-    await mux.locator('#goal').fill('Review the isolated API change');
+    await mux.locator('#quick-title').fill('Installed flow node');
+    await mux.locator('#quick-goal').fill('Review the isolated API change');
+    assert.equal(await mux.locator('#quick-title').inputValue(), 'Installed flow node');
+    assert.equal(await mux.locator('#quick-goal').inputValue(), 'Review the isolated API change');
+    await mux.locator('#wizard-save').click();
+    await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0,
+      `Multiplexer quick draft was not created (status=${await mux.locator('#status').textContent()}, title=${await mux.locator('#quick-title').inputValue()}, goal=${await mux.locator('#quick-goal').inputValue()})`);
     await mux.locator('#agent').selectOption('reviewer');
     await mux.locator('#provider').selectOption('default');
+    await openDisclosure(mux, '#task-skills-config');
     await mux.locator('#skills input').check();
+    await openDisclosure(mux, '#task-permissions-config');
+    await mux.locator('#edits').check();
     await mux.locator('#discover-task-tools').click();
     await waitFor(async () => Promise.all([
       mux.locator('#tool-names option[value="read_file"]').count(),
       mux.locator('#tool-names option[value="browser_navigate"]').count(),
     ]).then(([nativeCount, browserCount]) => nativeCount === 1 && browserCount === 1), 'Installed native and browser tool catalogs did not load');
+    await mux.locator('#tool-restrict').check();
     await mux.locator('#tool-names').selectOption('read_file');
-    await mux.locator('#edits').check();
     await mux.locator('#save-task').click();
+    const installedKanbanCard = mux.locator('.kanban-task').filter({hasText: 'Installed flow node'});
+    await waitFor(() => installedKanbanCard.count().then(count => count === 1), 'Installed task did not render on the Kanban board');
+    const installedOwner = installedKanbanCard.locator('.kanban-task-owner .party-avatar');
+    await waitFor(() => installedOwner.getAttribute('aria-label').then(label => label?.toLocaleLowerCase().includes('reviewer')),
+      `Installed Kanban card omitted owner identity: ${await installedKanbanCard.innerText()}`);
+    assert.equal(await installedOwner.getAttribute('data-party-kind'), 'agent');
+    await mux.locator('#flow-view-button').click();
     await waitFor(() => mux.locator('.task-node text').filter({hasText: 'Installed flow node'}).count().then(count => count === 1), 'Installed task did not render on the flow canvas');
     const installedNode = mux.locator('.task-node[aria-label*="Installed flow node"]');
     await waitFor(() => installedNode.getAttribute('aria-label').then(label => label?.includes('agent reviewer') && label.includes('skills installed-audit') && label.includes('tools read_file')), 'Installed graph node omitted its selected agent, skill, or tool policy');
     assert.equal(calls, callsBeforeMultiplexer, 'opening and configuring the multiplexer must not call a model');
     record('installed multiplexer opens, persists a rich task draft, and renders its graph node without inference');
     await mux.locator('#new-task').click();
-    await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0, 'Browser task draft was not created');
+    await mux.locator('#quick-title').fill('Installed browser approval');
+    await mux.locator('#quick-goal').fill('Installed browser task: navigate to the local fixture and report its title.');
+    await mux.locator('#wizard-save').click();
+    await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0, 'Browser quick draft was not created');
     browserTaskId = await mux.locator('#task-id').inputValue();
-    await mux.locator('#title').fill('Installed browser approval');
-    await mux.locator('#goal').fill('Installed browser task: navigate to the local fixture and report its title.');
+    await mux.locator('#tool-restrict').check();
     await mux.locator('#tool-names').selectOption('browser_navigate');
     assert.deepEqual(await mux.locator('#tool-names').evaluate(element => [...element.selectedOptions].map(option => option.value)), ['browser_navigate'], 'browser tool selection must be present in the task form');
     await mux.locator('#save-task').click();
-    const browserTaskCardBeforeQueue = mux.locator(`#tasks .task-card[data-task-id="${browserTaskId}"]`);
-    await waitFor(async () => (await browserTaskCardBeforeQueue.innerText()).includes('1 native tools'), 'Saved browser tool selection was not shown on the task card');
+    await mux.locator('#kanban-view-button').click();
+    const browserTaskCardBeforeQueue = mux.locator(`.kanban-task[data-task-id="${browserTaskId}"]`);
+    await waitFor(() => browserTaskCardBeforeQueue.count().then(count => count === 1), 'Saved browser task did not render on the Kanban board');
+    const savedBrowserTask = JSON.parse(await fs.readFile(path.join(workspace, '.codingagentlib', 'multiplexer', 'board-v1.json'), 'utf8'))
+      .find(task => task.id === browserTaskId);
+    assert.deepEqual(savedBrowserTask?.toolNames, ['browser_navigate'], 'saved browser tool selection was not persisted to the workspace board');
     assert.equal(calls, callsBeforeMultiplexer, 'queuing a configured browser task must not call a model');
     record('browser configuration persists as an unrun draft without inference');
+    await browserTaskCardBeforeQueue.getByRole('button', {name: `Queue · Installed browser approval`, exact: true}).click();
+    await waitFor(() => browserTaskCardBeforeQueue.getAttribute('data-status').then(status => status === 'queued'), 'Saved browser task did not move from Draft to Queued');
+    assert.equal(calls, callsBeforeMultiplexer, 'queueing a task must not call a model');
+    record('Kanban queue action advances a saved draft without starting inference');
     await command(page, 'RabbitHole: Open Chat'); frame = await panel(page);
-    const callsBeforeDeniedRun = calls;
-    await frame.locator('#goal').fill('Denied write'); await frame.locator('#edits').check(); await frame.locator('#start').click();
-    await approval(page, false); await waitFor(async () => !(await frame.locator('#start').isDisabled()), 'Denied run stayed busy');
-    assert.equal(calls, callsBeforeDeniedRun); await assert.rejects(fs.access(path.join(workspace, 'forbidden.txt')));
-    record('denied run sends no provider request and makes no edit');
+    const callsBeforePlanRun = calls;
+    await frame.locator('#mode-pill').click();
+    await waitFor(async () => (await frame.locator('#mode-pill').textContent()).trim() === 'Plan', 'Could not enter Plan mode for the write-block check');
+    await frame.locator('#goal').fill('Plan must reject writes'); await frame.locator('#start').click(); await approval(page, true);
+    await status(frame, 'plan_action_blocked');
+    assert.ok(calls > callsBeforePlanRun, 'Plan mode did not contact the configured provider'); await assert.rejects(fs.access(path.join(workspace, 'forbidden.txt')));
+    record('installed Plan mode makes no edit when the model proposes a write');
     await frame.locator('#goal').fill('/plan Plan must reject writes'); await frame.locator('#start').click(); await approval(page, true);
     await status(frame, 'plan_action_blocked'); await assert.rejects(fs.access(path.join(workspace, 'forbidden.txt')));
     record('Plan blocks a model-proposed write in the installed package');
@@ -247,12 +288,12 @@ exports.run = async config => {
     record('explicit Save all resolves dirty buffers before run approval and inspection');
     await command(page, 'RabbitHole: Open Agent Multiplexer');
     const browserMux = await multiplexerFrame(page);
-    const queuedBrowserTask = browserMux.locator(`#tasks .task-card[data-task-id="${browserTaskId}"]`);
-    await waitFor(() => queuedBrowserTask.getAttribute('data-status').then(status => status === 'draft'), 'Saved browser task did not survive editor recovery');
+    const queuedBrowserTask = browserMux.locator(`.kanban-task[data-task-id="${browserTaskId}"]`);
+    await waitFor(() => queuedBrowserTask.getAttribute('data-status').then(status => status === 'queued'), 'Queued browser task did not survive editor recovery');
     // Select the restored task directly; the separate Edit action asks the
     // host to echo it back asynchronously, adding a second message round trip
     // that is irrelevant to checking task-board recovery after restart.
-    const restoredBrowserTitle = queuedBrowserTask.locator('button.task-title');
+    const restoredBrowserTitle = queuedBrowserTask.getByRole('button', {name: 'Open task for Installed browser approval', exact: true});
     await restoredBrowserTitle.scrollIntoViewIfNeeded();
     await restoredBrowserTitle.click();
     await waitFor(async () => await browserMux.locator('#task-id').inputValue() === browserTaskId

@@ -26,7 +26,7 @@ function pathsFor(storageRoot, workspaceRoot, taskId) {
   const key = crypto.createHash('sha256').update(path.resolve(storageRoot) + '\0' + path.resolve(workspaceRoot) + '\0' + safeId(taskId)).digest('hex').slice(0, 40);
   const directory = path.join(storageRoot, 'multiplexer-cli-runtime');
   const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\rabbithole-mux-${key}` : path.join('/tmp', `rhm-${key}.sock`);
-  return { key, directory, statePath: path.join(directory, key + '.json'), requestPath: path.join(directory, key + '.request.json'), socketPath };
+  return { key, directory, statePath: path.join(directory, key + '.json'), requestPath: path.join(directory, key + '.request.json'), mcpConfigPath: path.join(directory, key + '.mcp.json'), socketPath };
 }
 
 function tailUtf8(previous, text, limit) {
@@ -55,9 +55,59 @@ async function readState(statePath) {
     if (!stat.isFile() || stat.size > MAX_STATE_BYTES) return null;
     const raw = JSON.parse(await fs.readFile(statePath, 'utf8'));
     if (!raw || raw.kind !== KIND || raw.version !== VERSION || typeof raw.taskId !== 'string'
+      || (raw.workerPid !== null && raw.workerPid !== undefined && (!Number.isSafeInteger(raw.workerPid) || raw.workerPid < 1))
+      || (raw.cliPid !== null && raw.cliPid !== undefined && (!Number.isSafeInteger(raw.cliPid) || raw.cliPid < 1))
       || !['starting', 'running', ...TERMINAL].includes(raw.status)) return null;
     return raw;
   } catch (error) { if (error.code === 'ENOENT') return null; throw Error('Detached CLI runtime state is unreadable.'); }
+}
+
+function processIsAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return null;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error.code === 'EPERM' ? true : error.code === 'ESRCH' ? false : null; }
+}
+
+// PID liveness alone is not an identity: after a crash the OS may reuse a PID.
+// Compare start identity where the host exposes it, and fail closed otherwise.
+async function processIdentity(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return null;
+  if (process.platform === 'linux') {
+    try {
+      const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8');
+      const close = stat.lastIndexOf(')');
+      if (close < 0) return null;
+      const startTicks = stat.slice(close + 2).trim().split(/\s+/)[19];
+      return /^\d+$/.test(startTicks || '') ? `linux:${startTicks}` : null;
+    } catch { return null; }
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const { execFile } = require('node:child_process');
+      const { promisify } = require('node:util');
+      const { stdout } = await promisify(execFile)('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { timeout: 1000, windowsHide: true });
+      const value = stdout.trim();
+      return value ? `darwin:${value}` : null;
+    } catch { return null; }
+  }
+  if (process.platform === 'win32') {
+    try {
+      const { execFile } = require('node:child_process');
+      const { promisify } = require('node:util');
+      const script = `$p=Get-Process -Id ${pid} -ErrorAction Stop; [Console]::Write($p.StartTime.ToUniversalTime().Ticks)`;
+      const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 1500, windowsHide: true });
+      const value = stdout.trim();
+      return /^\d+$/.test(value) ? `win32:${value}` : null;
+    } catch { return null; }
+  }
+  return null;
+}
+
+async function processMatches(pid, expectedIdentity) {
+  if (!Number.isSafeInteger(pid) || pid < 1 || typeof expectedIdentity !== 'string' || !expectedIdentity) return null;
+  if (processIsAlive(pid) === false) return false;
+  const actual = await processIdentity(pid);
+  return actual ? actual === expectedIdentity : null;
 }
 
 async function pruneRuntimeRecords(directory, keepKey) {
@@ -100,6 +150,10 @@ function controlRequest(socketPath, command, timeoutMs = 1000) {
   });
 }
 
+function mcpConfig(paths) {
+  return { mcpServers: { rabbithole_task: { command: process.execPath, args: [__filename, '--mcp', paths.socketPath], env: {} } } };
+}
+
 class MultiplexerCliSupervisor {
   constructor({ storageRoot, nodePath = process.execPath, workerPath = __filename } = {}) {
     if (typeof storageRoot !== 'string' || !path.isAbsolute(storageRoot)) throw Error('Detached CLI runtime needs an absolute extension storage path.');
@@ -116,20 +170,37 @@ class MultiplexerCliSupervisor {
     let state = await readState(paths.statePath);
     if (!state) return null;
     const control = ['starting', 'running'].includes(state.status) ? await controlRequest(paths.socketPath, 'status', 400) : null;
-    if (state.status === 'starting' && !control?.ok && Date.now() - state.updatedAt > 15_000) {
-      state = { ...state, status: 'interrupted', reason: 'Detached task supervisor exited before recording a result.', updatedAt: Date.now() };
-      await writeAtomic(paths.statePath, state);
-      await fs.unlink(paths.requestPath).catch(() => {});
-    } else if (state.status === 'running' && !control?.ok && Date.now() - state.updatedAt > 15_000) {
-      state = { ...state, status: 'interrupted', reason: 'Detached task supervisor exited; inspect the worktree before retrying.', updatedAt: Date.now() };
-      await writeAtomic(paths.statePath, state);
+    const stale = ['starting', 'running'].includes(state.status) && !control?.ok && Date.now() - state.updatedAt > 15_000;
+    if (stale) {
+      state = { ...state, status: 'interrupted', updatedAt: Date.now() };
+      if (!state.cliPid) await fs.unlink(paths.requestPath).catch(() => {});
+    }
+    if (state.status === 'interrupted') {
+      const supervisorMatches = await processMatches(state.workerPid, state.workerIdentity);
+      const cliKnown = Number.isSafeInteger(state.cliPid) && state.cliPid > 0;
+      const cliMatches = await processMatches(state.cliPid, state.cliIdentity);
+      const safeToRestart = cliKnown && supervisorMatches === false && cliMatches === false;
+      const reason = safeToRestart
+        ? 'Detached supervisor and CLI process are gone; inspect the worktree before retrying.'
+        : cliMatches === true
+          ? 'Detached supervisor was lost, but its CLI process may still be running; inspect it before retrying.'
+          : supervisorMatches === true
+            ? 'The detached supervisor may still be active; automatic restart is unsafe until it exits.'
+          : !cliKnown
+            ? 'The CLI process ID was not recorded, so automatic restart is unsafe; inspect the worktree before retrying.'
+            : 'Could not confirm that the recorded process identities exited; inspect before retrying.';
+      if (state.safeToRestart !== safeToRestart || state.reason !== reason || stale) {
+        state = { ...state, safeToRestart, reason };
+        await writeAtomic(paths.statePath, state);
+      } else state.safeToRestart = safeToRestart;
     }
     return state;
   }
 
-  async start(task, { workspaceRoot, timeoutMs = 0, signal } = {}) {
+  async start(task, { workspaceRoot, processWorkspaceRoot = workspaceRoot, timeoutMs = 0, signal } = {}) {
     if (!task || task.executor !== 'cli' || !task.cli) throw Error('Detached CLI runtime requires a configured CLI task.');
     if (typeof workspaceRoot !== 'string' || !path.isAbsolute(workspaceRoot)) throw Error('Detached CLI runtime requires an absolute worktree path.');
+    if (typeof processWorkspaceRoot !== 'string' || !path.isAbsolute(processWorkspaceRoot)) throw Error('Detached CLI runtime requires an absolute execution worktree path.');
     if (signal?.aborted) throw Error('CLI task was cancelled before launch.');
     const config = Cli.normalizeConfig(task.cli);
     const paths = this.paths(workspaceRoot, task.id);
@@ -137,6 +208,9 @@ class MultiplexerCliSupervisor {
     await pruneRuntimeRecords(paths.directory, paths.key);
     const previous = await this.inspect(workspaceRoot, task.id);
     if (previous?.status === 'running' || previous?.status === 'starting') throw Error('A detached CLI process is already active for this task.');
+    if (previous?.status === 'interrupted'
+      && ((await processMatches(previous.workerPid, previous.workerIdentity)) !== false
+        || (await processMatches(previous.cliPid, previous.cliIdentity)) !== false)) throw Error('A previous detached supervisor or CLI process may still be active, or its identity is unknown. Inspect it before retrying this task.');
     if (process.platform !== 'win32') {
       const live = await controlRequest(paths.socketPath, 'status', 250);
       if (live?.ok) throw Error('A detached CLI supervisor is already active for this task.');
@@ -146,11 +220,11 @@ class MultiplexerCliSupervisor {
         await fs.unlink(paths.socketPath);
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
-    const request = { kind: KIND, version: VERSION, taskId: task.id, config, goal: String(task.goal || ''), workspaceRoot, timeoutMs };
+    const request = { kind: KIND, version: VERSION, taskId: task.id, config, goal: String(task.goal || ''), workspaceRoot: processWorkspaceRoot, timeoutMs, mcpConfigPath: paths.mcpConfigPath };
     if (Buffer.byteLength(JSON.stringify(request), 'utf8') > 64 * 1024) throw Error('Detached CLI launch request exceeds 64 KB.');
     await fs.unlink(paths.requestPath).catch(() => {});
     await fs.writeFile(paths.requestPath, JSON.stringify(request), { mode: 0o600, flag: 'wx' });
-    const initial = { kind: KIND, version: VERSION, taskId: task.id, status: 'starting', workerPid: null, startedAt: Date.now(), updatedAt: Date.now(), outputTail: '', outputBytes: 0, outputTruncated: false, events: [], nextEvent: 1, summary: '', reason: '', receipt: null };
+    const initial = { kind: KIND, version: VERSION, taskId: task.id, status: 'starting', workerPid: null, workerIdentity: '', cliPid: null, cliIdentity: '', safeToRestart: false, startedAt: Date.now(), updatedAt: Date.now(), outputTail: '', outputBytes: 0, outputTruncated: false, events: [], nextEvent: 1, summary: '', reason: '', receipt: null };
     await writeAtomic(paths.statePath, initial);
     const childEnv = {};
     for (const key of ['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TMP', 'TEMP', 'SYSTEMROOT', 'WINDIR', 'LANG', 'LC_ALL', 'TERM']) if (process.env[key]) childEnv[key] = process.env[key];
@@ -211,11 +285,12 @@ async function runWorker(statePath, requestPath, socketPath) {
   const requestStat = await fs.stat(requestResolved);
   if (!requestStat.isFile() || requestStat.size > 64 * 1024) throw Error('Detached CLI request is invalid or too large.');
   const request = JSON.parse(await fs.readFile(requestResolved, 'utf8'));
-  await fs.unlink(requestResolved).catch(() => {});
   if (!request || request.kind !== KIND || request.version !== VERSION || typeof request.taskId !== 'string') throw Error('Detached CLI request has an unsupported format.');
+  if (!request.config || !Array.isArray(request.config.args) || typeof request.goal !== 'string' || typeof request.workspaceRoot !== 'string') throw Error('Detached CLI request is incomplete.');
+  await fs.unlink(requestResolved).catch(() => {});
   const prior = await readState(stateResolved);
   if (!prior || prior.taskId !== request.taskId || prior.status !== 'starting') throw Error('Detached CLI task state changed before launch.');
-  let state = { ...prior, status: 'starting', workerPid: process.pid, updatedAt: Date.now() };
+  let state = { ...prior, status: 'starting', workerPid: process.pid, workerIdentity: await processIdentity(process.pid) || '', updatedAt: Date.now() };
   let stateWrite = Promise.resolve();
   const persist = () => { state.updatedAt = Date.now(); stateWrite = stateWrite.catch(() => {}).then(() => writeAtomic(stateResolved, state)); return stateWrite; };
   const controller = new AbortController();
@@ -232,7 +307,8 @@ async function runWorker(statePath, requestPath, socketPath) {
       let requestMessage;
       try { requestMessage = JSON.parse(input.slice(0, newline)); } catch { socket.end('{"ok":false}\n'); return; }
       if (requestMessage.command === 'stop') { controller.abort(); socket.end('{"ok":true}\n'); }
-      else if (requestMessage.command === 'status') socket.end(JSON.stringify({ ok: true, status: state.status }) + '\n');
+      else if (requestMessage.command === 'status') socket.end(JSON.stringify({ ok: true, taskId: state.taskId, status: state.status, updatedAt: state.updatedAt, summary: state.summary, reason: state.reason, receipt: state.receipt }) + '\n');
+      else if (requestMessage.command === 'read_output') { void stateWrite.then(() => socket.end(JSON.stringify({ ok: true, status: state.status, outputTail: state.outputTail, outputBytes: state.outputBytes, outputTruncated: state.outputTruncated }) + '\n')); }
       else socket.end('{"ok":false}\n');
     });
   });
@@ -251,7 +327,17 @@ async function runWorker(statePath, requestPath, socketPath) {
     outputWriteTimer.unref?.();
   };
   try {
-    const result = await Cli.run(request.config, { goal: request.goal, workspaceRoot: request.workspaceRoot, timeoutMs: request.timeoutMs, signal: controller.signal, redact, onOutput: appendEvent });
+    const configWithMcp = request.config.args.some((arg) => arg.includes(Cli.MCP_CONFIG_TOKEN));
+    let mcpConfigPath = '';
+    if (configWithMcp) {
+      mcpConfigPath = request.mcpConfigPath;
+      await fs.writeFile(mcpConfigPath, JSON.stringify(mcpConfig({ socketPath })), { mode: 0o600 });
+    }
+    const cliConfig = configWithMcp ? { ...request.config, args: request.config.args.map((arg) => arg.split(Cli.MCP_CONFIG_TOKEN).join(mcpConfigPath)) } : request.config;
+    const result = await Cli.run(cliConfig, { goal: request.goal, workspaceRoot: request.workspaceRoot, timeoutMs: request.timeoutMs, signal: controller.signal, redact, onOutput: appendEvent, onSpawn: async (pid) => {
+      if (!Number.isSafeInteger(pid) || pid < 1) throw Error('Could not record the detached CLI process identity.');
+      state.cliPid = pid; state.cliIdentity = await processIdentity(pid) || ''; await persist();
+    } });
     if (outputWriteTimer) { clearTimeout(outputWriteTimer); outputWriteTimer = null; }
     state = { ...state, status: result.status === 'complete' ? 'complete' : result.status === 'cancelled' ? 'cancelled' : 'failed', outputTail: tailUtf8(state.outputTail, '', require('./multiplexer-model.cjs').MAX_TASK_OUTPUT_BYTES), outputBytes: result.receipt.outputBytes, outputTruncated: result.receipt.outputTruncated, summary: redact(result.summary || '').slice(-4000), receipt: result.receipt,
       reason: result.status === 'complete' ? 'CLI task completed' : result.receipt.cancelled ? 'CLI task stopped' : result.receipt.timedOut ? 'CLI task timed out' : result.receipt.outputTruncated ? 'CLI output exceeded the 1 MiB limit' : `CLI exited ${result.receipt.exitCode ?? 'without an exit code'}`, updatedAt: Date.now() };
@@ -263,6 +349,7 @@ async function runWorker(statePath, requestPath, socketPath) {
   } finally {
     process.removeListener('SIGTERM', stop); process.removeListener('SIGINT', stop);
     await new Promise((resolve) => controlServer.close(resolve));
+    if (request.mcpConfigPath) await fs.unlink(request.mcpConfigPath).catch(() => {});
     if (process.platform !== 'win32') await fs.unlink(socketPath).catch(() => {});
   }
 }
@@ -278,4 +365,32 @@ if (require.main === module && process.argv[2] === '--worker') {
   });
 }
 
-module.exports = { MultiplexerCliSupervisor, KIND, VERSION, MAX_STATE_BYTES, MAX_EVENTS, MAX_EVENT_BYTES, pathsFor, readState, runWorker };
+async function runMcpServer(socketPath) {
+  const readline = require('node:readline');
+  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
+  const call = (command) => new Promise((resolve) => {
+    let buffer = '';
+    const socket = net.createConnection(socketPath);
+    const timer = setTimeout(() => { socket.destroy(); resolve(null); }, 1500);
+    socket.once('connect', () => socket.write(JSON.stringify({ command }) + '\n'));
+    socket.on('data', (chunk) => { buffer += chunk.toString('utf8'); if (buffer.length > 128 * 1024) { clearTimeout(timer); socket.destroy(); resolve(null); return; } const at = buffer.indexOf('\n'); if (at >= 0) { clearTimeout(timer); socket.destroy(); try { resolve(JSON.parse(buffer.slice(0, at))); } catch { resolve(null); } } });
+    socket.once('error', () => { clearTimeout(timer); resolve(null); });
+  });
+  const tools = [{ name: 'task_status', description: 'Read status and completion receipt for this task.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }, { name: 'terminal_read', description: 'Read the bounded, redacted output tail for this task.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }];
+  input.on('line', async (line) => {
+    let message; try { message = JSON.parse(line); } catch { return; }
+    if (message.method === 'initialize') send({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: message.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'rabbithole-task', version: '1.0.0' } } });
+    else if (message.method === 'notifications/initialized' || message.method === 'notifications/cancelled') {}
+    else if (message.method === 'tools/list') send({ jsonrpc: '2.0', id: message.id, result: { tools } });
+    else if (message.method === 'tools/call') {
+      const name = message.params?.name;
+      const result = name === 'task_status' ? await call('status') : name === 'terminal_read' ? await call('read_output') : null;
+      const ok = result?.ok === true && (name === 'task_status' || name === 'terminal_read');
+      send({ jsonrpc: '2.0', id: message.id, result: ok ? { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false } : { content: [{ type: 'text', text: 'Task control service is unavailable or the tool name is invalid.' }], isError: true } });
+    } else if (message.id !== undefined) send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } });
+  });
+}
+if (require.main === module && process.argv[2] === '--mcp') runMcpServer(process.argv[3]).catch(() => { process.exitCode = 1; });
+
+module.exports = { MultiplexerCliSupervisor, KIND, VERSION, MAX_STATE_BYTES, MAX_EVENTS, MAX_EVENT_BYTES, pathsFor, readState, runWorker, processIdentity, processMatches, mcpConfig };

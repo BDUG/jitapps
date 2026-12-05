@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static Architex server and same-origin, non-persistent AI request relay."""
+"""Static TLAL suite server and same-origin, non-persistent AI request relay."""
 from __future__ import annotations
 import argparse
 import ipaddress
@@ -139,7 +139,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/api/health':
             profile = self.server.store.active() if hasattr(self.server, 'store') else {}
-            self.send_json(200, {'service':'architex','chatRelay':True,'protocolVersion':2,'multimodalVersion':1,'agentHandoff':self.server.store.handoff() if hasattr(self.server,'store') else {},'modelProfiles':self.server.store.model_profiles() if hasattr(self.server,'store') else [],'agentCollaboration':self.server.store.collaboration() if hasattr(self.server,'store') else {'mode':'off'},'providerDiagnosticsVersion':1,'inputModelRouting':bool(getattr(self.server,'model_hosting',None) and self.server.model_hosting.has_routes()),'providerConfigured':bool(profile.get('apiKey')) or profile.get('provider')=='litellm'})
+            self.send_json(200, {'service':'tlal-relay','chatRelay':True,'protocolVersion':2,'multimodalVersion':1,'agentHandoff':self.server.store.handoff() if hasattr(self.server,'store') else {},'modelProfiles':self.server.store.model_profiles() if hasattr(self.server,'store') else [],'agentCollaboration':self.server.store.collaboration() if hasattr(self.server,'store') else {'mode':'off'},'providerDiagnosticsVersion':1,'inputModelRouting':bool(getattr(self.server,'model_hosting',None) and self.server.model_hosting.has_routes()),'providerConfigured':bool(profile.get('apiKey')) or profile.get('provider')=='litellm'})
         elif self.path.startswith('/api/admin/'):
             if not self.local_admin() or self.headers.get('X-Architex-Admin')!='1':
                 self.send_json(403,{'error':'Provider administration is available only from the relay UI on its own local origin'})
@@ -150,7 +150,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif self.path.startswith('/api/'):
             self.send_json(404, {'error':'Unknown API route'})
         elif self.path in {'/relay','/relay/'}:
-            self.path='/architex/relay.html'
+            self.path='/server/ui/relay.html'
             super().do_GET()
         else: super().do_GET()
 

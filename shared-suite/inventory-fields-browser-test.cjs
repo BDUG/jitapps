@@ -31,18 +31,18 @@ const fs = require('node:fs/promises'), fsSync = require('node:fs'), os = requir
       page.on('request', request => {if (request.method() === 'POST' && /\/api\/(chat|agent)$/.test(request.url())) forbidden.push(request.url());});
       await page.goto(base + '/' + app + '/');
       await page.waitForFunction(() => window.SuiteInventoryUI && window.SuiteToolActions);
-      if (['markiX','formiX','cncfiX','mockiX'].includes(app)) {
+      if (['markiX','formiX','cncfiX','codeiX'].includes(app)) {
         await page.evaluate(async () => {
           const A=SuiteWorkspaceAdapter, d=A.snapshot();
           if(A.name==='markiX'){d.syntax='markdown';d.source='# Title\nParagraph \n';}
           if(A.name==='formiX')d.formulas[0].title='';
           if(A.name==='cncfiX'){const item=d.items[0];d.items=[{...item,id:'zeta-test',name:'Zeta'},{...item,id:'alpha-test',name:'Alpha'}];}
-          if(A.name==='mockiX'){const screen=d.screens[0],e=screen.elements[0];e.width=Math.min(e.width,screen.width-40);e.height=Math.min(e.height,screen.height-40);e.x=13;e.y=19;e.locked=false;}
+          if(A.name==='codeiX'){const screen=d.screens[0],e=screen.elements[0];e.width=Math.min(e.width,screen.width-40);e.height=Math.min(e.height,screen.height-40);e.x=13;e.y=19;e.locked=false;}
           await A.restore(await A.validate(d,A.snapshot()));
         });
         const before=await page.evaluate(()=>JSON.stringify(SuiteWorkspaceAdapter.snapshot()));
         await page.locator('#suite-workspace-open').click(); await page.locator('[data-panel="tools"]').click();
-        const action={markiX:'trim-trailing',formiX:'fill-titles',cncfiX:'sort-items',mockiX:'snap-grid'}[app];
+        const action={markiX:'trim-trailing',formiX:'fill-titles',cncfiX:'sort-items',codeiX:'snap-grid'}[app];
         await page.locator('#sc-actions [data-action="'+action+'"]').click();
         await page.locator('#sw-review').waitFor({state:'visible'});
         assert.equal(await page.evaluate(()=>JSON.stringify(SuiteWorkspaceAdapter.snapshot())),before,'preview must not apply');

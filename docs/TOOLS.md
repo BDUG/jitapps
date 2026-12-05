@@ -14,19 +14,15 @@ This document summarizes the TLAL OS local-first application suite and the agent
 | `cncfiX` | Cloud native & architecture | CNCF landscape diagrams with YAML/SVG export and reviewed AI proposals |
 | `schematiX` | Schemas & knowledge | Schema derivation, ontology/knowledge-graph editing, and AI enrichment |
 | `mergiX` | Compare & merge | File/folder comparison, three-way merge hunks, and semantic AI comparisons |
-| `rstiX` | RST & requirements | Sphinx-Needs, RST documents, and dependency graph browsing/editing |
-| `mockiX` | Wireframing & UI mockups | Component-based wireframes, user flows, and AI chat refinement |
 | `shelliX` | AI shell | Workspace command execution, output inspection, and goal-oriented AI chat |
 | `colabriX` | Collaborative whiteboard | Sticky notes, diagrams, frames, and local master-led collaboration |
 | `designiX` | Graphic design | Multi-page posters, branded layouts, templates, and AI design assistance |
 | `photiX` | Image editing | Whole-image or selection-based AI-guided effects and adjustments |
 | `vidiX` | Video & motion | Video clip editing, layer animation, and GIF/SVG/video export |
-| `architeX` | Architecture | System design, port connections, and model validation |
 | `graphiX` | Vector graphics | Precision SVG artwork with shapes and layers |
 | `textiX` | Documents | Document formatting and editing (DOCX, HTML, Markdown, text) |
 | `sheetiX` | Spreadsheets | Data tables, formulas, and XLSX/CSV/TSV/JSON exchange |
 | `codeiX` | Code & agents | Project editing with coding-agent loop and change review |
-| `appiX` | App studio | Single-page app generation and editing |
 | `automatextiX` | Automation | Visual step-based workflow builder |
 | `reportiX` | Research & reports | Source research and cited visual report compilation |
 | `presentiX` | Presentations | Slide deck creation and PPTX/JSON exchange |
@@ -151,19 +147,15 @@ Each browser app exposes its native document structure via `SuiteAgentAdapter.sn
 | `cncfiX` | [cncfiX/model.js](file:///development/singlepageapps/cncfiX/model.js) | `{ format, version, name, categories: [{ id, name, color }], subcategories: [{ id, categoryId, name }], items: [{ id, name, categoryId, subcategoryId, maturity, oss?, homepage?, repo?, description?, notes? }], settings }` |
 | `schematiX` | [schematiX/ai-adapter.js](file:///development/singlepageapps/schematiX/ai-adapter.js) | `{ format: "schematix-project", version: 1, name, sources: [...], schemas: [...], ontology, nodes: [...], edges: [...] }` |
 | `mergiX` | [mergiX/ai-adapter.js](file:///development/singlepageapps/mergiX/ai-adapter.js) | `{ format: "mergix-...", version, name, mode, labels, sides, results }` with file entries `{ path, sourcePath?, kind: "text"\|"binary"\|"deleted", content?, data?, resolved?, accepted?, origin?, choices? }` |
-| `rstiX` | [rstiX/ai-adapter.js](file:///development/singlepageapps/rstiX/ai-adapter.js) | `{ format: "rstix-project", version: 1, name, files: [{ path, content, source? }], positions: { [needId]: { x, y } }, repositories?: [...] }` |
-| `mockiX` | [mockiX/model.js](file:///development/singlepageapps/mockiX/model.js) | `{ version: 1, name, style?, screens: [...], components?: [...], flows?: [...] }` (pixel coordinates per screen, no HTML/scripts/URLs) |
 | `shelliX` | [shelliX/app.js](file:///development/singlepageapps/shelliX/app.js) | Command-driven agent loop over relay session state (`environment: { commands, commandPolicy, cwd, timeout, shell, interactive }`), no document schema |
 | `colabriX` | [colabriX/model.js](file:///development/singlepageapps/colabriX/model.js) | `{ version: 1, id, name, background, ...collections (notes/cards/frames/connectors/comments), voting, timer }` |
 | `designiX` | [designiX/model.js](file:///development/singlepageapps/designiX/model.js) | `{ version: 1, name, width, height, pages: [...], assets: [...], brand }` |
 | `photiX` | [photiX/app.js](file:///development/singlepageapps/photiX/app.js) | `{ version: 1, name, width, height, image, operations: [...] }` |
 | `vidiX` | [vidiX/model.js](file:///development/singlepageapps/vidiX/model.js) | `{ name, width, height, fps, duration, background, clips: [...] }` |
-| `architeX` | [architex/ai-adapter.js](file:///development/singlepageapps/architex/ai-adapter.js), [architex/model.js](file:///development/singlepageapps/architex/model.js) | AI adapter: `{ metamodel: { name, components, dependencies }, instanceModel: { instances, connections }, ruleLibrary }`; workspace model: `{ version, name, components, dependencies, ... }` |
 | `graphiX` | [graphiX/ai-adapter.js](file:///development/singlepageapps/graphiX/ai-adapter.js) | `{ name, svg }` (static sanitized SVG document) |
 | `textiX` | [textiX/ai-adapter.js](file:///development/singlepageapps/textiX/ai-adapter.js) | `{ name, html, embeds? / embeddedReferences? }` (sanitized rich-text HTML body) |
 | `sheetiX` | [sheetiX/ai-adapter.js](file:///development/singlepageapps/sheetiX/ai-adapter.js) | `{ name, sheets: [{ id, name, rows, cols, cells: { [ref]: { value, formula?, style?, ... } } }] }` |
 | `codeiX` | [codeiX/app.js](file:///development/singlepageapps/codeiX/app.js) | `{ project: { files: [{ path, content, ... }], ... }, active, tabs: [...] }`; `apply_project` accepts `{ changes: [{ path, action: "write"\|"delete", content? }] }` |
-| `appiX` | [appiX/project.js](file:///development/singlepageapps/appiX/project.js), [appiX/designer-model.js](file:///development/singlepageapps/appiX/designer-model.js) | `{ name, brief, html, css, js, designer?: { version, state, nodes, flows } }` |
 | `automatextiX` | [automatextiX/engine.js](file:///development/singlepageapps/automatextiX/engine.js) | `{ version: 1, name, nodes: [{ id, type, name, x, y, config }], edges: [{ id, source, target, port: "out"\|"true"\|"false" }] }` |
 | `reportiX` | [reportiX/ai-adapter.js](file:///development/singlepageapps/reportiX/ai-adapter.js) | `{ report: { title, subtitle, executiveSummary, sections, visuals, limitations, conclusion } }` (plus snapshot context `{ query, researchQuestion, brief, sources, ... }`) |
 | `presentiX` | [presentiX/project.js](file:///development/singlepageapps/presentiX/project.js) | `{ name, width, height, slides: [...], appearanceImport? }` |

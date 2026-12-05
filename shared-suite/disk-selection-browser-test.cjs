@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
-const Zip=require('../architex/vendor/jszip.min.js');
+const Zip=require('../shared-suite/vendor/jszip.min.js');
 const {chromium}=require('playwright');
 (async()=>{
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});

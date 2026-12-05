@@ -5,7 +5,10 @@
 automatextiX is the suite's visual workflow editor and explicit, foreground
 workflow runner. It provides a Visio-style canvas for building directed acyclic
 graphs from configured task nodes. It is not a background scheduler or a hosted
-workflow service.
+workflow service. The canvas supports zoom, pan, fit, multi-selection and
+keyboard navigation; an interactive minimap shows graph structure and the
+current viewport, supports pointer recenter/drag and keyboard navigation, and
+updates after graph edits, resize and zoom.
 
 ## Task and configuration contract
 
@@ -70,16 +73,22 @@ workflow service.
   runtime. Enabling either write permission requires an explicit confirmation
   at Run time. Waiting, incomplete or failed sessions stop downstream nodes and
   retain a session receipt for inspection.
-- Agent-task timeout and user cancellation request cancellation of the durable
-  runtime session. The run receipt identifies the session and distinguishes a
-  task timeout from cancellation; dependent nodes do not execute.
+- Agent-task timeout and user cancellation send one bounded cancellation request
+  to the durable runtime session. The server changes only running sessions to
+  paused under the session lock; canceling an already completed or paused
+  session is a no-op. The browser does not wait more than 2.5 seconds for this
+  cleanup request, and a missing acknowledgement is reported as unconfirmed
+  while retaining the session ID for inspection. The run receipt identifies the
+  session and distinguishes a task timeout from cancellation; dependent nodes do
+  not execute.
 - Agent task prompts, selected skills and workspace observations may contain
   private data. The adapter permits HTTPS relay origins and localhost HTTP only;
   it rejects remote cleartext HTTP and relay URLs with credentials, paths,
   queries or fragments before creating an agent session.
 - Pinned skills resolve and validate before session creation. Any later setup,
-  model or tool failure stops a still-running durable session; it must not be
-  left running without an active workflow task.
+  model or tool failure sends the same bounded cancellation request to the
+  durable session. A cleanup timeout must not block workflow completion or be
+  presented as a confirmed stop.
 
 ## Runtime and performance invariants
 
@@ -120,6 +129,14 @@ workflow service.
   task stops dependent work and remains inspectable/exportable.
 - Canvas editing remains local-first and responsive for the supported graph
   limits; saving and recovery must preserve user-authored IDs and configuration.
+  The minimap resolves edge endpoints through one per-render node index so its
+  path generation is linear in graph nodes and edges, not repeated node scans.
+  Auto-layout validates its dimensions and assigns collision-free rows by
+  occupied horizontal intervals, avoiding graph-wide rescans as columns fill.
+  The previous successfully validated workflow remains recoverable through the
+  dedicated recovery export when a later localStorage write fails. Malformed raw
+  workflow data remains available through the malformed-save recovery export and
+  must not replace the last-known-good workflow slot.
   Pointer-driven canvas movement coalesces visual updates to at most one graph
   render per animation frame and flushes the latest pointer position before a
   drag is saved or canceled.
@@ -153,6 +170,13 @@ workflow service.
   `python3 scripts/verify_docker_watchdog.py --image <sha256-pinned-image>`; it kills
   the relay-side client and verifies the task container exits and is removed after
   its in-container deadline. Run it against each image proposed for release.
+- `AGENT_DOCKER_IMAGE=<sha256-pinned-image> node
+  automatextiX/agent-task-docker-integration-browser-test.cjs` exercises the full
+  Flow Agent-task route against the host-configured Docker isolation. It requires
+  Docker plus the local pinned image and verifies the non-root command receipt,
+  workspace readback, fresh verification after the generated file is observed,
+  and durable completed-session receipt. The test mocks the model response only;
+  the Flow Designer, relay, runtime, and container command execute for real.
 - User-facing documentation and `codingagentlib/apps.md` describe the actual
   node capabilities and execution requirements. `specs/APPS-STATUS-REPORT.md`
   records only observed qualification results.

@@ -82,7 +82,15 @@ pub struct Agent {
 impl Agent {
     pub fn new(workspace: impl AsRef<Path>, commands: &[&str]) -> Result<Self> {
         Ok(Self {
-            runtime: runtime::Runtime::new(workspace.as_ref(), commands)?,
+            runtime: runtime::Runtime::new(workspace.as_ref(), commands, false)?,
+            cancel: CancelHandle(Arc::new(AtomicBool::new(false))),
+        })
+    }
+    /// Keep session changes in this process only. Hosts must durably checkpoint
+    /// returned sessions in their own store before continuing the agent loop.
+    pub fn new_volatile_session_writes(workspace: impl AsRef<Path>, commands: &[&str]) -> Result<Self> {
+        Ok(Self {
+            runtime: runtime::Runtime::new(workspace.as_ref(), commands, true)?,
             cancel: CancelHandle(Arc::new(AtomicBool::new(false))),
         })
     }

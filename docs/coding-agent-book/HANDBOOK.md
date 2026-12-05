@@ -355,7 +355,7 @@ native `read_file`/`read_files` tools instead of treating a preview as a full fi
 For app hosts, run
 `CHROMIUM_PATH=/path/to/chromium node scripts/verify-app-readiness.cjs --report /tmp/app-readiness.json`
 with Playwright available through normal Node resolution or `NODE_PATH`. The
-runner checks shared capability access across all 25 apps and selected native
+runner checks shared capability access across all 22 apps and selected native
 review/recovery and import/export paths. Consult the
 [current evidence](../../specs/APPS-STATUS-REPORT.md) for actual commands and
 coverage; browser checks, editor-host checks, live model quality and external
@@ -373,6 +373,31 @@ private configuration directory, then launch the native editor with
 store; vector embeddings come from the caller. Startup and operator checks reject
 unrelated or incomplete SQLite schemas before accepting the file. The guide
 includes a runnable launch command, backup procedure and real-editor smoke test.
+
+## Shared workspace databases in RabbitHole
+
+In VS Code, run **RabbitHole: Configure Shared Database** and select Qdrant,
+Weaviate, OpenSearch or Elasticsearch. Use identical tenant and workspace IDs
+on installs that should collaborate. **RabbitHole: Migrate Local Data** previews
+and copies the supported local workspace, session, project-memory and
+Multiplexer state while retaining local files. An immutable journal records
+source fingerprints and per-partition progress; interrupted runs need explicit
+resume confirmation, and source drift is reported for review. The journal does
+not provide a distributed migration lock or atomic cutover. Native single-file `write_file`,
+`replace_text`, `apply_edits`, `delete_file`, `restore_file` and single-file
+`apply_patch` actions write and read back an immutable database revision before
+updating the local editor mirror. RabbitHole checkpoints sessions before model
+work and after completed tool actions, reusing committed event pages; a failed
+checkpoint pauses the run. Concurrent sibling revisions stop the local write
+and remain available for conflict resolution.
+
+This remains an implementation preview. Terminal and external CLI writes reach
+the local mirror before synchronization; CLI task worktrees pull before launch
+and watch during execution, aborting on a reported database sync failure. These
+paths can still leave local bytes after a failure. Multi-file patches are
+rejected for single-file transactions, and provider-version, backup/restore and
+multi-install concurrency qualification is incomplete. See the [VS Code guide](../../codingagentlib/vscode/README.md#shared-database-for-rabbithole-and-the-agent-multiplexer)
+and [storage spec](../../specs/REMOTE-WORKSPACE-STORE-SPEC.md).
 
 ## Evidence review and per-tool approvals
 

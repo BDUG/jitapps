@@ -161,6 +161,26 @@ See the [SuiteDB guide](../codingagentlib/DATABASE.md) for command schemas,
 SDKs, backups, limits and qualification. The service targets the trusted local
 suite; it does not provide remote tenant authentication or distributed storage.
 
+## trackiX connectors and evidence inbox
+
+`POST /api/trackers` connects trackiX issues with Jira, Linear, YouTrack,
+GitHub Issues, GitLab Issues, Plane, OpenProject, Redmine or Taiga. It requires
+the same loopback and same-origin `X-Architex-Request: 1` checks. Provider tokens
+are request-scoped and are not saved by the server; redirects are rejected and
+request/response sizes and outbound time are bounded. The route supports
+explicit create/update and additive import actions. Provider behavior has not
+been live-qualified against user instances.
+
+The VS Code Agent Multiplexer can send a content-reduced bundle to
+`POST /api/trackix-trails` after a modal confirmation. Same-origin loopback GET
+lists at most 20 pending bundles and DELETE acknowledges an imported or
+dismissed bundle. The server stores these in a mode-0600 private inbox beside
+its configuration and blocks static-file access to that directory. Records
+expire and total storage is bounded; prompts, source content and tool output
+are omitted from the bundle. trackiX polls only when served from a loopback
+origin and requires an explicit matching-issue review/import. JSON file
+export/import remains available without the server inbox.
+
 ### Local model management
 
 Open `http://127.0.0.1:8000/relay` and scroll to **Local model hosting**.
@@ -195,6 +215,8 @@ requests retain precedence. Chat requests use the currently saved routes, so rou
 changes apply to subsequent requests without an editor refresh step.
 Remote provider credentials remain in the existing relay settings, accessible at
 `/relay/`; the sidebar does not receive keys.
+
+The `/relay/` provider editor accepts optional extra request headers, one `Name: value` per line. This supports gateway credentials such as Cloudflare Access service tokens and a custom `User-Agent`. Values stay in the relay provider file, are not returned to the browser editor, and are redacted in opt-in provider traces. Transport-owned and hop-by-hop headers are rejected.
 
 The managed Lighter path accepts text only. Other local input architectures can
 use a separately running compatible service saved as a provider profile, with

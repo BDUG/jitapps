@@ -39,6 +39,14 @@ Run `cargo run --manifest-path codingagentlib/rust/Cargo.toml --example list -- 
 
 Tool calls have immutable IDs and a fingerprint of tool/arguments/checks. A completed repeated ID returns its saved observation. Reusing it with different arguments is rejected. Interrupted calls are retained as uncertain and are never automatically replayed: inspect actual files/output before choosing another action. On reopening, formerly running sessions are paused; resume explicitly. Completed sessions require a new run.
 
+Hosts that durably checkpoint every returned session can use
+`Agent::new_volatile_session_writes` to keep session mutations in process memory
+instead of writing `<workspace>/.codingagentlib-rust/sessions`. Existing session
+files are still loaded for migration and remain untouched. This mode loses
+uncheckpointed changes when the process exits, so it is only suitable when the
+host commits each checkpoint to a durable store and stops the loop on commit
+failure.
+
 ## Native capabilities
 
 | Area | Tools / behavior |

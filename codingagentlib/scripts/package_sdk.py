@@ -41,7 +41,7 @@ def build(output):
     path=output/'agent-extensions/extensions.js'
     path.write_text(path.read_text().replace("require('./core.js')","require('@tlal/agent-core')").replace("require('./contracts.js')","require('@tlal/agent-core').contracts"))
     javascript(output,'agent-memory',['graph-memory.js','graph-memory.d.ts','database.js','database.d.ts'],"module.exports={...require('./graph-memory.js'),...require('./database.js')};")
-    shutil.copy2(ROOT.parent/'architex/sphinx-rst.js',output/'agent-memory/sphinx-rst.js')
+    shutil.copy2(ROOT/'javascript/sphinx-rst.js',output/'agent-memory/sphinx-rst.js')
     (output/'agent-memory/index.d.ts').write_text("export * from './graph-memory';\nexport * from './database';\n")
     metadata=json.loads((output/'agent-memory/package.json').read_text());metadata['types']='index.d.ts';(output/'agent-memory/package.json').write_text(json.dumps(metadata,indent=2)+'\n')
     javascript(output,'agent-store-node',['node-store.js'],"module.exports=require('./node-store.js');")

@@ -1,12 +1,12 @@
 const assert=require('node:assert/strict'),{chromium}=require('playwright');
 (async()=>{
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
- try{for(const tool of ['textiX','architex','appiX']){
+ try{for(const tool of ['textiX','codeiX']){
   const page=await browser.newPage(),requests=[];let action='question',name='First proposal';
   await page.route('**/api/chat',async route=>{
    const messages=route.request().postDataJSON().messages,request=JSON.parse(messages.at(-1).content);requests.push({messages,request});
    let proposal=null;
-   if(action==='edit'){proposal=structuredClone(request.conversation.pendingProposal?.document||request.document);if(tool==='architex')proposal.metamodel.name=name;else proposal.name=name;}
+   if(action==='edit'){proposal=structuredClone(request.conversation.pendingProposal?.document||request.document);if(tool==='codeiX')proposal.metamodel.name=name;else proposal.name=name;}
    await route.fulfill({json:{text:JSON.stringify({requestId:request.requestId,documentDigest:request.documentDigest,answer:action==='question'?'A follow-up answer.':'Suggested changes.',summary:name,proposal})}});
   });
   await page.goto('http://localhost:8000/'+tool+'/');await page.locator('#sai-launch').click();
@@ -19,11 +19,11 @@ const assert=require('node:assert/strict'),{chromium}=require('playwright');
   action='question';await send('Explain your pending proposal');assert.equal(requests[2].request.conversation.pendingProposal.requestId,initialId);
   assert.equal(await page.locator('#sai-status').textContent(),'Complete');
   action='edit';name='Refined proposal';await send('Refine that proposal');
-  assert.equal(requests[3].request.conversation.pendingProposal.document[tool==='architex'?'metamodel':'name']?.name||requests[3].request.conversation.pendingProposal.document.name,'First proposal');
+  assert.equal(requests[3].request.conversation.pendingProposal.document[tool==='codeiX'?'metamodel':'name']?.name||requests[3].request.conversation.pendingProposal.document.name,'First proposal');
   assert.equal(await page.getByRole('button',{name:'Proposal superseded',exact:true}).count(),1);
   await page.getByRole('button',{name:'Review proposed edit',exact:true}).click();await page.locator('#sai-apply').click();await page.locator('#sai-review').waitFor({state:'hidden'});
   action='question';await send('What has actually changed?');const after=requests.at(-1).request;
-  assert.equal(tool==='architex'?after.document.metamodel.name:after.document.name,'Refined proposal');
+  assert.equal(tool==='codeiX'?after.document.metamodel.name:after.document.name,'Refined proposal');
   assert.equal(after.conversation.pendingProposal,null);assert.equal(after.conversation.proposals.at(-1).status,'applied');
   await page.locator('.sai-raw summary').click();await page.locator('#sai-undo').click();await send('Explain after undo');
   assert.equal(requests.at(-1).request.conversation.proposals.at(-1).status,'undone');

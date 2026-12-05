@@ -5,21 +5,14 @@
   const names = {
     schematiX: ["Document knowledge examples", "Example contract discovery"],
     mergiX: ["Release branch comparison", "Document change review"],
-    rstiX: ["Safety requirement trace", "Change request verification"],
-    mockiX: ["Service request portal", "Course onboarding"],
     colabriX: ["Product discovery workshop", "Team decision workshop"],
     designiX: ["Community event poster", "Product announcement"],
     photiX: ["Exhibition image caption", "Product photo label"],
     vidiX: ["Workshop opening title", "Product release teaser"],
-    architex: [
-      "Knowledge platform architecture",
-      "Service operations architecture",
-    ],
     graphiX: ["Event information card", "Process overview infographic"],
     textiX: ["Product requirements specification", "Research interview guide"],
     sheetiX: ["Risk register", "Content production planner"],
     codeiX: ["Accessible information page", "Project documentation site"],
-    appiX: ["Event registration screen", "Service feedback screen"],
     automatextiX: ["Order priority routing", "Support ticket triage"],
     reportiX: ["Technology evaluation brief", "Customer discovery report"],
     presentiX: ["Project kickoff deck", "Research findings deck"],
@@ -29,24 +22,6 @@
     shelliX: ["Workspace inventory", "Environment overview"],
   };
   const topics = {
-    architex: [
-      [
-        "Web portal",
-        "Knowledge API",
-        "Search service",
-        "Content store",
-        "Identity service",
-        "Audit service",
-      ],
-      [
-        "Service portal",
-        "Request API",
-        "Routing service",
-        "Operations store",
-        "Identity service",
-        "Notification service",
-      ],
-    ],
     mindiX: [
       [
         "Product discovery",
@@ -103,7 +78,6 @@
     const specific = {
       schematiX: ["Column knowledge sketch", "Stacked knowledge sketch", "Rearranges graph cards while preserving evidence and schemas."],
       mergiX: ["Side-by-side comparison", "Unified comparison", "Changes only the comparison layout; input bytes and merge decisions remain intact."],
-      rstiX: ["Layered dependency sketch", "Stacked dependency sketch", "Repositions need cards while preserving RST source and dependency options."],
       projectiX: [
         "Compact timeline",
         "Spacious timeline",
@@ -175,10 +149,6 @@
       };
     if (tool === "schematiX") d.nodes.forEach((n,i)=>{n.x=id==="warm"?60:40+(i%4)*260;n.y=id==="warm"?40+i*80:40+Math.floor(i/4)*100;});
     if (tool === "mergiX") d.view={...d.view,layout:id==="warm"?"unified":"side-by-side"};
-    if (tool === "rstiX") {
-      const ids=[...new Set(d.files.flatMap(f=>[...f.content.matchAll(/^\s+:id:\s*([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\s*$/gm)].map(m=>m[1])))];
-      d.positions=Object.fromEntries(ids.map((need,i)=>[need,{x:id==="warm"?80:50+(i%3)*300,y:id==="warm"?40+i*160:50+Math.floor(i/3)*170}]));
-    }
     if (tool === "textiX") {
       d.html =
         '<div style="color:' +
@@ -203,7 +173,7 @@
         }
       return d;
     }
-    if (tool === "codeiX" || tool === "appiX") {
+    if (tool === "codeiX") {
       const css =
         "\n/* Catalogue layout */\nbody{font-family:Arial,sans-serif;color:" +
         ink +
@@ -214,8 +184,7 @@
         "}button{background:" +
         accent +
         ";color:white;padding:.7rem 1rem;border:0;border-radius:.4rem}";
-      if (tool === "appiX") d.css = (d.css || "") + css;
-      else {
+      {
         const path = "catalogue-layout.css";
         if (d.files.some((f) => f.path === path))
           throw Error(
@@ -356,36 +325,23 @@
         ),
       );
     }
-    if (tool === "codeiX" || tool === "appiX") {
+    if (tool === "codeiX") {
       const html =
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
         name +
         "</title></head><body><main><h1>" +
         name +
         "</h1><p>[Describe the audience and purpose.]</p><section><h2>Overview</h2><p>[Add information.]</p></section><section><h2>Next steps</h2><p>[Add instructions and contact details.]</p></section></main></body></html>";
-      if (tool === "codeiX")
-        d.files = [
-          { path: "index.html", content: html },
-          {
-            path: "README.md",
-            content:
-              "# " +
-              name +
-              "\n\nEditable starter. Replace bracketed placeholders; verify accessibility before publishing.",
-          },
-        ];
-      else {
-        d.html =
-          "<main><h1>" +
-          name +
-          '</h1><p>[Instructions]</p><form><label>Your name<input name="name" autocomplete="name"></label><label>Your message<textarea name="message"></textarea></label><button type="button">Review details</button></form><p>Demonstration layout; submission is not connected.</p></main>';
-        d.js = "";
-        d.css =
-          "main{max-width:48rem;margin:auto;padding:2rem}label{display:block;margin:1rem 0}input,textarea{display:block;width:100%}";
-        d.brief =
-          name +
-          " with editable placeholders and no connected submission service.";
-      }
+      d.files = [
+        { path: "index.html", content: html },
+        {
+          path: "README.md",
+          content:
+            "# " +
+            name +
+            "\n\nEditable starter. Replace bracketed placeholders; verify accessibility before publishing.",
+        },
+      ];
     }
     if (tool === "graphiX")
       d.svg =
@@ -409,16 +365,6 @@
           )
           .join("") +
         "</svg>";
-    if (tool === "architex") {
-      delete d.name;
-      d.metamodel.name = name;
-      d.metamodel.components.forEach((c, i) => {
-        c.name = topics[tool][n][i % 6];
-        c.description =
-          "[Describe responsibilities, interfaces and constraints.]";
-      });
-      d.metamodel.dependencies.forEach((e) => (e.label = "Uses"));
-    }
     if (tool === "automatextiX") {
       d.nodes[0].config.data = n
         ? '[{"name":"Example ticket","amount":120}]'
@@ -482,28 +428,6 @@
         v.name = topics[tool][n][i % 7];
         v.notes = "[Owner, deliverable and acceptance criteria]";
         v.progress = 0;
-      });
-    }
-    if (tool === "mockiX") {
-      d.screens.forEach((s, i) => {
-        s.name = i ? "Request details" : name;
-        s.elements
-          .filter((e) =>
-            ["heading", "text", "button", "navbar", "table"].includes(e.type),
-          )
-          .forEach(
-            (e, j) =>
-              (e.text =
-                e.type === "button"
-                  ? "View details"
-                  : e.type === "table"
-                    ? "Item | Owner | Status\n[Item] | [Owner] | Draft"
-                    : e.type === "navbar"
-                      ? "Overview | Details | Help"
-                      : j === 0
-                        ? name
-                        : "[Add helpful instructions]"),
-          );
       });
     }
     if (tool === "colabriX") {

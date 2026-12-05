@@ -39,14 +39,14 @@ class CatalogTests(unittest.TestCase):
     def test_profile_cas_disable_and_reload(self):
         profile=self.catalog.profile('codeiX');profile['enabled']=False;self.catalog.save_profile('codeiX',profile)
         with self.assertRaises(ValueError):self.catalog.save_profile('codeiX',profile)
-        reloaded=Catalog(self.path,offline=True);self.assertFalse(reloaded.context('codeiX','test')['enabled']);self.assertTrue(reloaded.profile('architex')['enabled']);reloaded.close()
+        reloaded=Catalog(self.path,offline=True);self.assertFalse(reloaded.context('codeiX','test')['enabled']);self.assertTrue(reloaded.profile('codeiX')['enabled']);reloaded.close()
     def test_read_pinning_and_pagination(self):
-        id=self.catalog.profile('architex')['selected'][0];first=self.catalog.read(id,limit=30);second=self.catalog.read(id,first['nextOffset'],30,first['contentHash']);self.assertGreater(second['nextOffset'],first['nextOffset'])
+        id=self.catalog.profile('codeiX')['selected'][0];first=self.catalog.read(id,limit=30);second=self.catalog.read(id,first['nextOffset'],30,first['contentHash']);self.assertGreater(second['nextOffset'],first['nextOffset'])
         with self.assertRaises(ValueError):self.catalog.read(id,content_hash='stale')
     def test_relay_preserves_contract_and_isolates_data(self):
-        messages=[{'role':'system','content':'fixed schema'},{'role':'user','content':json.dumps({'task':'Fix the API','tool':'appiX','requestId':'keep'})}]
-        updated,context=augment(self.catalog,{},messages);self.assertEqual(updated[0],messages[0]);self.assertEqual(updated[-1],messages[-1]);self.assertIn('retrievedSkillContext',updated[-2]['content']);self.assertEqual(context['app'],'appiX');self.assertEqual(len(messages),2)
-        profile=self.catalog.profile('appiX');profile['enabled']=False;self.catalog.save_profile('appiX',profile);self.assertEqual(augment(self.catalog,{'app':'appiX'},messages)[0],messages)
+        messages=[{'role':'system','content':'fixed schema'},{'role':'user','content':json.dumps({'task':'Fix the API','tool':'codeiX','requestId':'keep'})}]
+        updated,context=augment(self.catalog,{},messages);self.assertEqual(updated[0],messages[0]);self.assertEqual(updated[-1],messages[-1]);self.assertIn('retrievedSkillContext',updated[-2]['content']);self.assertEqual(context['app'],'codeiX');self.assertEqual(len(messages),2)
+        profile=self.catalog.profile('codeiX');profile['enabled']=False;self.catalog.save_profile('codeiX',profile);self.assertEqual(augment(self.catalog,{'app':'codeiX'},messages)[0],messages)
     def test_directory_is_not_executable_skill(self):
         result=self.catalog.search('browser',kind='reference');self.assertTrue(result['items']);id=result['items'][0]['id']
         with self.assertRaises(ValueError):self.catalog.resolve(id)
@@ -71,14 +71,14 @@ class CatalogTests(unittest.TestCase):
         docs=records({'id':'linkly','url':'https://linkly.ai/skills/llms.txt'},{'llms.txt':'[Research](https://linkly.ai/skills/research.md)'},'test-revision')
         self.assertEqual(len(docs),2);self.assertTrue(all(d['kind']=='reference' for d in docs))
     def test_profile_history_restore_and_app_isolation(self):
-        one=self.catalog.save_profile('architex',self.catalog.profile('architex'))
-        two=self.catalog.save_profile('architex',{**one,'enabled':False})
-        page=self.catalog.history('architex',limit=1)
+        one=self.catalog.save_profile('codeiX',self.catalog.profile('codeiX'))
+        two=self.catalog.save_profile('codeiX',{**one,'enabled':False})
+        page=self.catalog.history('codeiX',limit=1)
         self.assertEqual(page['items'][0]['revision'],2);self.assertFalse(page['done'])
-        older=self.catalog.history('architex',cursor=page['nextCursor'])['items'][0]
-        restored=self.catalog.save_profile('architex',{**older,'revision':two['revision']})
+        older=self.catalog.history('codeiX',cursor=page['nextCursor'])['items'][0]
+        restored=self.catalog.save_profile('codeiX',{**older,'revision':two['revision']})
         self.assertEqual(restored['revision'],3);self.assertTrue(restored['enabled'])
-        self.assertEqual([x['revision'] for x in self.catalog.history('architex')['items']],[3,2,1])
+        self.assertEqual([x['revision'] for x in self.catalog.history('codeiX')['items']],[3,2,1])
         self.assertEqual(self.catalog.history('codeiX')['items'],[])
     def test_source_filter_and_targeted_refresh(self):
         self.assertTrue(all(x['source']=='addy' for x in self.catalog.search(source='addy')['items']))
@@ -93,7 +93,7 @@ class CatalogTests(unittest.TestCase):
         profile=self.catalog.profile('codeiX');id=profile['selected'][0];original=self.catalog.read(id)
         profile['overrides']={id:{'name':'Edited verification','description':'Reusable regression procedure','content':'# Verification\nVerify quasar pipelines with a regression test.'},'custom:quasar':{'name':'Quasar workflow','description':'Quasar review checklist','content':'# Quasar\nInspect quasar dependencies and verify results.'}}
         profile['selected'].append('custom:quasar');saved=self.catalog.save_profile('codeiX',profile)
-        edited=self.catalog.read(id,app='codeiX');self.assertEqual(edited['name'],'Edited verification');self.assertNotEqual(edited['contentHash'],original['contentHash']);self.assertEqual(self.catalog.read(id)['text'],original['text']);self.assertEqual(self.catalog.read(id,app='architex')['text'],original['text'])
+        edited=self.catalog.read(id,app='codeiX');self.assertEqual(edited['name'],'Edited verification');self.assertNotEqual(edited['contentHash'],original['contentHash']);self.assertEqual(self.catalog.read(id)['text'],original['text']);self.assertEqual(self.catalog.read(id,app='codeiX')['text'],original['text'])
         context=self.catalog.context('codeiX','quasar');self.assertTrue(any(d['id']=='custom:quasar' for d in context['skills']));self.assertTrue(any('Verify quasar' in d['excerpt'] for d in context['skills']))
         messages=[{'role':'system','content':'Keep the response schema'},{'role':'user','content':'Quasar workflow'}];updated,injected=augment(self.catalog,{'app':'codeiX'},messages);self.assertTrue(any(d['id']=='custom:quasar' for d in injected['skills']));self.assertIn('Inspect quasar',updated[-2]['content']);self.assertEqual(updated[-1],messages[-1])
         with self.assertRaises(ValueError):self.catalog.read(id,app='codeiX',content_hash=original['contentHash'])
@@ -126,7 +126,7 @@ class CatalogTests(unittest.TestCase):
         for url in ['http://github.com/x','https://localhost/x','https://github.com@127.0.0.1/x','https://github.com:123/x','file:///etc/passwd']:
             with self.assertRaises(ValueError):allowed_url(url)
         with self.assertRaises(ValueError):self.catalog.profile('unknown')
-        profile=self.catalog.profile('architex');profile['selected']=['not-real']
-        with self.assertRaises(ValueError):self.catalog.save_profile('architex',profile)
+        profile=self.catalog.profile('codeiX');profile['selected']=['not-real']
+        with self.assertRaises(ValueError):self.catalog.save_profile('codeiX',profile)
 
 if __name__=='__main__':unittest.main()

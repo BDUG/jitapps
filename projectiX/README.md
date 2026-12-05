@@ -4,7 +4,7 @@ An MS Project-style planning workspace in the agentic desktop suite. Build work 
 
 ## Start
 
-From the repository root, run `python3 server/server.py`, then open `/projectiX/` on that server (default port 8000). Keep `architex/vendor/`, `sketchiX/`, `presentiX/` and `shared-ai/` beside this folder: they supply vendored Excel/ZIP support, diagram exports and AI chat. Direct `projectiX/index.html` opening supports local editing/interchange; same-origin HTTP hosting is recommended for AI.
+From the repository root, run `python3 server/server.py`, then open `/projectiX/` on that server (default port 8000). Keep `shared-suite/vendor/`, `sketchiX/`, `presentiX/` and `shared-ai/` beside this folder: they supply vendored Excel/ZIP support, diagram exports and AI chat. Direct `projectiX/index.html` opening supports local editing/interchange; same-origin HTTP hosting is recommended for AI.
 
 ## Plan and edit
 

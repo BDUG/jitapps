@@ -4,7 +4,7 @@ A draw.io-style diagram and sketch workspace in the agentic desktop suite. Draw 
 
 ## Start
 
-From the repository root, run `python3 server/server.py`, then open `/sketchiX/` on that server (default port 8000). Keep `architex/vendor/`, `presentiX/` and `shared-ai/` alongside this folder: sketchiX reuses JSZip, the presentation package writer and shared AI chat. Direct `index.html` opening supports editing/interchange; same-origin HTTP hosting is simpler for AI.
+From the repository root, run `python3 server/server.py`, then open `/sketchiX/` on that server (default port 8000). Keep `shared-suite/vendor/`, `presentiX/` and `shared-ai/` alongside this folder: sketchiX reuses JSZip, the presentation package writer and shared AI chat. Direct `index.html` opening supports editing/interchange; same-origin HTTP hosting is simpler for AI.
 
 ## Draw and connect
 

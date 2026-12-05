@@ -161,6 +161,7 @@ impl Drop for InteractiveProcess {
 pub struct Runtime {
     pub root: PathBuf,
     pub state: PathBuf,
+    pub(crate) volatile_session_writes: bool,
     pub allowed: BTreeMap<String, PathBuf>,
     pub sessions: BTreeMap<String, Value>,
     pub(crate) processes: BTreeMap<String, InteractiveProcess>,
@@ -168,7 +169,7 @@ pub struct Runtime {
     _lock: File,
 }
 impl Runtime {
-    pub fn new(workspace: &Path, commands: &[&str]) -> Result<Self> {
+    pub fn new(workspace: &Path, commands: &[&str], volatile_session_writes: bool) -> Result<Self> {
         let root = workspace.canonicalize()?;
         if !root.is_dir() {
             return Err("Workspace must be an existing directory".into());
@@ -194,7 +195,9 @@ impl Runtime {
             {
                 return Err("Private state cannot contain symlinks".into());
             }
-            fs::create_dir_all(path)?;
+            if name != "sessions" || !volatile_session_writes {
+                fs::create_dir_all(path)?;
+            }
         }
         let lockpath = state.join("lock");
         if fs::symlink_metadata(&lockpath)
@@ -227,7 +230,13 @@ impl Runtime {
             }
         }
         let mut sessions = BTreeMap::new();
-        for entry in fs::read_dir(state.join("sessions"))? {
+        let session_directory = state.join("sessions");
+        let session_entries = match fs::read_dir(&session_directory) {
+            Ok(entries) => Some(entries),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && volatile_session_writes => None,
+            Err(error) => return Err(error.into()),
+        };
+        for entry in session_entries.into_iter().flatten() {
             let path = entry?.path();
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
                 continue;
@@ -263,6 +272,7 @@ impl Runtime {
         Ok(Self {
             root,
             state,
+            volatile_session_writes,
             allowed,
             sessions,
             processes: BTreeMap::new(),
@@ -304,10 +314,13 @@ impl Runtime {
     }
 
     pub fn health(&self) -> Value {
-        json!({"terminalRetryPolicy":crate::recovery::policy(),"projectKnowledge":{"features":["ontology","source-provenance","graph-neighborhoods","annotations","history","revision-guards","query-fallback-v1"],"automatic":true,"scope":"project","format":"codingagentlib/project-knowledge-v1","ontologyFormat":"codingagentlib/project-ontology-v1"},"enabled":true,"implementation":"native-rust","requiresPython":false,"workspace":self.root,"commands":self.allowed.keys().collect::<Vec<_>>(),"protocol":"suite-coding-agent/v1","tools":tools::names().iter().map(|n|json!({"name":n,"description":tools::description(n),"args":tools::schema(n),"parameters":tools::schema(n)})).collect::<Vec<_>>(),"commandIsolation":"host OS permissions; not sandboxed","sessionFormat":"codingagentlib-rust/session-v1"})
+        json!({"terminalRetryPolicy":crate::recovery::policy(),"projectKnowledge":{"features":["ontology","source-provenance","graph-neighborhoods","annotations","history","revision-guards","query-fallback-v1"],"automatic":true,"scope":"project","format":"codingagentlib/project-knowledge-v1","ontologyFormat":"codingagentlib/project-ontology-v1"},"enabled":true,"implementation":"native-rust","requiresPython":false,"workspace":self.root,"commands":self.allowed.keys().collect::<Vec<_>>(),"protocol":"suite-coding-agent/v1","tools":tools::names().iter().map(|n|json!({"name":n,"description":tools::description(n),"args":tools::schema(n),"parameters":tools::schema(n)})).collect::<Vec<_>>(),"commandIsolation":"host OS permissions; not sandboxed","sessionFormat":"codingagentlib-rust/session-v1","volatileSessionWrites":self.volatile_session_writes})
     }
     pub fn save(&self, id: &str) -> Result<()> {
         let value = self.sessions.get(id).ok_or("Unknown session")?;
+        if self.volatile_session_writes {
+            return Ok(());
+        }
         atomic(
             &self.state.join("sessions").join(format!("{id}.json")),
             value,
@@ -353,12 +366,53 @@ impl Runtime {
         let action = &response["action"];
         let tool = action["tool"].as_str().ok_or("Missing host tool name")?;
         let args = &action["args"];
+        let shared_file_tool = ["write_file", "replace_text", "apply_edits", "apply_patch", "delete_file", "restore_file", "write_script", "delete_script", "skill_save", "workflow_save", "tool_save"].contains(&tool);
+        let shared_command_tool = ["run_command", "run_script", "nodejs", "python3"].contains(&tool);
+        let max_args = if shared_file_tool { 7_500_000 } else { 8192 };
         if session["status"] != "running" || session["pending"].as_u64() != Some(step)
             || response["sessionId"] != id || response["status"] != "act"
             || response["plan"].as_str().is_none_or(|v| v.trim().is_empty())
-            || !["browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot"].contains(&tool)
-            || !args.is_object() || args.to_string().len() > 8192
+            || !["browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "write_file", "replace_text", "apply_edits", "apply_patch", "delete_file", "restore_file", "write_script", "delete_script", "skill_save", "workflow_save", "tool_save", "run_command", "run_script", "nodejs", "python3"].contains(&tool)
+            || !args.is_object() || args.to_string().len() > max_args
         { return Err("Invalid or stale host tool action".into()); }
+        if shared_file_tool && session["allowEdits"] != true {
+            return Err("Workspace edit permission is not enabled for this session".into());
+        }
+        if shared_command_tool {
+            if session["allowCommands"] != true { return Err("Command permission is not enabled for this session".into()); }
+            let command = if tool == "nodejs" || tool == "python3" {
+                let code = args.get("code").and_then(Value::as_str);
+                let script = args.get("path").and_then(Value::as_str);
+                if code.is_some() == script.is_some() || code.is_some_and(|value| value.trim().is_empty()) { return Err("Interpreter tool requires exactly one nonempty code or path value".into()); }
+                let candidates: &[&str] = if tool == "nodejs" { &["node", "nodejs"] } else { &["python3", "python"] };
+                candidates.iter().find(|candidate| self.allowed.contains_key(**candidate)).copied().ok_or("No approved interpreter is configured")?
+            } else { args["command"].as_str().ok_or("Command executable is required")? };
+            self.resolve_command(command)?;
+            if let Some(argv) = args.get("args") {
+                let values = argv.as_array().ok_or("Command args must be an array")?;
+                if values.len() > 100 || values.iter().any(|value| value.as_str().is_none_or(|text| text.len() > 20000 || text.contains('\0'))) { return Err("Use up to 100 literal text arguments without NUL".into()); }
+            }
+            let timeout = match args.get("timeout") { None => 30000, Some(value) => value.as_u64().ok_or("Command timeout must be an integer")? };
+            if !(1..=120000).contains(&timeout) { return Err("Command timeout must be 1–120000 milliseconds".into()); }
+            if let Some(cwd) = args.get("cwd") {
+                let raw = cwd.as_str().ok_or("Command cwd must be a relative workspace path")?;
+                let target = resolve(&self.root, raw)?;
+                if !target.is_dir() { return Err("Command cwd must be an existing directory".into()); }
+            }
+            if tool == "run_script" {
+                let relative = args["path"].as_str().ok_or("Managed script path is required")?;
+                let scripts = self.state.join(format!("{id}-scripts"));
+                let script = resolve(&scripts, relative)?;
+                let metadata = fs::symlink_metadata(&script).map_err(|_| "Managed script not found")?;
+                if metadata.file_type().is_symlink() || !metadata.is_file() { return Err("Managed script must be a regular file".into()); }
+            }
+            if (tool == "nodejs" || tool == "python3") && args.get("path").is_some() {
+                let relative = args["path"].as_str().ok_or("Interpreter script path must be text")?;
+                let script = resolve(&self.root, relative)?;
+                let metadata = fs::symlink_metadata(&script).map_err(|_| "Interpreter script not found")?;
+                if metadata.file_type().is_symlink() || !metadata.is_file() { return Err("Interpreter script must be a regular workspace file".into()); }
+            }
+        }
         if let Some(tasks) = response.get("tasks") { crate::planning::validate(tasks)?; }
         let empty_tasks = json!([]);
         let tasks = response.get("tasks").or_else(|| crate::planning::latest(&session["events"])).unwrap_or(&empty_tasks);
@@ -398,6 +452,10 @@ impl Runtime {
             json!({"id":call,"tool":tool,"ok":false,"error":error.chars().take(2000).collect::<String>()})
         };
         let saved = self.sessions.get_mut(id).ok_or("Unknown session")?;
+        if outcome["ok"] == true && ["write_file", "replace_text", "apply_edits", "apply_patch", "delete_file", "restore_file", "write_script", "delete_script", "skill_save", "workflow_save", "tool_save", "run_command", "run_script", "nodejs", "python3"].contains(&tool.as_str()) {
+            saved["edited"] = json!(true);
+            saved["verified"] = json!(false);
+        }
         saved["receipts"][call] = json!({"state":"complete","fingerprint":fingerprint,"observation":observation});
         saved["pending"] = Value::Null;
         let events = saved["events"].as_array_mut().ok_or("Invalid session events")?;
@@ -692,6 +750,30 @@ impl Runtime {
         let op = text(&data, "op")?;
         if op == "health" {
             return Ok(self.health());
+        }
+        if op == "import_session" {
+            let mut value = data.get("value").cloned().ok_or("Missing imported session")?;
+            let id = text(&value, "id")?.to_owned();
+            if id.len() != 32 || !id.chars().all(|c| c.is_ascii_hexdigit())
+                || value["format"] != "codingagentlib-rust/session-v1"
+                || !value["events"].is_array() || !value["receipts"].is_object()
+                || !value["manifest"].is_object() || !value["step"].is_u64()
+                || !value["allowEdits"].is_boolean() || !value["allowCommands"].is_boolean()
+                || serde_json::to_vec(&value)?.len() > 12_000_000
+            {
+                return Err("Imported session is malformed or exceeds its size limit".into());
+            }
+            if let Some(existing) = self.sessions.get(&id) {
+                if existing != &value { return Err("A different local session already uses this ID".into()); }
+                return Ok(existing.clone());
+            }
+            if value["status"] == "running" {
+                value["status"] = json!("paused");
+                value["pending"] = Value::Null;
+            }
+            self.sessions.insert(id.clone(), value);
+            self.save(&id)?;
+            return self.session(&id);
         }
         if op == "research_config" || op == "configure_research" {
             let incoming = data.get("config").or_else(|| data.get("researchConfig"));

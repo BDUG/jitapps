@@ -7,7 +7,7 @@ function safeId(value) {
   return value;
 }
 
-function terminalName(task) { return `Agent · ${safeId(task.id)} · ${Number.isSafeInteger(task.updatedAt) ? task.updatedAt : 0}`; }
+function terminalName(task) { return `Agent · ${safeId(task.id)} · ${task.cliRunId || (Number.isSafeInteger(task.updatedAt) ? task.updatedAt : 0)}`; }
 function matches(terminal, task, command) {
   const options = terminal.creationOptions || {};
   return options.name === terminalName(task) && options.cwd === command.cwd

@@ -24,7 +24,7 @@ class ProjectBridgeTests(unittest.TestCase):
         self.assertEqual(self.call('project_finish',callId='edit1',result=result),finished)
         self.assertEqual(self.call('tool_status',callId='edit1')['observation'],finished)
         with self.assertRaises(ValueError):self.call('project_begin',**{**action,'callId':'stale','args':{'expectedSnapshot':'x'}})
-        with self.assertRaises(ValueError):self.call('project_begin',**{**action,'callId':'other','currentTool':'appiX'})
+        with self.assertRaises(ValueError):self.call('project_begin',**{**action,'callId':'other','currentTool':'shelliX'})
         other=self.runtime.start({'goal':'read only','tool':'codeiX','allowEdits':False,'allowProjectContext':True,'allowProjectEdits':True})
         with self.assertRaises(PermissionError):self.runtime.dispatch({'op':'project_begin','session':other['id'],**action})
     def test_browser_edits_invalidate_prior_command_verification(self):

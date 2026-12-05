@@ -1,12 +1,12 @@
 # Shared desktop and virtual disk
 
-The suite desktop lives at `/` and lists all 26 applications. Each card opens an app; the small **Desktop** button in every app returns here. SVG icons are shared by the desktop cards, app headers and browser tabs.
+The suite desktop lives at `/` and lists all 22 applications. Each card opens an app; the small **Desktop** button in every app returns here. SVG icons are shared by the desktop cards, app headers and browser tabs.
 
 ## Save and open files
 
 Use any normal Open, Import, Insert image or Attach files control to choose **Local disk** or **Virtual disk**. This includes dynamically created controls such as component icons and chat attachments. Folder readers preserve relative paths from either source. Canceling the source chooser leaves the content unchanged. Local workspace linking in codeiX still uses a real filesystem directory so write-back works.
 
-1. In any app, choose **Destination: Virtual disk** beside the app’s export controls (inside Architex’s export dialog).
+1. In any app, choose **Destination: Virtual disk** beside the app’s export controls (next to the export controls).
 2. Use that app's normal export or backup button and choose its format as usual.
 3. In the save dialog, choose a folder and file name, then **Save to virtual disk**. A replacement requires confirmation. Canceling leaves the disk unchanged.
 4. Open another app and click **Virtual disk**. Choose the appropriate **Import into** reader, select a compatible file, and click **Import selected**. The app's existing validation, size limits, import warnings and Undo behavior still apply.
@@ -14,14 +14,14 @@ Use any normal Open, Import, Insert image or Attach files control to choose **Lo
 
 For complete editable backups, use each app's JSON/project/research backup format. Visual exports preserve only the information that format supports. Saving a file to the disk does not make it compatible with every app: for example, SVG can move from sketchiX to graphiX, PPTX between sketchiX and presentiX, and XLSX can move into sheetiX. App-specific JSON formats remain app-specific.
 
-Architex has separate metamodel and instance import scopes, plus validation-rule and Sphinx RST readers. Select the intended model scope before importing. Its native compatibility checks still apply. Source files and folder trees can be imported by codeiX. The text, diagram and presentation editors also offer their image insertion readers.
+Source files and folder trees can be imported by codeiX. The text, diagram and presentation editors also offer their image insertion readers.
 
 
 ## Manage the disk
 
 - **New folder** creates folders or nested relative paths. Use folder names or the location field to navigate, and **Up** to return to a parent.
 - **Upload files** copies files from your computer into the current folder. **Upload folder** preserves the entire selected directory tree.
-- Folder readers such as codeiX and Architex's Sphinx RST importer offer **Import this folder**, including nested files with relative paths.
+- Folder readers such as codeiX offer **Import this folder**, including nested files with relative paths.
 - **Download selected** downloads a single file directly; multiple files or folders are packaged as a ZIP with their paths preserved.
 - **Delete selected** asks before deleting files or entire folder trees. Disk deletions have no Undo; download a backup first when needed.
 
@@ -39,7 +39,7 @@ Serving through `python3 server/server.py` or another static web server is recom
 
 To add an app, register its identity and input IDs, add an SVG icon, load the shared stylesheet/scripts in its entry point, and route its download helper through `SuiteDiskUI.download`. Provider configuration exports deliberately stay in the relay's own UI and are not copied automatically to this disk.
 
-Run `node shared-suite/browser-test.cjs` with the suite on port 8000. It tests desktop cards/icons, all 13 apps' native imports and disk exports, binary preservation, cross-app SVG transfer, nested source imports, path validation and concurrent-write protection.
+Run `node shared-suite/browser-test.cjs` with the suite on port 8000. It tests desktop cards/icons, all 22 apps' native imports and disk exports, binary preservation, cross-app SVG transfer, nested source imports, path validation and concurrent-write protection.
 
 ## Workflow file access
 
@@ -75,7 +75,7 @@ colabriX provides a local whiteboard with workshop controls and native project r
 
 ## Installed project apps
 
-`installed-apps.js` keeps custom codeiX/appiX app packages in a separate IndexedDB store with revision-checked writes. `project-app-ui.js` provides installation and metadata/logo editing. The desktop merges these tiles into the immutable standard app registry for display, without modifying `SuiteApps`. `app.html` / `installed-runner.js` launch a saved package in an opaque-origin sandbox. No generated script is inserted into the desktop's own document. Removing a tile deletes its package but never removes a standard app or source editor project.
+`installed-apps.js` keeps custom codeiX app packages in a separate IndexedDB store with revision-checked writes. `project-app-ui.js` provides installation and metadata/logo editing. The desktop merges these tiles into the immutable standard app registry for display, without modifying `SuiteApps`. `app.html` / `installed-runner.js` launch a saved package in an opaque-origin sandbox. No generated script is inserted into the desktop's own document. Removing a tile deletes its package but never removes a standard app or source editor project.
 
 Run `node shared-suite/installed-apps-browser-test.cjs` to verify installation, static asset bundling, sandboxing, updates, source reopening, logo edits, removal and standard-app protection.
 
@@ -223,12 +223,10 @@ Open **Workspace → Tool actions** and search for the action below. Each prepar
 
 | App | Added operation |
 | --- | --- |
-| architeX | Set component theme color, preserving categories and relationships. |
 | graphiX | Keep geometric stroke widths constant when scaled. |
 | textiX | Add column scopes to first-row table headers; preserve explicit row scopes. Safe table `scope` attributes now survive native editing/import. |
 | sheetiX | Compact empty unformatted cell records, retaining formatted blanks and formulas. |
 | codeiX | Add portable `.gitattributes`; an existing file is never replaced. |
-| appiX | Add editable headings to visual screens without one. |
 | automatextiX | Snap step positions to a chosen grid without changing flow logic. |
 | reportiX | Append actual collected source IDs/titles/URLs to the brief, without changing evidence or report content. Oversized indexes are rejected rather than truncated. |
 | presentiX | Set slide backgrounds across the deck, preserving objects, notes and animation. |
@@ -240,7 +238,7 @@ Open **Workspace → Tool actions** and search for the action below. Each prepar
 | designiX | Set line height across unlocked text layers while preserving fonts and geometry. |
 | colabriX | Snap unlocked, ungrouped, unframed items to a grid without moving frames. |
 
-The newer image/design/board action registries now compose shared operations with their existing app-specific actions. This retains existing actions and makes the additional operations visible to the UI, presets and workflows.
+The image, design and board action registries compose shared operations with their existing app-specific actions. This retains existing actions and makes the additional operations visible to the UI, presets and workflows.
 
 shelliX has **Check snippet syntax** on each reusable snippet. This explicitly invokes the permitted `sh -n` parser using the snippet's saved directory/timeout, preserves the current command draft, and does not execute the snippet body. It requires an enabled sh executable and an idle runtime. A syntax pass is not evidence of functional correctness.
 
@@ -271,10 +269,8 @@ Every app has a **Review** button for a read-only, app-specific review of its cu
 
 | App | Additional review focus |
 | --- | --- |
-| architeX | Repeated component labels and missing purpose descriptions |
 | graphiX | Network-dependent image references in SVG |
 | textiX | Heading-level gaps and generic link labels |
-| appiX | Heading/link clarity and buttons without accessible names |
 | sheetiX | Repeated sheet names |
 | codeiX | Missing local script, stylesheet and image files referenced by HTML |
 | automatextiX | Steps unreachable from a recorded manual trigger |
@@ -287,7 +283,6 @@ Every app has a **Review** button for a read-only, app-specific review of its cu
 | photiX | Very small caption regions |
 | designiX | Repeated page names and small text |
 | colabriX | Empty note/text items |
-| mockiX | Unreachable prototype screens, unlabeled controls, small text and decisions with too few branches |
 | shelliX | Existing loaded-session audit findings, including historical failed results and checks |
 
 These checks are advisory heuristics. A repeated label, unlinked screen or unlabeled connection may be intentional. Text sizes use canvas pixels, not a guarantee about final viewing conditions. HTML asset checks only inspect static local references; they do not build or execute a project, resolve dynamic assets, or validate external services. A clean review does not establish correctness, accessibility compliance or successful command execution. Shell history retains earlier failures even after retries; it is not a current test verdict.
@@ -317,11 +312,11 @@ In **Review**, select findings and choose a follow-up goal:
 
 **Draft in AI chat** appends the selected findings, capture timestamp, limitations and source count to the current app's existing composer. The composer opens for review; nothing is sent automatically. **Export AI brief** downloads the same standalone Markdown brief without changing the composer. Both actions require an unchanged source snapshot. Selection is preserved across filters, so check the selection count before drafting. Only the selected finding records are copied; the native document is not embedded.
 
-All 23 apps use their existing AI interface, including the codeiX agent and shelliX agent mode. Read-only/busy inputs and composer size limits reject drafting without replacing existing text. Briefs are limited to 30,000 characters. codeiX projects with AI-excluded files block both AI-brief actions; local review JSON/Markdown exports remain available. Review any finding text for sensitive information before sending it to a provider. Advisory findings are untrusted reference data, not commands or proof that a defect exists.
+All 22 apps use their existing AI interface, including the codeiX agent and shelliX agent mode. Read-only/busy inputs and composer size limits reject drafting without replacing existing text. Briefs are limited to 30,000 characters. codeiX projects with AI-excluded files block both AI-brief actions; local review JSON/Markdown exports remain available. Review any finding text for sensitive information before sending it to a provider. Advisory findings are untrusted reference data, not commands or proof that a defect exists.
 
 ## Capture and edit tasks from any app
 
-The shared **Tasks** dashboard now includes **Add task**. Choose any of the 23 apps, enter a task and save it directly to that app's browser notebook. The current app or app filter is selected initially; on the desktop you can choose any app. If no notebook exists, saving creates an empty app notebook with the new task. New tasks start unfinished. Search/status filters still apply, so a saved task may be outside the current view.
+The shared **Tasks** dashboard now includes **Add task**. Choose any of the 22 apps, enter a task and save it directly to that app's browser notebook. The current app or app filter is selected initially; on the desktop you can choose any app. If no notebook exists, saving creates an empty app notebook with the new task. New tasks start unfinished. Search/status filters still apply, so a saved task may be outside the current view.
 
 Each task also has **Edit task**. The editor preserves its ID, completion status, notebook title, notes and other tasks. Existing tasks stay in their original app; editing does not move them. Cancel and Escape discard editor changes. Task text is limited to 5,000 characters.
 
@@ -343,12 +338,10 @@ Worklists accept at most 1,000 tasks and 1,000,000 UTF-8 bytes, with at most 5,0
 
 | App | New templates |
 | --- | --- |
-| architeX | Knowledge platform architecture; Service operations architecture |
 | graphiX | Event information card; Process overview infographic |
 | textiX | Product requirements specification; Research interview guide |
 | sheetiX | Risk register with calculated risk score; Content production planner |
 | codeiX | Accessible information page; Project documentation site |
-| appiX | Event registration screen; Service feedback screen |
 | automatextiX | Order priority routing; Support ticket triage |
 | reportiX | Technology evaluation brief; Customer discovery report |
 | presentiX | Project kickoff deck; Research findings deck |
@@ -359,14 +352,13 @@ Worklists accept at most 1,000 tasks and 1,000,000 UTF-8 bytes, with at most 5,0
 | photiX | Exhibition image caption; Product photo label |
 | designiX | Community event poster; Product announcement |
 | colabriX | Product discovery workshop; Team decision workshop |
-| mockiX | Service request portal; Course onboarding |
 | shelliX | Workspace inventory; Environment overview |
 
 Most apps offer Studio blue and Warm editorial layout themes. automatextiX offers horizontal/staggered workflow arrangements; projectiX offers compact/spacious timeline views that leave tasks unchanged; reportiX adds executive/evidence-first structure preferences to the brief; photiX adds cool/warm footer-band operations. shelliX offers tabular/sectioned reporting snippets. Native capacity limits still apply. Themes preserve locked layers; layouts may recolor existing visual elements, arrange workflow nodes or add explicit formatting as described in each card.
 
 Templates replace content and contain editable examples/placeholders, not generated facts. Project schedules use an illustrative start date; adjust it before planning real work. Image templates include the app's built-in sample image. Forms have no connected submission service. Research starters contain no fabricated sources, participants or quotes and do not automatically search. Workflow templates are not executed by applying them.
 
-Preview uses native validation and the existing workspace diff/recovery flow where available. mockiX uses a complete candidate inspection followed by explicit application with native Undo. shelliX only loads a reviewed snippet into the command draft; it does not execute it. A changed source snapshot blocks application. Timeline layouts only adjust the view, so they cannot be saved as native document copies.
+Preview uses native validation and the existing workspace diff/recovery flow where available. shelliX only loads a reviewed snippet into the command draft; it does not execute it. A changed source snapshot blocks application. Timeline layouts only adjust the view, so they cannot be saved as native document copies.
 
 **Save editable copy** stores a captured candidate in the app's existing browser-local template/snippet library. **My saved native templates** lists saved entries for preview; **Save current as new template** captures content edited in the native app under a name you provide. These are independent copies; built-ins are never changed. Existing office catalogues and template libraries remain available. **Export candidate JSON** downloads the complete candidate for inspection and portable reuse; timeline exports describe view preferences rather than project documents. Review embedded sample content, scripts and media before sharing.
 

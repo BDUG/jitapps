@@ -8,10 +8,10 @@ const DEFAULT_RELAY_ENDPOINT = 'http://127.0.0.1:8000/api/chat';
 function choices(base = {}) {
   const current = base.transport === 'relay' ? 'Relay' : base.transport === 'web' ? 'Web provider' : 'OpenAI-compatible';
   const out = [
-    { id: 'default', label: `Default · ${current}${base.model ? ' · ' + base.model : ''}`, description: 'Use the configured primary provider' },
-    { id: 'openai', label: `OpenAI-compatible${base.transport === 'openai' && base.model ? ' · ' + base.model : ''}`, description: 'Use the configured OpenAI-compatible endpoint, or api.openai.com' },
-    { id: 'relay', label: 'Suite relay', description: 'Use the configured relay, or localhost:8000' },
-    ...WebModels.providers.map((provider) => ({ id: 'web:' + provider.id, label: provider.name + ' · Web', description: 'Visible browser session · no API key' })),
+    { id: 'default', label: `Default · ${current}${base.model ? ' · ' + base.model : ''}`, description: 'Use the configured primary provider', models: models('default', base) },
+    { id: 'openai', label: `OpenAI-compatible${base.transport === 'openai' && base.model ? ' · ' + base.model : ''}`, description: 'Use the configured OpenAI-compatible endpoint, or api.openai.com', models: models('openai', base) },
+    { id: 'relay', label: 'Suite relay', description: 'Use the configured relay, or localhost:8000', models: models('relay', base) },
+    ...WebModels.providers.map((provider) => ({ id: 'web:' + provider.id, label: provider.name + ' · Web', description: 'Visible browser session · no API key', models: [provider.id] })),
   ];
   return out;
 }
@@ -33,9 +33,17 @@ function resolve(id, base = {}) {
   return { transport: 'web', endpoint: provider.url, model: provider.id, inputModalities: ['text'], webProviderId: provider.id };
 }
 
+function models(id, base = {}) {
+  if (id === 'default') return base.transport === 'web' ? [] : (base.model ? [base.model] : []);
+  if (id === 'openai') return base.transport === 'openai' && base.model ? [base.model] : [];
+  if (id === 'relay') return base.transport === 'relay' && base.model ? [base.model] : [];
+  if (id.startsWith('web:')) return [WebModels.provider(id.slice(4)).id];
+  return [];
+}
+
 function describe(id, base = {}) {
   const found = choices(base).find((choice) => choice.id === id);
   return found?.label || choices(base)[0].label;
 }
 
-module.exports = { DEFAULT_OPENAI_ENDPOINT, DEFAULT_RELAY_ENDPOINT, choices, resolve, describe };
+module.exports = { DEFAULT_OPENAI_ENDPOINT, DEFAULT_RELAY_ENDPOINT, choices, resolve, models, describe };

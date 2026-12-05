@@ -12,6 +12,8 @@ and reactivated without deleting credentials or endpoint settings. Disabled prof
 remain visible in saved route configuration but cannot be selected for inference;
 disabling the default requires selecting another enabled default first. Unset entries inherit the
 default. Existing explicit provider/purpose settings remain supported.
+Remote profiles may also carry up to 20 validated custom request headers for API gateway credentials. Header names and values are validated, transport-owned headers are refused, values are hidden from the relay settings UI after save, and omission retains credentials only for an unchanged provider destination. Opt-in traces redact credential-like header names. The VS Code extension supports the same direct/relay request headers through `codingagent.headers` and per-role overrides; extension values remain plaintext settings.
+
 The provider list includes a `Lighter local hosting` profile. Selecting it opens
 the pinned model catalogue, local process lifecycle controls and inference route
 settings in the profile editor. These controls are not rendered as a second

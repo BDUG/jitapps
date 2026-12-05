@@ -42,6 +42,14 @@ Complete SDK & Architecture Reference: [Coding Agent & SDK Handbook](HANDBOOK.md
 | Integrate through a subprocess | JSON-lines worker | Python runtime behind stdin/stdout |
 | Work inside VS Code | Standalone extension | Native Rust runtime |
 
+RabbitHole can also opt into a shared workspace database for Qdrant, Weaviate,
+OpenSearch or Elasticsearch. It migrates local workspace state and shares
+Multiplexer tasks across installs. Native single-file edits commit immutable
+database revisions before updating VS Code's local editor mirror. Terminal,
+external CLI and multi-file patch operations are not yet database-first; see the
+[extension guide](../../codingagentlib/vscode/README.md#shared-database-for-rabbithole-and-the-agent-multiplexer)
+for the current boundary.
+
 The coding request uses `suite-coding-agent/v1`. The generic SDK uses
 `codingagentlib/sdk-v1`. The worker envelope uses `codingagentlib/1`. These are
 three different contracts; do not pass one envelope where another is expected.

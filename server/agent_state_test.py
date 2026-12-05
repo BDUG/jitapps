@@ -24,7 +24,7 @@ class DurableAgentTests(unittest.TestCase):
         self.tool(runtime,session,'write_file',{'path':'source.txt','content':'changed','expectedHash':runtime.manifest()['source.txt']['hash']},'edit')
         job=self.tool(runtime,session,'run_script',{'command':sys.executable,'path':'nested/check.py','cwd':str(self.workspace)},'run')
         begin=runtime.dispatch({'op':'context_begin','session':session})
-        text=json.dumps({'tool':'rstiX','project':{'files':[{'path':'docs/a.rst','content':'evidence'}]}})
+        text=json.dumps({'tool':'markiX','project':{'files':[{'path':'docs/a.rst','content':'evidence'}]}})
         runtime.dispatch({'op':'context_chunk','session':session,'upload':begin['upload'],'offset':0,'text':text})
         snapshot=runtime.dispatch({'op':'context_commit','session':session,'upload':begin['upload'],'bytes':len(text.encode())})
         runtime.close()

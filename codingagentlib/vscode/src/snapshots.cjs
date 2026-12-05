@@ -41,11 +41,12 @@ async function createSnapshot(workspaceRoot,{label='Snapshot',sessionId=''}={}){
  const rels=await collectFiles(workspaceRoot),files=[];
  for(const rel of rels){
   const src=path.join(workspaceRoot,rel),bytes=await fs.readFile(src);
+  const stat=await fs.stat(src);
   const sha256=crypto.createHash('sha256').update(bytes).digest('hex');
   const dest=path.join(filesDir,rel);
   await fs.mkdir(path.dirname(dest),{recursive:true});
   await fs.writeFile(dest,bytes);
-  files.push({path:rel,sha256,size:bytes.length});
+  files.push({path:rel,sha256,size:bytes.length,mode:stat.mode&0o777});
  }
  const manifest={id,label:String(label||'Snapshot').slice(0,120),sessionId:String(sessionId||''),createdAt:new Date().toISOString(),fileCount:files.length,files};
  await fs.writeFile(path.join(dir,'manifest.json'),JSON.stringify(manifest,null,2),'utf8');
@@ -69,26 +70,33 @@ async function listSnapshots(workspaceRoot){
  return items;
 }
 
-async function restoreSnapshot(workspaceRoot,id){
+async function readSnapshot(workspaceRoot,id){
  const validId=safeId(id),dir=path.join(snapshotsRoot(workspaceRoot),validId),filesDir=path.join(dir,'files');
  const manifest=JSON.parse(await fs.readFile(path.join(dir,'manifest.json'),'utf8'));
  if(!Array.isArray(manifest?.files))throw Error('Corrupt snapshot manifest');
- const expected=new Set(manifest.files.map(f=>f.path));
- // Verify all snapshot blobs before mutating the workspace.
- const payloads=[];
+ const expected=new Set(),payloads=[];let totalBytes=0;
  for(const f of manifest.files){
-  const dest=safeRelative(workspaceRoot,f.path),src=safeRelative(filesDir,f.path);
+  safeRelative(workspaceRoot,f.path);if(expected.has(f.path))throw Error('Duplicate path in snapshot manifest');expected.add(f.path);
+  if(!Number.isSafeInteger(f.size)||f.size<0||f.size>MAX_FILE_BYTES||!Number.isInteger(f.mode??0o600)||(f.mode??0o600)<0||(f.mode??0o600)>0o777||!/^[a-f0-9]{64}$/.test(f.sha256||''))throw Error('Invalid snapshot file metadata for '+f.path);
+  const src=safeRelative(filesDir,f.path);
   const bytes=await fs.readFile(src);
   if(crypto.createHash('sha256').update(bytes).digest('hex')!==f.sha256)throw Error('Snapshot integrity check failed for '+f.path);
-  payloads.push({dest,bytes});
+  if(bytes.length!==f.size)throw Error('Snapshot length check failed for '+f.path);
+  totalBytes+=bytes.length;payloads.push({path:f.path,bytes,mode:f.mode??0o600,sha256:f.sha256});
  }
+ return {manifest,payloads,paths:expected,totalBytes};
+}
+
+async function restoreSnapshot(workspaceRoot,id){
+ const {manifest,payloads,paths:expected}=await readSnapshot(workspaceRoot,id);
  const current=await collectFiles(workspaceRoot);
  for(const rel of current){
   if(!expected.has(rel))await fs.rm(safeRelative(workspaceRoot,rel),{force:true});
  }
- for(const {dest,bytes}of payloads){
+ for(const {path:rel,bytes,mode}of payloads){
+  const dest=safeRelative(workspaceRoot,rel);
   await fs.mkdir(path.dirname(dest),{recursive:true});
-  await fs.writeFile(dest,bytes);
+  await fs.writeFile(dest,bytes,{mode});await fs.chmod(dest,mode);
  }
  return manifest;
 }
@@ -98,4 +106,4 @@ async function deleteSnapshot(workspaceRoot,id){
  await fs.rm(path.join(snapshotsRoot(workspaceRoot),validId),{recursive:true,force:true});
 }
 
-module.exports={createSnapshot,listSnapshots,restoreSnapshot,deleteSnapshot};
+module.exports={createSnapshot,listSnapshots,listWorkspaceFiles:root=>collectFiles(root),readSnapshot,restoreSnapshot,deleteSnapshot};

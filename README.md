@@ -8,9 +8,9 @@ A local-first coding-agent platform and app suite. This repository brings togeth
 
 1. **[RabbitHole VS Code Extension (`codingagentlib/vscode/`)](#vscode-extension--rabbithole)** — A standalone native coding agent for VS Code powered by a bundled Rust worker (`codingagent-worker`), requiring neither Python nor an external server.
 2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Feature-parity **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents with guarded workspace execution, layered memory, research/RAG pipelines, and MCP/A2A/OTel interoperability.
-3. **[25 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-25-local-first-apps)** — Twenty-five local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
+3. **[22 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-22-local-first-apps)** — Twenty-two local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
 
-[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-25-local-first-apps) · [Build & Verify](#build-and-verification) · [SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Specs](specs/README.md)
+[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-22-local-first-apps) · [Build & Verify](#build-and-verification) · [SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Specs](specs/README.md)
 
 ## Repository map
 
@@ -19,7 +19,7 @@ A local-first coding-agent platform and app suite. This repository brings togeth
 | `codingagentlib/` | Python, JavaScript/TypeScript and Rust SDKs, CLI, examples and RabbitHole VS Code extension. |
 | `shared-suite/`, `shared-ai/`, `shared-agent/` | Shared browser app shell, AI interfaces and coding-agent UI/integration. |
 | `server/` | Local Python server and relay used by the browser suite and optional integrations. |
-| `*iX/` app directories | The 25 standalone suite applications. Each app has its own README. |
+| `*iX/` app directories | The 22 standalone suite applications. Each app has its own README. |
 | `desktop-tauri/` | Optional Tauri 2 shell and packaged server sidecar. |
 | `docs/`, `specs/` | Build/configuration guides, SDK handbook, specifications and observed status reports. |
 
@@ -129,15 +129,15 @@ All three SDKs and the VS Code extension include an isolated **Research Module**
 
 ---
 
-## Exemplary Implementations · The 25 Local-First Apps
+## Exemplary Implementations · The 22 Local-First Apps
 
-This repository also ships **25 local-first single-page apps (`TLAL OS`)** as exemplary end-to-end applications built around the Coding Agent SDK, shared AI chat (`shared-ai/`), shared workspace/virtual disk (`shared-suite/`), and the local Python relay (`server/`).
+This repository also ships **22 local-first single-page apps (`TLAL OS`)** as exemplary end-to-end applications built around the Coding Agent SDK, shared AI chat (`shared-ai/`), shared workspace/virtual disk (`shared-suite/`), and the local Python relay (`server/`).
 
 ### Get Started with the Exemplary Suite
 
 ```sh
-git clone https://github.com/BDUG/singlepageapps.git
-cd singlepageapps
+git clone https://github.com/BDUG/jitapps.git
+cd jitapps
 python3 server/server.py
 ```
 
@@ -154,11 +154,8 @@ configuration and operation details.
 | **[shelliX](shelliX/README.md)** | [/shelliX/](shelliX/) | Goal-driven AI shell with allowlisted server commands, retained stdout/stderr, history search, and saved sessions. |
 | **[automatextiX](automatextiX/README.md)** | [/automatextiX/](automatextiX/) | Visual workflow canvas connecting transforms, AI calls, durable bounded Coding Agent tasks, virtual-disk files, web requests, and allowed local commands. |
 | **[reportiX](reportiX/README.md)** | [/reportiX/](reportiX/) | Source discovery, public-page crawling, source libraries, cited comparison reports, and SVG charts. |
-| **[appiX](appiX/README.md)** | [/appiX/](appiX/) | Generate SPAs, design screens and logic, preview safely, and export standalone apps or a Rust Cargo project. |
-| **[architeX](architex/README.md)** | [/architex/](architex/) | Metamodels, instance graphs, nested components, directional ports, validation, and draw.io/SVG/Mermaid/PlantUML/XLSX/RST interchange. |
 | **[schematiX](schematiX/README.md)** | [/schematiX/](schematiX/) | Derive schemas from examples, edit ontologies and knowledge graphs, and exchange JSON-LD, Turtle, SVG, and mind maps. |
 | **[mergiX](mergiX/README.md)** | [/mergiX/](mergiX/) | Compare text/binary files and folders, review line hunks, three-way merge, and semantic AI merge proposals. |
-| **[rstiX](rstiX/README.md)** | [/rstiX/](rstiX/) | Browse/edit Sphinx-Needs and RST files, sketch dependency graphs, and import pinned GitHub repositories. |
 | **[cncfiX](cncfiX/README.md)** | [/cncfiX/](cncfiX/) | CNCF landscape diagram builder with categories, maturity levels, catalog, and SVG/PNG/YAML/JSON export. |
 | **[markiX](markiX/README.md)** | [/markiX/](markiX/) | Visual and source editing for Markdown and reStructuredText with outline, templates, and MD/RST/HTML export. |
 | **[formiX](formiX/README.md)** | [/formiX/](formiX/) | Formula notebooks with live LaTeX previews, templates, symbols, and SVG/LaTeX/JSON export. |
@@ -173,7 +170,8 @@ configuration and operation details.
 | **[presentiX](presentiX/README.md)** | [/presentiX/](presentiX/) | Slide decks with speaker notes, presentation mode, and PPTX interchange. |
 | **[sheetiX](sheetiX/README.md)** | [/sheetiX/](sheetiX/) | Spreadsheets with formulas, multiple sheets, sorting, and XLSX/CSV/JSON interchange. |
 | **[vidiX](vidiX/README.md)** | [/vidiX/](vidiX/) | Layered timelines, clips, drawing frames, motion presets, and animated GIF/SVG/video export. |
-| **[mockiX](mockiX/README.md)** | [/mockiX/](mockiX/) | Wireframes, reusable components, user-flow maps, clickable prototypes, and SVG/HTML export. |
+| **[trackiX](trackiX/README.md)** | [/trackiX/](trackiX/) | Local issue tracking, versioned acceptance requirements, stale-aware evidence trails, optional tracker connectors, and reviewed VS Code evidence imports. |
+| **[muxiX](muxiX/README.md)** | [/muxiX/](muxiX/) | Configure and review durable Coding Agent tasks with bounded DAG execution and VS Code board interchange. |
 
 ### Screenshots
 
@@ -182,21 +180,19 @@ configuration and operation details.
 | | |
 | --- | --- |
 | **[codeiX](codeiX/README.md)**<br>[![codeiX workspace](assets/screenshots/codeiX.png)](assets/screenshots/codeiX.png) | **[shelliX](shelliX/README.md)**<br>[![shelliX AI shell](assets/screenshots/shelliX.png)](assets/screenshots/shelliX.png) |
-| **[architeX](architex/README.md)**<br>[![architeX workspace](assets/screenshots/architex.png)](assets/screenshots/architex.png) | **[graphiX](graphiX/README.md)**<br>[![graphiX workspace](assets/screenshots/graphiX.png)](assets/screenshots/graphiX.png) |
+| | **[graphiX](graphiX/README.md)**<br>[![graphiX workspace](assets/screenshots/graphiX.png)](assets/screenshots/graphiX.png) |
 | **[colabriX](colabriX/README.md)**<br>[![colabriX whiteboard](assets/screenshots/colabriX.png)](assets/screenshots/colabriX.png) | **[designiX](designiX/README.md)**<br>[![designiX workspace](assets/screenshots/designiX.png)](assets/screenshots/designiX.png) |
 | **[photiX](photiX/README.md)**<br>[![photiX workspace](assets/screenshots/photiX.png)](assets/screenshots/photiX.png) | **[sketchiX](sketchiX/README.md)**<br>[![sketchiX workspace](assets/screenshots/sketchiX.png)](assets/screenshots/sketchiX.png) |
 | **[mindiX](mindiX/README.md)**<br>[![mindiX workspace](assets/screenshots/mindiX.png)](assets/screenshots/mindiX.png) | **[projectiX](projectiX/README.md)**<br>[![projectiX workspace](assets/screenshots/projectiX.png)](assets/screenshots/projectiX.png) |
 | **[textiX](textiX/README.md)**<br>[![textiX workspace](assets/screenshots/textiX.png)](assets/screenshots/textiX.png) | **[presentiX](presentiX/README.md)**<br>[![presentiX workspace](assets/screenshots/presentiX.png)](assets/screenshots/presentiX.png) |
 | **[sheetiX](sheetiX/README.md)**<br>[![sheetiX workspace](assets/screenshots/sheetiX.png)](assets/screenshots/sheetiX.png) | **[vidiX](vidiX/README.md)**<br>[![vidiX workspace](assets/screenshots/vidiX.png)](assets/screenshots/vidiX.png) |
-| **[appiX](appiX/README.md)**<br>[![appiX workspace](assets/screenshots/appiX.png)](assets/screenshots/appiX.png) | **[automatextiX](automatextiX/README.md)**<br>[![automatextiX workspace](assets/screenshots/automatextiX.png)](assets/screenshots/automatextiX.png) |
+| | **[automatextiX](automatextiX/README.md)**<br>[![automatextiX workspace](assets/screenshots/automatextiX.png)](assets/screenshots/automatextiX.png) |
 | **[reportiX](reportiX/README.md)**<br>[![reportiX workspace](assets/screenshots/reportiX.png)](assets/screenshots/reportiX.png) | **[markiX](markiX/README.md)**<br>[![markiX markup studio](assets/screenshots/markiX.png)](assets/screenshots/markiX.png) |
 | **[formiX](formiX/README.md)**<br>[![formiX formula studio](assets/screenshots/formiX.png)](assets/screenshots/formiX.png) | **[cncfiX](cncfiX/README.md)**<br>[![cncfiX CNCF landscape studio](assets/screenshots/cncfiX.png)](assets/screenshots/cncfiX.png) |
-| **[mergiX](mergiX/README.md)**<br>[![mergiX compare and merge](assets/screenshots/mergiX.png)](assets/screenshots/mergiX.png) | **[mockiX](mockiX/README.md)**<br>[![mockiX wireframe studio](assets/screenshots/mockiX.png)](assets/screenshots/mockiX.png) |
-| **[rstiX](rstiX/README.md)**<br>[![rstiX RST and requirements](assets/screenshots/rstiX.png)](assets/screenshots/rstiX.png) | **[schematiX](schematiX/README.md)**<br>[![schematiX schema studio](assets/screenshots/schematiX.png)](assets/screenshots/schematiX.png) |
-
+| **[mergiX](mergiX/README.md)**<br>[![mergiX compare and merge](assets/screenshots/mergiX.png)](assets/screenshots/mergiX.png) | |
 ### Optional Tauri 2 Desktop
 
-Package the desktop launcher, all 26 exemplary apps, and a frozen Python server sidecar with [`desktop-tauri/`](desktop-tauri/README.md):
+Package the desktop launcher, all 22 exemplary apps, and a frozen Python server sidecar with [`desktop-tauri/`](desktop-tauri/README.md):
 
 ```sh
 ./build.sh desktop --install-deps

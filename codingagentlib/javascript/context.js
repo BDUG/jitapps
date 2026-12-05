@@ -127,10 +127,11 @@
       lastByTool.set(v.tool, i);
       // A sensing batch is one retrieval. Keeping only its last child hid the
       // other requested sources and caused agents to repeat inspection forever.
-      const partialReadBatch = v.tool === "parallel_read" &&
+      if (retrieval.has(v.tool) && (v.ok === true || (
+        v.tool === "parallel_read" &&
         v.result?.format === "codingagentlib/parallel-read-v1" &&
-        Array.isArray(v.result.results) && v.result.results.some(child => child.ok === true);
-      if (retrieval.has(v.tool) && (v.ok === true || partialReadBatch)) lastRetrieval = i;
+        Array.isArray(v.result.results) && v.result.results.some(child => child.ok === true)
+      ))) lastRetrieval = i;
       const path = actions.get(v.id)?.path;
       if (path && v.result?.hash)
         files.set(path, {
@@ -279,7 +280,7 @@
       contextCompression: metadata,
     };
   }
-  function pack(request, { mode = "aggressive", snapshot = null } = {}) {
+  function pack(request, { mode = "balanced", snapshot = null } = {}) {
     const before = JSON.stringify(request).length;
     if (mode === "off")
       return {
@@ -407,10 +408,10 @@
         const args = actions.get(v.id)?.args || {};
         if (v.ok && args.path) files.add(args.path);
         const res = v.result || {};
-        if (['run_command', 'run_script', 'script_run'].includes(v.tool)) {
-          commands.push({ tool: v.tool, target: String(args.command || args.path || args.libraryId || ''), exitCode: res.exitCode ?? null, ok: v.ok === true && res.exitCode === 0 });
+        if (['run_command', 'run_script', 'script_run', 'nodejs', 'python3'].includes(v.tool)) {
+          commands.push({ tool: v.tool, target: String(args.command || args.path || args.libraryId || ''), exitCode: res.exitCode ?? null, ok: v.ok === true && v.checks?.passed !== false && res.exitCode === 0 && !res.timedOut && !res.cancelled });
         }
-        if (v.ok === false || (Number.isInteger(res.exitCode) && res.exitCode !== 0)) {
+        if (v.ok === false || v.checks?.passed === false || res.timedOut || res.cancelled || (Number.isInteger(res.exitCode) && res.exitCode !== 0)) {
           failures.push({ index: ev.index, tool: v.tool, error: String(v.error || ('exit ' + res.exitCode)).slice(0, 140) });
         }
       }

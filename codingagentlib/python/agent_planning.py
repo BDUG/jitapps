@@ -25,6 +25,7 @@ def validate(tasks):
 def latest(events):return next((e['value']['tasks'] for e in reversed(events) if e['kind']=='assistant' and isinstance(e.get('value'),dict) and isinstance(e['value'].get('tasks'),list)),[])
 def action(tasks,task_id):
     tasks=validate(tasks)
+    if not tasks:return
     if not any(t.get('dependsOn') for t in tasks) and task_id is None:return
     task=next((t for t in tasks if t['id']==task_id),None)
     if not task or task['status']!='in_progress':raise ValueError('Bind action.taskId to the ready in_progress task')

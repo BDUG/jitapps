@@ -58,11 +58,6 @@
     cncfiX: "Preserve existing category, subcategory and item IDs, maturity levels and layout settings. Keep each item linked to a valid categoryId and subcategoryId, and propose complete reviewed edits.",
     schematiX: "Infer schemas and source-linked ontology concepts from examples. Preserve evidence, identify hypotheses, and propose reviewable graph edits.",
     mergiX: "Compare only checked text paths. Preserve all left/right/base inputs and unrelated results. Propose merged results for review; never claim semantic correctness, tests or source-file writes.",
-    rstiX: "Preserve RST prose, need IDs, custom options and file paths. Update real dependency options. Never execute directives or conf.py; review source-backed changes and report dangling links.",
-    mockiX:
-      "Preserve screen/component IDs, prototype targets, reusable definitions and instances, project colors and flow nodes/edges. Keep geometry within screen bounds and respect locked/hidden layers. Return native editable mockiX content, not HTML or external Figma data.",
-    architex:
-      "Keep metamodel definitions, instance types, directional ports, connection policies and enabled validation rules consistent. Preserve subgroup ownership.",
     graphiX:
       "Preserve SVG groups, transforms, IDs, definitions and artwork layering. Return editable vector content.",
     textiX:
@@ -71,8 +66,6 @@
       "Preserve formulas, sheet names, references and existing data. Explain how to check calculated results.",
     codeiX:
       "Respect excluded files and public interfaces. Preserve unrelated files and identify relevant verification commands.",
-    appiX:
-      "Keep HTML/CSS/JavaScript, no-code screens and logic consistent. Preserve working interactions and sandbox compatibility.",
     automatextiX:
       "Preserve step IDs, acyclic dependencies and input/output mappings. Do not execute the workflow merely to propose changes.",
     reportiX:
@@ -161,21 +154,10 @@
     cncfiX: ["Map a cloud native platform stack", "Add categorized CNCF projects with accurate maturity levels, subcategories, and concise architecture notes.", "All items belong to valid categories/subcategories, existing selections remain valid, and proposed changes require review."],
     schematiX: ["Discover example structure", "Infer candidate schemas and a source-linked ontology and knowledge graph from the imported examples.", "Source evidence is preserved, inferred constraints are identified as hypotheses, and graph edits remain reviewable."],
     mergiX: ["Review and merge selected changes", "Explain semantic differences in the checked paths and propose compatible merged results, identifying conflicts that require a decision.", "Comparison inputs and unchecked paths are unchanged; merged results are reviewable, unresolved choices are disclosed, and no tests or filesystem writes are claimed."],
-    rstiX: ["Trace a requirement", "Inspect RST source and connect requirements, specifications and tests using stable Sphinx-Needs IDs.", "Actual source dependency options are updated, unrelated prose is preserved, and missing targets are reported."],
-    mockiX: [
-      "Create a clickable onboarding flow",
-      "Add an editable three-screen onboarding journey with useful labels and a decision in the user-flow map.",
-      "Screen links reach the next step; the decision has labeled branches; component geometry stays within each screen.",
-    ],
     shelliX: [
       "Plan a shell task",
       "Plan a workspace command workflow for the goal below, including inspection, expected results and recovery after a failed check.",
       "Commands are proposed only; distinguish inspection, file-changing actions and verification. Do not execute this planning brief.",
-    ],
-    architex: [
-      "Model a system",
-      "Extend the architecture with the components, directional ports and instance relationships needed for the system described below.",
-      "Instance types and data-point connections agree with the metamodel; references and unrelated definitions are preserved.",
     ],
     graphiX: [
       "Create editable vector artwork",
@@ -196,11 +178,6 @@
       "Implement a focused feature",
       "Implement the feature below in the existing project, preserving public interfaces and unrelated files.",
       "Provide actual reviewable changes and meaningful verification; respect excluded files and report checks that could not run.",
-    ],
-    appiX: [
-      "Build an interactive screen",
-      "Add a responsive interactive screen for the goal below, preserving existing state, navigation and working behavior.",
-      "Return a complete native proposal; controls have labels and relevant interactions can be tested in the sandbox.",
     ],
     automatextiX: [
       "Build a data workflow",

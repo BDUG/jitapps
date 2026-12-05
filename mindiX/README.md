@@ -10,7 +10,7 @@ From the repository root:
 python3 server/server.py
 ```
 
-Open `/mindiX/` on that server (default port 8000). Keep `architex/vendor/`, `sketchiX/`, `presentiX/` and `shared-ai/` alongside this folder. mindiX reuses their ZIP, diagram and presentation export libraries. Direct `mindiX/index.html` opening supports local editing/export; same-origin hosting is recommended for AI chat.
+Open `/mindiX/` on that server (default port 8000). Keep `shared-suite/vendor/`, `sketchiX/`, `presentiX/` and `shared-ai/` alongside this folder. mindiX reuses their ZIP, diagram and presentation export libraries. Direct `mindiX/index.html` opening supports local editing/export; same-origin hosting is recommended for AI chat.
 
 ## Build a map
 

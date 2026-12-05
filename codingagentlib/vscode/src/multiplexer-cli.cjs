@@ -14,6 +14,7 @@ const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
 const PROMPT_TOKEN = '{{goal}}';
 const WORKSPACE_TOKEN = '{{workspace}}';
+const MCP_CONFIG_TOKEN = '{{mcp-config}}';
 
 function appendUtf8Tail(current, value, maxBytes) {
   const combined = Buffer.concat([Buffer.from(current, 'utf8'), Buffer.from(value, 'utf8')]);
@@ -71,14 +72,14 @@ function normalizeConfig(raw) {
   return { executable, args };
 }
 
-function expandArgs(config, { goal, workspaceRoot }) {
+function expandArgs(config, { goal, workspaceRoot, mcpConfigPath = '' }) {
   const normalized = normalizeConfig(config);
   if (typeof goal !== 'string' || !goal.trim() || Buffer.byteLength(goal) > 20_000) throw Error('CLI task goal is missing or exceeds 20 KB.');
   if (typeof workspaceRoot !== 'string' || !path.isAbsolute(workspaceRoot)) throw Error('CLI task requires an absolute worktree path.');
-  return normalized.args.map((value) => value.split(PROMPT_TOKEN).join(goal).split(WORKSPACE_TOKEN).join(workspaceRoot));
+  return normalized.args.map((value) => value.split(PROMPT_TOKEN).join(goal).split(WORKSPACE_TOKEN).join(workspaceRoot).split(MCP_CONFIG_TOKEN).join(mcpConfigPath));
 }
 
-async function run(config, { goal, workspaceRoot, timeoutMs = 0, signal, onOutput = () => {}, redact = (value) => value } = {}) {
+async function run(config, { goal, workspaceRoot, timeoutMs = 0, signal, onOutput = () => {}, onSpawn = () => {}, redact = (value) => value } = {}) {
   const prepared = await prepare(config, { goal, workspaceRoot });
   const { args, cwd, executable } = prepared;
   const timeout = timeoutMs || DEFAULT_TIMEOUT_MS;
@@ -123,6 +124,12 @@ async function run(config, { goal, workspaceRoot, timeoutMs = 0, signal, onOutpu
       child = spawn(executable, args, { cwd, env, shell: false, detached: process.platform !== 'win32', windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) { finish(error); return; }
+    let onSpawnError = null;
+    const spawnReady = Promise.resolve().then(() => onSpawn(Number.isSafeInteger(child.pid) ? child.pid : null)).catch((error) => {
+      onSpawnError = error;
+      cancelled = true;
+      terminate();
+    });
     const receive = (kind) => (chunk) => {
       if (settled) return;
       const buffer = Buffer.from(chunk), remaining = MAX_OUTPUT_BYTES - outputBytes;
@@ -134,9 +141,10 @@ async function run(config, { goal, workspaceRoot, timeoutMs = 0, signal, onOutpu
     child.stdout.on('data', receive('stdout'));
     child.stderr.on('data', receive('stderr'));
     child.once('error', (error) => finish(Error('Could not launch the configured CLI agent: ' + String(error.message || error).slice(0, 300))));
-    child.once('close', (code, exitSignal) => {
+    child.once('close', async (code, exitSignal) => {
+      await spawnReady;
       outputStreams.stdout.end(); outputStreams.stderr.end();
-      finish(null, code, exitSignal);
+      finish(onSpawnError, code, exitSignal);
     });
     timer = setTimeout(() => { timedOut = true; terminate(); }, timeout); timer.unref?.();
     signal?.addEventListener('abort', abort, { once: true });
@@ -166,4 +174,4 @@ function minimalEnvironment(executable) {
   return env;
 }
 
-module.exports = { MAX_ARGS, MAX_ARG_BYTES, MAX_OUTPUT_BYTES, MAX_RESULT_SUMMARY_BYTES, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, PROMPT_TOKEN, WORKSPACE_TOKEN, normalizeConfig, expandArgs, prepare, minimalEnvironment, run };
+module.exports = { MAX_ARGS, MAX_ARG_BYTES, MAX_OUTPUT_BYTES, MAX_RESULT_SUMMARY_BYTES, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, PROMPT_TOKEN, WORKSPACE_TOKEN, MCP_CONFIG_TOKEN, normalizeConfig, expandArgs, prepare, minimalEnvironment, run };

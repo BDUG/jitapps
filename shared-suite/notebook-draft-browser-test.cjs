@@ -299,7 +299,7 @@ const assert = require("node:assert/strict"),
     });
     // Navigation keeps drafts scoped to their app in the same tab.
     await page.locator("#nb-notes").fill("Recover after app switch");
-    await page.goto(base + "/mockiX/");
+    await page.goto(base + "/codeiX/");
     await notebook();
     assert.notEqual(
       await page.locator("#nb-notes").inputValue(),

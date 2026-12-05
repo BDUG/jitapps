@@ -1,8 +1,8 @@
 # sheetiX
 
-A standalone, local-first spreadsheet editor in the visual style of Architex. It runs in the browser without a build, account or server API. Excel import/export uses the existing local ExcelJS asset in `../architex/vendor/`; keep these folders together when hosting the repository.
+A standalone, local-first spreadsheet editor in the visual style of suite. It runs in the browser without a build, account or server API. Excel import/export uses the existing local ExcelJS asset in `../shared-suite/vendor/`; keep these folders together when hosting the repository.
 
-Open `sheetiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/sheetiX/`. The existing Architex server also serves this tool.
+Open `sheetiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/sheetiX/`. The suite server also serves this tool.
 
 ## Edit a workbook
 

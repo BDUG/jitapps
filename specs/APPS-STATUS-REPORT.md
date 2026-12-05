@@ -1,3 +1,24 @@
+# Suite app retirement — 2026-12-05
+
+Removed rstiX from the active 25-app suite, desktop package, server routes,
+catalogues, prompt workflows, and current app and format inventories. Historical
+verification records below describe the suite when rstiX was still registered.
+No app or suite tests were run. `node scripts/verify-configmanager.cjs` stopped
+with “Review configmanager inventory/bridges for” changed persistence sources;
+no inventory baseline refresh was made.
+
+# Parallel singlepageapps integration — 2026-12-04
+
+Integrated the newer multiplexer/task-template and automatextiX workflow code,
+the trackiX requirements/evidence and local inbox, plus rstiX visual markup
+editing. Preserved JitApps muxiX board import/export in the merged multiplexer.
+
+Observed verification: no test, browser or package commands were run for this
+integration in the JitApps checkout. `./configmanager.sh check-inventory` was
+run and reported source drift requiring review across existing and integrated
+persistence owners; the inventory baseline was not refreshed. The combined
+changes remain unqualified; earlier entries below describe prior source states only.
+
 # VS Code task worktree filename preservation — 2026-12-02
 
 Changed the shared Git helper to remove only a terminal line ending instead of
@@ -2016,8 +2037,6 @@ Every app has `index.html` (`lang="en"`), TLAL OS theme, `SuiteAgentAdapter`, `a
 
 | App | Category | Unit Test(s) in `verify-suite.cjs` | Status |
 | --- | --- | --- | --- |
-| `appiX` | UI / SPA Builder | `designer-test.cjs`, `project-test.cjs`, `rust-export-test.cjs` | Verified (Unit) |
-| `architex` | Architecture Diagrams | `ai-test.cjs`, `chat-format-test.cjs`, `exposure-test.cjs`, `hierarchy-layout-test.cjs`, `layout-test.cjs`, `mermaid-test.cjs`, `port-model-test.cjs`, `rst-scope-test.cjs`, `validation-test.cjs` | Verified (Unit) |
 | `automatextiX` | Workflow Automation | `ai-rounds-test.cjs`, `call-steps-test.cjs`, `engine-test.cjs`, `workspace-files-test.cjs` | Verified (Unit) |
 | `cncfiX` | CNCF Landscape Studio | `model-test.cjs` (3/3 pass: schema, YAML round-trip, SVG) | Verified (Unit) |
 | `codeiX` | Code Editor | `ai-exclusions-test.cjs`, `project-test.cjs`, `tauri-export-test.cjs` | Verified (Unit) |
@@ -2028,12 +2047,10 @@ Every app has `index.html` (`lang="en"`), TLAL OS theme, `SuiteAgentAdapter`, `a
 | `markiX` | Markdown & RST Editor | `model-test.cjs` | Verified (Unit) |
 | `mergiX` | Compare & Merge | `model-test.cjs` | Verified (Unit) |
 | `mindiX` | Mind Mapping | `model-test.cjs` | Verified (Unit) |
-| `mockiX` | Wireframing & UI Mockups | `design-test.cjs`, `model-test.cjs` | Verified (Unit) |
 | `photiX` | Image Editing | `model-test.cjs` | Verified (Unit) |
 | `presentiX` | Presentations | `animation-test.cjs`, `project-test.cjs` | Verified (Unit) |
 | `projectiX` | Project Planning | `model-test.cjs` | Verified (Unit) |
 | `reportiX` | Research & Reports | `report-test.cjs` | Verified (Unit) |
-| `rstiX` | RST & Requirements | `drafts-test.cjs`, `github-test.cjs`, `memory-session-test.cjs`, `model-test.cjs` | Verified (Unit) |
 | `schematiX` | Schemas & Knowledge | `model-test.cjs` | Verified (Unit) |
 | `sheetiX` | Spreadsheets | `fill-test.cjs`, `formulas-test.cjs`, `functions-test.cjs` | Verified (Unit) |
 | `shelliX` | AI Shell | `cycle-test.cjs`, `resolutions-test.cjs` | Verified (Unit) |
@@ -3950,3 +3967,23 @@ Observed verification: `node --test codingagentlib/vscode/test/multiplexer-model
 Installed-host follow-up: `VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code VSCODE_CLI=/snap/bin/code VSCODE_VSIX=/tmp/rabbithole-mux-fleet-questions.vsix node codingagentlib/vscode/scripts/test-installed.cjs --report /tmp/rabbithole-mux-fleet-questions-final.json` passed 13 checks on Linux x64 / VS Code 1.147.0, including installed browser navigation through real Chrome after its modal action approval. The harness selects the restored task directly after restart so the recovery assertion does not depend on a second asynchronous edit echo. This qualifies the exact VSIX artifact for that Linux host; it does not qualify Windows/macOS or live-provider quality.
 
 Fleet question webview follow-up: `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=codingagentlib/vscode/node_modules node codingagentlib/vscode/test/multiplexer-browser.cjs` passed after adding a paused-question Fleet fixture. The browser check confirms the redacted question is rendered and its Answer button posts `answerFleetTask` with the task ID and owning workspace root. The model/view suite still passed 75 tests, and the final `node scripts/verify-suite.cjs` rerun passed 179 checks with 0 failures after reviewing and refreshing the configuration inventory.
+
+## Agent Multiplexer production-markup Chromium flow — 2026-12-05
+
+The Chromium harness now renders the HTML produced by `MultiplexerViewProvider.html()` and loads the production multiplexer client and stylesheet; it no longer relies on its former hand-written shadow markup. The flow includes Fleet's Needs you default, expanded More tools navigation, progressive task-editor disclosures, Kanban keyboard opening, Flow task configuration, graph operations, and a quick-task save that must clear active Kanban narrowing, expand the collapsed Backlog lane, and focus the new draft.
+
+Observed verification: `node codingagentlib/vscode/test/multiplexer-browser.cjs` passed against system Chrome. `VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code npm run test:editor-host` passed on VS Code 1.147.0 Linux x64 and reported activation, commands, `multiplexer-view-open-no-launch`, diagnostics, attachments, native verification and ZIP export. The editor-host check uses the development extension, a disposable profile and workspace; it does not automate the updated multiplexer interactions or qualify a packaged VSIX. The full first-use and multi-agent journeys, installed interactive behavior, assistive-technology review, cross-platform layout, and large-board live-editor performance remain open.
+
+Installed multiplexer follow-up: a current-source temporary VSIX was packaged after synchronizing the generated result-judge helper only in a temporary copy; the checked-in VSIX and build outputs were left untouched. Chromium installed it into a disposable VS Code profile and opened the Multiplexer. The quick-task form remained at “Saving task draft…” and did not publish a task ID before the harness's 30-second timeout; the report recorded 0 model calls. `node codingagentlib/vscode/test/multiplexer-browser.cjs` passed afterward. Interactive installed quick-task persistence therefore remains unqualified and needs extension-host message/persistence diagnosis.
+
+Installed multiplexer persistence fix: the save guard compared the saved board revision with the edited snapshot revision, so any real edit appeared stale. It now compares the on-disk board against the revision last loaded or saved, then records the newly saved revision. Regression coverage confirms first-draft creation and preserves a concurrent external board update. The installed VSIX then passed its quick-draft/identity/tool-policy checks, plus denied-run, Plan write-block and page-reference checks (6 checks total), with no model request during multiplexer drafting. It later timed out waiting for the separate Build chat flow to complete after the fixture source had been edited; the report recorded 7 model calls. `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 50 tests, and `node codingagentlib/vscode/test/multiplexer-browser.cjs` passed the production-markup Chromium flow. Full installed lifecycle qualification remains open.
+
+Latest installed VSIX rerun: after adding the streamed-progress redaction fix, the same six installed checks passed again. The Build fixture edited `source.js` and the chat status displayed `complete`, but the Send control remained disabled until the harness timed out; 7 model calls were observed. The installed run therefore still does not qualify the full chat lifecycle, while the multiplexer draft, identity, policy, and no-inference checks pass.
+
+Task-scoped worker routing follow-up: built-in multiplexer file edits used the active task worker to execute the write, but the after-step handler queried the base workspace worker for the task session's change list. This mismatched session lookup interrupted task progression immediately after a successful edit. The handler now uses the run's active worker, and `Controller` supplies that worker in after-step context. `node --check` passed for the changed extension/controller, `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 50 tests, and `git diff --check` passed. A temporary VSIX installed run passed its initial profile-install check but did not complete qualification: one run stalled after editing source and another failed to expose the editor debug endpoint during startup. End-to-end installed task completion and verification remain unqualified.
+
+2026-12-05 — Kanban collaboration scanability and first-use guidance: task cards now show stable-ID owner and selected delegated-role avatars directly under the title; configured or pending human review uses a distinct human avatar and label. Draft-only boards show the short Save draft → Queue → Approve run guide; it hides once work leaves draft status. Production-markup Chromium verifies avatar and accessible party labels, card placement and guide transitions; the same run covers the existing mobile-width flow. `node codingagentlib/vscode/test/multiplexer-browser.cjs` passed, `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 50 tests, syntax checks passed, and `git diff --check` was clean. Installed full task completion, assistive-technology review, Windows/macOS, and live-editor large-board performance remain unqualified.
+
+2026-12-05 — Product benchmark refresh: reviewed the linked Hypertask MCP comparison, Linear Inbox/Triage/display docs, Vibe Kanban's current site, ClickUp, and Paperclip. The roadmap now maps durable patterns to this local-first implementation and separates existing foundations (agent/task attribution, Fleet attention, saved views, plan/execute/review, task context, role roster) from qualification gaps (independent-client MCP, installed keyboard/accessibility, integrated activity stream, org hierarchy and durable spend data). Vibe Kanban's site says it is sunsetting and community maintained; its plan/prompt/review and worktree workflow remains useful design input, not a dependency. This is source review, not feature qualification.
+
+Multiplexer installed-host follow-up: `node codingagentlib/vscode/test/multiplexer-browser.cjs` passed the production-markup Chromium flow, including agent/human avatars, draft onboarding, task queue and responsive layout; `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 50 tests. The exact temporary VSIX at `/tmp/rabbithole-kanban-qual6-yavuER/rabbithole.vsix` (SHA-256 `dd27c6f8cc7b1058898eefb0634e6d5e56864f58151e0c25243d98521d4d2185`) passed all 14 installed-host checks on Linux x64 / VS Code 1.147.0. Checks include saved drafts without inference, Kanban draft-to-queue without inference, Plan write protection, approved Build edit and verification, Stop cancellation, restart/resume, ZIP export, dirty-buffer protection and browser navigation after modal approval. Report: `/tmp/rabbithole-kanban-report6.json`. The deterministic fixture is not a live-provider quality score; Windows/macOS and assistive-technology qualification remain open.

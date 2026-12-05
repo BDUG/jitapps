@@ -54,6 +54,7 @@
             points: { type: ['number', 'null'], minimum: 0, maximum: 100 },
             labels: { type: 'array', items: { type: 'string', maxLength: 40 } },
             blockedBy: { type: 'array', items: { type: 'string', maxLength: 24 } },
+            trackerLinks: { type: 'array', maxItems: 20, items: { type: 'object' } },
             comments: {
               type: 'array',
               items: {
@@ -78,7 +79,7 @@
   function createDefault() {
     return {
       kind: 'trackix-project',
-      version: 1,
+      version: 2,
       name: 'Core Platform Board',
       projectKey: 'TRK',
       nextNumber: 5,
@@ -104,6 +105,7 @@
           labels: ['security', 'core'],
           blockedBy: [],
           comments: [],
+          trackerLinks: [],
         },
         {
           id: 'iss-2',
@@ -121,6 +123,7 @@
           labels: ['api'],
           blockedBy: [],
           comments: [],
+          trackerLinks: [],
         },
         {
           id: 'iss-3',
@@ -138,6 +141,7 @@
           labels: ['bug'],
           blockedBy: [],
           comments: [],
+          trackerLinks: [],
         },
         {
           id: 'iss-4',
@@ -155,6 +159,7 @@
           labels: ['docs'],
           blockedBy: ['TRK-2'],
           comments: [],
+          trackerLinks: [],
         },
       ],
       requirements: [],
@@ -227,6 +232,32 @@
             createdAt: String(c.createdAt || ''),
           }))
         : [];
+      const trackerLinks = Array.isArray(raw.trackerLinks) ? raw.trackerLinks.slice(-20).map(link => {
+        const provider = String(link?.provider || '');
+        const id = String(link?.id || '').slice(0, 200);
+        const url = String(link?.url || '').slice(0, 1000);
+        const createdAt = String(link?.createdAt || '').slice(0, 40);
+        const remoteKey = String(link?.remoteKey || id).slice(0, 200);
+        const defaults = { github: 'https://api.github.com', gitlab: 'https://gitlab.com', linear: 'https://api.linear.app', plane: 'https://api.plane.so', taiga: 'https://api.taiga.io' };
+        const baseUrl = String(link?.baseUrl || defaults[provider] || '').slice(0, 1000);
+        const target = String(link?.target || '').slice(0, 500);
+        const workspace = String(link?.workspace || '').slice(0, 200);
+        const projectId = String(link?.projectId || '').slice(0, 200);
+        const safeUrl = value => {
+          if (!value) return true;
+          try {
+            const parsed = new URL(value);
+            return (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)))
+              && !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
+          } catch { return false; }
+        };
+        if (!['jira', 'linear', 'youtrack', 'github', 'gitlab', 'plane', 'openproject', 'redmine', 'taiga'].includes(provider) || !id
+          || !/^[A-Za-z0-9._:-]{1,200}$/.test(remoteKey) || !safeUrl(url) || !safeUrl(baseUrl)) throw Error('Invalid external tracker issue reference.');
+        const jiraVersion = String(link?.jiraVersion || '3');
+        const jiraUser = String(link?.jiraUser || '').slice(0, 320);
+        if (provider === 'jira' && !['2', '3'].includes(jiraVersion)) throw Error('Invalid Jira REST version.');
+        return { provider, id, remoteKey, url, baseUrl, target, workspace, projectId, createdAt, ...(provider === 'jira' ? { jiraVersion, jiraUser } : {}) };
+      }) : [];
       return {
         id,
         key,
@@ -243,6 +274,7 @@
         labels,
         blockedBy,
         comments,
+        trackerLinks,
       };
     });
 
@@ -286,6 +318,19 @@
       const version = Math.max(1, Math.min(1000000, Number.isInteger(item.version) ? item.version : 1));
       const inputRevision = String(item.inputRevision || revisions[issueKey]).slice(0, 64);
       const normalized = { id, type, issueKey, text, source, status, createdAt, version, inputRevision };
+      if (item.finding !== undefined) {
+        if (type !== 'review' || !item.finding || typeof item.finding !== 'object' || Array.isArray(item.finding)) throw Error('Review finding details are valid only on review evidence.');
+        const path = String(item.finding.path || '').trim();
+        const line = item.finding.line === undefined || item.finding.line === null || item.finding.line === '' ? null : item.finding.line;
+        const severity = item.finding.severity || 'warning', findingStatus = item.finding.status || 'open';
+        if (!path || path.length > 500 || path.startsWith('/') || path.includes('\\') || /^[A-Za-z]:/.test(path)
+          || /[\u0000-\u001f\u007f]/.test(path) || !path.split('/').every(part => part && part !== '.' && part !== '..')) {
+          throw Error('Review finding location must be a safe repository-relative path.');
+        }
+        if (line !== null && (!Number.isInteger(line) || line < 1 || line > 10000000)) throw Error('Review finding line must be 1–10000000.');
+        if (!['error', 'warning', 'info'].includes(severity) || !['open', 'resolved', 'dismissed'].includes(findingStatus)) throw Error('Review finding severity or status is invalid.');
+        normalized.finding = { path, ...(line === null ? {} : { line }), severity, status: findingStatus, updatedAt: String(item.finding.updatedAt || createdAt).slice(0, 40) };
+      }
       if (item.requirementId !== undefined && item.requirementId !== '') {
         const requirementId = String(item.requirementId).trim();
         const requirementVersion = item.requirementVersion;
@@ -349,9 +394,9 @@
       if (!record || typeof record !== 'object' || Array.isArray(record)) throw Error('Invalid trail record.');
       const taskId = String(record.taskId || ''), sessionId = String(record.sessionId || '');
       const issueKey = String(record.issueKey || '').toUpperCase(), recordType = record.recordType || 'session';
-      if (!/^[A-Za-z0-9_-]{1,100}$/.test(taskId) || (sessionId && !/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) || (recordType !== 'git' && !sessionId)) throw Error('Trail record contains an invalid task or session ID.');
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(taskId) || (sessionId && !/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) || (!['git', 'pull-request'].includes(recordType) && !sessionId)) throw Error('Trail record contains an invalid task or session ID.');
       if (!/^[A-Z][A-Z0-9]{1,11}-\d+$/.test(issueKey)) throw Error('Trail record contains an invalid issue key.');
-      if (!['session', 'check', 'git', 'trace', 'checkpoint'].includes(recordType)) throw Error('Trail record contains an invalid record type.');
+      if (!['session', 'check', 'git', 'trace', 'checkpoint', 'pull-request'].includes(recordType)) throw Error('Trail record contains an invalid record type.');
       const identity = taskId + '\0' + sessionId + '\0' + recordType + '\0' + String(record.callId || record.checkName || '');
       if (seen.has(identity)) throw Error('Trail bundle contains a duplicate task/session record.');
       seen.add(identity);
@@ -385,6 +430,19 @@
           insertions: count(record.insertions ?? 0, 'insertion count'),
           deletions: count(record.deletions ?? 0, 'deletion count'), createdAt: capturedAt,
         };
+      }
+      if (recordType === 'pull-request') {
+        const pullRequestNumber = count(record.pullRequestNumber, 'pull request number');
+        const status = String(record.status || ''), state = String(record.state || ''), reviewDecision = String(record.reviewDecision || ''), mergeable = String(record.mergeable || '');
+        const url = record.url === null || record.url === undefined ? null : String(record.url);
+        const checks = redactEvidenceText(record.checks || '').trim();
+        if (pullRequestNumber < 1 || pullRequestNumber > 1_000_000 || !['available', 'unavailable'].includes(status)
+          || !['OPEN', 'CLOSED', 'MERGED', 'UNKNOWN'].includes(state)
+          || !['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED', 'UNKNOWN'].includes(reviewDecision)
+          || !['MERGEABLE', 'CONFLICTING', 'UNKNOWN'].includes(mergeable)
+          || (url !== null && (!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9]\d{0,6}$/.test(url) || url.length > 300))
+          || checks.length > 240) throw Error('Trail pull request record contains invalid status details.');
+        return { recordType, taskId, sessionId, issueKey, pullRequestNumber, status, state, reviewDecision, mergeable, url, checks, createdAt: capturedAt };
       }
       if (recordType === 'trace') {
         if (!Array.isArray(record.events) || record.events.length > 50) throw Error('Trail trace has too many events.');

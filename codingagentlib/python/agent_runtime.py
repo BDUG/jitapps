@@ -403,8 +403,9 @@ class Runtime:
             record={'index':len(s['events']),'time':now(),'kind':kind,'value':value};s['events'].append(record);self.persist(s)
         return record
     def cancel(self,s):
-        s['_cancel'].set()
         with s['_lock']:
+            if s['status']!='running':return {'cancelRequested':False}
+            s['_cancel'].set()
             proc=s['_active']
             if proc: self.kill(proc)
             s['status']='paused';self.persist(s)

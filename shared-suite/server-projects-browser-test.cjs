@@ -59,7 +59,6 @@ const assert = require("node:assert/strict"),
     const apps = [
       ["schematiX", "SchematixApp"],
       ["mergiX", "MergixApp"],
-      ["rstiX", "RstixApp"],
     ];
     const ids = {};
     for (const [app, global] of apps) {
@@ -88,33 +87,6 @@ const assert = require("node:assert/strict"),
         await page.locator("#load-demo").click();
         await page.locator("#result").fill("Unapplied merged content");
       }
-      if (app === "rstiX") {
-        const tree = path.join(temp, "rst-tree");
-        await fs.mkdir(path.join(tree, "docs"), { recursive: true });
-        await fs.writeFile(
-          path.join(tree, "docs/requirements.rst"),
-          await page.evaluate(() => RstixApp.snapshot().files[0].content),
-        );
-        await fs.writeFile(
-          path.join(tree, "conf.py"),
-          'extensions = ["sphinx_needs"]\n',
-        );
-        await fs.writeFile(
-          path.join(tree, "image.bin"),
-          Buffer.from([0, 255, 13, 10]),
-        );
-        await page.locator("#folder").setInputFiles(tree);
-        await page.waitForFunction(() =>
-          RstixApp.snapshot().files[0].path.includes("rst-tree/"),
-        );
-        await page.locator("#source-tab").click();
-        await page
-          .locator("#source")
-          .fill(
-            (await page.locator("#source").inputValue()) +
-              "\nUnapplied durable source\n",
-          );
-      }
       await page.evaluate((name) => window[name].serverProject.save(), global);
       await page.waitForFunction(
         (name) => !window[name].serverProject.pending,
@@ -131,19 +103,6 @@ const assert = require("node:assert/strict"),
       );
       assert.ok(project.files.length);
       assert.ok((await fs.stat(project.filesRoot)).isDirectory());
-      if (app === "rstiX") {
-        assert.equal(
-          await fs.readFile(
-            path.join(project.filesRoot, "rst-tree/conf.py"),
-            "utf8",
-          ),
-          'extensions = ["sphinx_needs"]\n',
-        );
-        assert.deepEqual(
-          await fs.readFile(path.join(project.filesRoot, "rst-tree/image.bin")),
-          Buffer.from([0, 255, 13, 10]),
-        );
-      }
       if (app === "schematiX") {
         assert.equal(
           await fs.readFile(
@@ -155,12 +114,9 @@ const assert = require("node:assert/strict"),
         assert.equal(project.files.length, 2);
       }
       await page.evaluate((app) => {
-        const keys =
-          app === "rstiX"
-            ? ["rstix-project", "rstix-editor-draft/v1"]
-            : app === "mergiX"
-              ? ["mergix-state/v1"]
-              : ["schematix-project/v1"];
+        const keys = app === "mergiX"
+          ? ["mergix-state/v1"]
+          : ["schematix-project/v1"];
         for (const key of keys) localStorage.removeItem(key);
       }, app);
       await page.reload();
@@ -178,11 +134,6 @@ const assert = require("node:assert/strict"),
         assert.equal(
           await page.locator("#result").inputValue(),
           "Unapplied merged content",
-        );
-      if (app === "rstiX")
-        assert.match(
-          await page.locator("#source").inputValue(),
-          /Unapplied durable source/,
         );
       if (app === "schematiX")
         assert.equal(
@@ -273,7 +224,7 @@ const assert = require("node:assert/strict"),
         "X-Architex-Request": "1",
         Origin: "https://evil.invalid",
       },
-      body: JSON.stringify({ app: "rstiX", action: "list" }),
+      body: JSON.stringify({ app: "schematiX", action: "list" }),
     });
     assert.equal(first.status, 403);
     await new Promise((resolve) => {

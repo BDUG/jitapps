@@ -1,7 +1,7 @@
 # TLAL OS Suite Specification
 
 ## 1. Scope & Architecture
-- **26 local-first single-page apps** sharing `shared-suite/` (workspace, virtual disk, Content Hub, templates, project ZIP, search/replace, quality baselines, TLAL OS theme), `shared-ai/` (provider chat, paging, multimodal, prompt library), and `shared-agent/` (coding agent UI, loop, review, inspection).
+- **22 local-first single-page apps** sharing `shared-suite/` (workspace, virtual disk, Content Hub, templates, project ZIP, search/replace, quality baselines, TLAL OS theme), `shared-ai/` (provider chat, paging, multimodal, prompt library), and `shared-agent/` (coding agent UI, loop, review, inspection).
 - **Local Python Relay (`server/server.py`)**: Serves all static apps, AI provider relay (`/api/chat`, `/relay`), research crawler (`/api/research`), shared skill catalog (`/api/skills`), project storage (`/api/projects`), and the Coding Agent runtime (`/api/agent`).
 
 ## 2. Invariants & Security Requirements
@@ -21,7 +21,7 @@
 
 ## 4. Inventory and capability access across all apps
 
-- All 23 document editors expose Workspace → Tool actions with native validation,
+- All 20 document editors expose Workspace → Tool actions with native validation,
   reviewed application/recovery and portable inventories. Missing script wiring
   must not leave registered editing capabilities inaccessible.
 - Inventory browsing supports literal per-field contains/equality/empty filters,
@@ -36,7 +36,7 @@
   executable history are never rewritten or run by inventory operations.
 - Acceptance: deterministic query tests cover numeric bounds, mixed values,
   literal untrusted text, stable identity and pagination; browser checks visit all
-  26 apps, exercise native capability access and filter/export behavior, and assert
+  22 apps, exercise native capability access and filter/export behavior, and assert
   no document/audit mutation or unsolicited model/command execution.
 
 ## 5. Browser readiness evidence

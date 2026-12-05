@@ -30,14 +30,14 @@ assert.throws(
     }),
   /unique/,
 );
-assert.throws(() => N.readDraft(raw, "mockiX"), /another app/);
+assert.throws(() => N.readDraft(raw, "codeiX"), /another app/);
 assert.throws(() => N.readDraft("{broken", "textiX"));
 const packet = JSON.parse(raw);
 for (const change of [
   { format: "wrong" },
   { baseRaw: {} },
   { updatedAt: "bad date" },
-  { doc: { ...original, tool: "mockiX" } },
+  { doc: { ...original, tool: "codeiX" } },
   { doc: { ...original, notes: 8 } },
 ]) {
   assert.throws(() =>

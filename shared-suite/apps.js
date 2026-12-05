@@ -2,43 +2,16 @@
 window.SuiteApps=[
  {id:'markiX',name:'markiX',category:'Markdown & reStructuredText',description:'Write Markdown and RST visually with source-preserving blocks, split view, templates and reviewed AI editing.',color:'#8b1e3f',imports:[['file','Markdown / RST / markiX project']]},
  {id:'formiX',name:'formiX',category:'Mathematics & formulas',description:'Edit LaTeX formula notebooks with live vector previews, templates, SVG/LaTeX export and reviewed AI proposals.',color:'#8b1e3f',imports:[['file','Formula notebook / LaTeX / formiX SVG']]},
- {id:'trackiX',name:'trackiX',category:'Issue & sprint tracking',description:'Plan Jira-style epics, stories, bugs, sprints and Kanban boards locally with reviewed AI triage.',color:'#2664a8',imports:[['file','trackiX board JSON']]},
+ {id:'trackiX',name:'trackiX',category:'Issue & sprint tracking',description:'Plan issues and sprints locally, track versioned acceptance evidence, and optionally exchange issues with external trackers.',color:'#2664a8',imports:[['file','trackiX board JSON']]},
  {id:'muxiX',name:'muxiX',category:'Agent task multiplexing',description:'Configure, explicitly run and review local durable Coding Agent tasks with per-task persona, relay profile, tools, skills and permissions.',color:'#6446a5',imports:[['file','muxiX task board JSON']]},
  {id:'cncfiX',name:'cncfiX',category:'Cloud native & architecture',description:'Build CNCF landscape diagrams with categories, subcategories, maturity levels, YAML/SVG export and reviewed AI proposals.',color:'#1e5a8a',imports:[['file','CNCF Landscape JSON / YAML / SVG']]},
  {id:"schematiX",name:"schematiX",category:"Schemas & knowledge",description:"Derive example schemas, edit ontologies and knowledge graphs, and enrich with AI.",color:"#8b1e3f",imports:[["files","Examples / ZIP"],["folder","Example folder"],["native-file","schematiX project"]]},
  {id:"mergiX",name:"mergiX",category:"Compare & merge",description:"Compare files and folders, resolve three-way merge hunks and review semantic AI comparisons and merges.",color:"#8b1e3f",imports:[["project-file","mergiX comparison / draft JSON"],["left-files","Left files"],["left-folder","Left folder"],["right-files","Right files"],["right-folder","Right folder"],["base-files","Base files"],["base-folder","Base folder"]]},
- {id:"rstiX",name:"rstiX",category:"RST & requirements",description:"Browse and edit Sphinx-Needs, RST documents and sketch-style dependency graphs.",color:"#3f6f98",imports:[["file","RST / needs.json / rstiX project / ZIP"],["folder","RST project folder"]]},
- {id:'mockiX',name:'mockiX',category:'Wireframing & UI mockups',description:'Design mockups with reusable components, align layouts, map user flows and refine screens with AI chat.',color:'#3f6f98',imports:[['file','mockiX wireframe project JSON']]},
  {id:'shelliX',name:'shelliX',category:'AI shell',description:'Run workspace commands, inspect output and work toward a goal with AI chat.',color:'#24584c',imports:[]},
  {id:'colabriX',name:'colabriX',category:'Collaborative whiteboard',description:'Brainstorm with sticky notes, diagrams, frames, workshops and AI on local boards with master-led PC collaboration.',color:'#3f6f98',imports:[['file','Whiteboard project JSON'],['imageFile','Board images / SVG']]},
  {id:'designiX',name:'designiX',category:'Graphic design',description:'Create multi-page posters, social graphics and branded layouts with templates, layers and AI.',color:'#8b1e3f',imports:[['file','Design project JSON'],['mediaFile','Images / SVG'],['brandFile','Brand kit'],['replaceFile','Replace selected image']]},
  {id:'photiX',name:'photiX',category:'Image editing',description:'Edit whole images or selected areas with AI-guided effects, captions and color adjustments.',color:'#783b4a',imports:[['file','Images / photiX project JSON']]},
  {id:'vidiX',name:'vidiX',category:'Video & motion',description:'Edit video clips, animate layers and export GIF, SVG and video.',color:'#ad6f9c',imports:[['file','vidiX project JSON'],['mediaFiles','Video, GIF, SVG and image assets']]},
-  {
-    "id": "architex",
-    "name": "architeX",
-    "category": "Architecture",
-    "description": "Design systems, connect ports and validate models.",
-    "color": "#7861cf",
-    "imports": [
-      [
-        "file",
-        "Model / selected exchange scope"
-      ],
-      [
-        "rstFolder",
-        "Sphinx RST folder"
-      ],
-      [
-        "ruleLibraryFile",
-        "Validation rule library"
-      ],
-      [
-        "ruleFile",
-        "JavaScript validation rule"
-      ]
-    ]
-  },
   {
     "id": "graphiX",
     "name": "graphiX",
@@ -100,19 +73,6 @@ window.SuiteApps=[
       [
         "folder",
         "Source folder"
-      ]
-    ]
-  },
-  {
-    "id": "appiX",
-    "name": "appiX",
-    "category": "App studio",
-    "description": "Turn an idea into a working single-page app.",
-    "color": "#b07a36",
-    "imports": [
-      [
-        "file",
-        "App project JSON"
       ]
     ]
   },

@@ -94,7 +94,6 @@ main{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .empty-state{flex:1 1 auto;min-height:0;display:grid;place-items:center;padding:20px}
 .empty-state[hidden]{display:none}
 .welcome-card{width:min(520px,100%);padding:clamp(16px,5vw,30px);border:1px solid var(--vscode-panel-border);border-radius:14px;background:var(--vscode-editor-background);box-shadow:0 10px 34px rgba(0,0,0,.18)}
-.welcome-eyebrow{font-size:10px;letter-spacing:.12em;color:var(--vscode-descriptionForeground)}
 .welcome-card h1{font-size:clamp(20px,5vw,28px);line-height:1.2;margin:8px 0}
 .welcome-card p{color:var(--vscode-descriptionForeground);margin:0 0 14px}
 .welcome-examples{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
@@ -132,6 +131,7 @@ summary{cursor:pointer;font-size:11px;color:var(--vscode-descriptionForeground)}
 .splitter::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:32px;height:2px;border-radius:1px;background:var(--vscode-panel-border)}
 .splitter:hover::after,.splitter.dragging::after{background:var(--vscode-focusBorder)}
 .composer-wrap{position:relative}
+.followup-suggestions{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 5px}.followup-suggestions[hidden]{display:none}.followup-option{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:4px 7px;border:1px solid var(--vscode-panel-border);border-radius:7px;background:var(--vscode-editor-background);color:var(--vscode-foreground);text-align:left;font-size:11px}.followup-option:hover,.followup-option[aria-pressed=true]{border-color:var(--vscode-focusBorder);background:var(--vscode-list-hoverBackground,var(--vscode-button-secondaryHoverBackground))}.followup-option-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.followup-option kbd{flex:0 0 auto;padding:0 4px;border:1px solid var(--vscode-panel-border);border-radius:3px;color:var(--vscode-descriptionForeground);font:10px var(--vscode-font-family)}
 textarea{width:100%;background:transparent;color:var(--vscode-input-foreground);border:none;font:inherit;padding:2px 0;resize:vertical;outline:none;min-height:44px;max-height:60vh}
 .composer-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid var(--vscode-panel-border)}
 .status-wrap{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}

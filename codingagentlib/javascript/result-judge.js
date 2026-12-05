@@ -53,7 +53,7 @@
       issues.push({
         severity: 'error',
         message: 'Edits were made after the last passing command; verification is pending.',
-        suggestion: 'Run a verification command (run_command, run_script, or script_run) before completing.',
+        suggestion: 'Run a verification command (run_command, run_script, script_run, nodejs, or python3) before completing.',
       });
     }
 

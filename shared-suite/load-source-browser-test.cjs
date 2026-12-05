@@ -25,7 +25,7 @@ const assert=require('node:assert/strict'),{chromium}=require('playwright');
  await page.locator('#suite-load-virtual').click();
  assert.ok((await page.locator('#sd-import-target option').allTextContents()).includes('Dynamic attachment'));
  await page.locator('#sd-close').click();
- await page.goto((process.env.BASE_URL||'http://127.0.0.1:8000')+'/architex/relay.html');
+ await page.goto((process.env.BASE_URL||'http://127.0.0.1:8000')+'/relay');
  await page.locator('#file').evaluate(e=>e.click());await page.locator('#suite-load-virtual').click();
  assert.equal(await page.locator('#sd-import-target').inputValue(),'file');
  assert.deepEqual(errors,[]);console.log('PASS: local picker, cancel, virtual map/image loading, dynamic readers, relay config reader.');

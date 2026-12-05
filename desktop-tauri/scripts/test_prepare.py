@@ -15,20 +15,20 @@ class StagingTest(unittest.TestCase):
             (root/'index.html').write_text('desktop');(root/'LICENSE').write_text('license')
             for name in ('backup','.suite-agent','.git','server','desktop-tauri'):
                 (root/name).mkdir();(root/name/'private.json').write_text('secret')
-            for name in ('providers.json','search.json','profile.images.json'):(root/'architex'/name).write_text('secret')
-            try:(root/'architex'/'secret-link.json').symlink_to(root/'architex'/'providers.json')
+            for name in ('providers.json','search.json','profile.images.json'):(root/'codeiX'/name).write_text('secret')
+            try:(root/'codeiX'/'secret-link.json').symlink_to(root/'codeiX'/'providers.json')
             except OSError:pass # Some Windows build accounts lack symlink privileges.
-            (root/'architex'/'test.cjs').write_text('test')
+            (root/'codeiX'/'test.cjs').write_text('test')
             out=prepare.stage(root,Path(folder)/'staged')
             for app in prepare.APPS:self.assertTrue((out/app/'index.html').is_file())
             self.assertEqual((out/'index.html').read_text(),'desktop')
             self.assertFalse(any('secret' in p.read_text() for p in out.rglob('*') if p.is_file()))
             for name in ('backup','.suite-agent','.git','server','desktop-tauri'):self.assertFalse((out/name).exists())
-            self.assertFalse((out/'architex/test.cjs').exists())
+            self.assertFalse((out/'codeiX/test.cjs').exists())
     def test_actual_suite_stages_every_registered_app(self):
         with tempfile.TemporaryDirectory() as folder:
             out=prepare.stage(prepare.ROOT,Path(folder)/'suite')
-            self.assertEqual(len(prepare.APPS),26)
+            self.assertEqual(len(prepare.APPS),22)
             for app in prepare.APPS:self.assertTrue((out/app/'index.html').exists())
             self.assertTrue((out/'shared-suite/apps.js').exists())
             self.assertTrue((out/'formiX/vendor/tex-svg.js').exists())

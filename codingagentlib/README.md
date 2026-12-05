@@ -76,13 +76,13 @@ The optional **model mosaic** routes planning, coding and review turns to host-c
 
 Graph recall now follows bounded neighborhoods with explicit seeds, relation filters and direction. Python AST indexing adds qualified symbols, same-file inheritance and direct-call references; moving an unchanged Python declaration preserves its identity and annotations. Hosts can annotate entities, inspect change history and remove imported entities with revision guards. JavaScript's optional `@tlal/agent-memory` builds graphs from host-supplied source snapshots and supplies generic agent context providers. Python `ProjectKnowledge.context_provider` and Rust `graph_memory::ProjectGraphMemory`/`query` provide equivalent host integration. Imported annotations remain reference data.
 
-The [graphical skill-flow editor](../shared-suite/skill-flow/README.md) supports sketch-style editing, dependency validation, pinned skill prerequisites, workflow JSON exchange and revision-safe saves from an agent session. Saving never runs a workflow. rstiX additionally scans one or multiple GitHub repositories at pinned commits, merges RST and exported needs, and preserves repository provenance. Both editors export static embeddable illustrations.
+The [graphical skill-flow editor](../shared-suite/skill-flow/README.md) supports sketch-style editing, dependency validation, pinned skill prerequisites, workflow JSON exchange and revision-safe saves from an agent session. Saving never runs a workflow. Both editors export static embeddable illustrations.
 
-Coding sessions automatically derive project-local ontology/knowledge-graph references from bounded source inspection and include them in planning context. Graph and ontology can be exported separately or imported into a selected project with revision checks; they never grant permissions or count as verification. The browser agent and VS Code Project memory dialogs expose these operations. rstiX builds equivalent portable memory from its open RST document.
+Coding sessions automatically derive project-local ontology/knowledge-graph references from bounded source inspection and include them in planning context. Graph and ontology can be exported separately or imported into a selected project with revision checks; they never grant permissions or count as verification. The browser agent and VS Code Project memory dialogs expose these operations.
 
 Parameterized managed Python scripts are the standard reusable coding approach when Python is approved. Successful scripts with a `codingagent-tool` header can populate a private, versioned recipe library without overwriting existing tools. Skills and named targets remain explicit, revision/hash-pinned data. Preparing a recipe never executes it; normal script/command permissions still apply. Libraries are project-independent and portable, with an optional configured shared SQLite path.
 
-MCP supports injected JSON-RPC bridges and literal-argv shell/stdio transports in JavaScript, Python and Rust. The bundled `python3 -m codingagentlib.rpc --workspace PATH` service is read-only by default; writes and programs require explicit flags and the normal runtime guards. [Coding guide and working examples](README.md#coding-guide) · [rstiX app](../rstiX/README.md).
+MCP supports injected JSON-RPC bridges and literal-argv shell/stdio transports in JavaScript, Python and Rust. The bundled `python3 -m codingagentlib.rpc --workspace PATH` service is read-only by default; writes and programs require explicit flags and the normal runtime guards. [Coding guide and working examples](README.md#coding-guide).
 
 ## Dynamic integrations
 
@@ -282,6 +282,19 @@ node -e "require('fs').writeFileSync('codingagentlib/protocol.json',JSON.stringi
 
 [`vscode/`](vscode/README.md) provides a standalone, installable VS Code extension with native Rust workspace execution, model chat/follow-ups, saved sessions, live trace, file comparisons and ZIP exports. It needs no Python package or suite server. API keys use VS Code SecretStorage; trust and per-run permissions are explicit. Build the platform-specific VSIX with `npm ci`, `npm run verify`, and `npm run package -- --target linux-x64` from that directory. See its guide for direct provider setup, optional relay transport, remote hosts and supported capabilities.
 
+RabbitHole's optional shared database mode supports Qdrant, Weaviate,
+OpenSearch and Elasticsearch. The VS Code host migrates selected workspace
+data with a resumable, immutable migration journal, shares task/session state
+and checkpoints RabbitHole sessions at action boundaries using append-only
+event pages. Native single-file edits write immutable database revisions
+before updating the local editor mirror. Terminal and external process writes still reach the local mirror before
+synchronization; ordinary editor writes do too unless the `rabbithole-db`
+filesystem is open. RabbitHole and Multiplexer exports into the shared workspace
+commit before local materialization. CLI
+task worktrees pull before launch and watch while running, aborting when a
+database sync failure is reported. These paths can retain local bytes after
+failure; see the extension guide for current qualification limits.
+
 ## Simple host integration API
 
 JavaScript, Python and Rust now export `EmbeddedAgent` for registering application tools and injecting model callbacks, public progress events, approval hooks, context and cancellation. Questions and follow-up resumes share the same JSON protocol. See [cross-language integration examples and contracts](README.md#integration), including a small [Rust browser UI](rust/examples/ui.rs) using actual native workspace tools.
@@ -405,7 +418,7 @@ Checks: `python3 -m unittest codingagentlib.test_revision_conflicts`, `node --te
 
 Rust model submissions now use `codingagentlib::planning::validate` and `planning::action` to enforce the task DAG and ready-task binding already used by the JavaScript/Python coding drivers. `planning::latest` retrieves the latest accepted assistant checklist; new native requests expose it as `tasks`. The graph is limited to 30 tasks (IDs up to 80 characters, titles up to 300), unique known dependency IDs, one active task and no cycles. Active/done tasks require done prerequisites. With dependencies, use `action.taskId` for the ready active task. Invalid incoming plans/actions are rejected before tool execution and may be repaired using a fresh turn. A complete corrected task list can replace invalid archived metadata.
 
-Checklists without dependencies retain legacy unbound actions. This applies to model `submit` orchestration; low-level host-directed tool dispatch does not require task binding. Task statuses are planning claims, never execution proof or permission grants. Existing verification and completion gates remain authoritative.
+Checklists without dependencies retain legacy unbound actions, and an empty checklist has no task binding to enforce even if a model includes an extraneous `action.taskId`. This applies to model `submit` orchestration; low-level host-directed tool dispatch does not require task binding. Task statuses are planning claims, never execution proof or permission grants. Existing verification and completion gates remain authoritative.
 
 Shared fixtures in `rust/tests/fixtures/task-planning.json` exercise JavaScript, Python and Rust validation. Run `node --test codingagentlib/javascript/task-planning-test.cjs`, `python3 -m unittest codingagentlib.test_task_planning`, and the Rust/VS Code suites. Native integration tests cover rejection without side effects, repair, prerequisites and persisted plans after restart.
 
@@ -481,6 +494,7 @@ Ten web-chat providers are available without API keys. The VS Code extension use
 | Governed durable Python jobs | `extension_pack`: `ExtensionPack.core_options` around `create_agent` | Git repository, private state, trusted check/model callbacks; POSIX locks | Checkpoints, verification, approval and budget controls. See L. |
 | SVG + rich text + chat UI | `examples/two-views/` and Rust `examples/two_views.rs` | Python UI host plus selected SDK runtime; optional model endpoint | Separate view tools and exportable communication trace. See M. |
 | VS Code user interface | `vscode/` extension | Supported native worker build and provider settings | Install a VSIX with chat, file review and saved sessions. See K. |
+| VS Code shared workspace | `vscode/src/remote-workspace-store.cjs`, `workspace-sync.cjs`, `shared-file-tools.cjs`, `shared-workspace-filesystem.cjs` | Qdrant, Weaviate, OpenSearch or Elasticsearch endpoint, shared tenant/workspace IDs and SecretStorage key | Configure and migrate, then optionally open the `rabbithole-db` workspace so VS Code editor reads and writes go through shared revisions before the local mirror. Terminals and external processes remain local-first. See [shared database setup and limits](vscode/README.md#shared-database-for-rabbithole-and-the-agent-multiplexer). |
 
 A browser editor document and a server workspace file are different resources.
 Loading an agent library does not grant access to local files or commands. Your
@@ -611,6 +625,13 @@ both a constructor executable allowlist and `allowCommands: true`; edits need
 `allowEdits: true`. Include the Python package and runtime dependencies when
 shipping this integration. Copying only `local.js` or `executable.js` is insufficient.
 
+The JavaScript loop treats `run_command`, `run_script`, `script_run`, `nodejs`
+and `python3` as command receipts for post-edit verification, context history,
+model handoff and review routing. A passing receipt requires exit code zero
+without timeout, cancellation or failed action checks. Progressive tool discovery
+keeps both direct interpreter tools in its essential catalogue. In the suite
+browser host, enabling command review also gates direct `nodejs`/`python3` calls.
+
 <a id="howto-d-python-workspace-agent"></a>
 
 ### D. Python workspace agent
@@ -653,6 +674,9 @@ The same feature names across languages do not guarantee full parity. Inspect
 capabilities and tool lists: Python-specific protocol adapters, memory/harness
 features and navigation are not automatically implemented by Rust or JavaScript.
 Rust and Python coding session formats are independent.
+The VS Code worker uses Rust's `Agent::new_volatile_session_writes` while shared
+database mode is enabled, then checkpoints each session at action boundaries;
+the constructor is unsafe for hosts that cannot make those checkpoints durable.
 
 <a id="howto-f-subprocess-integration-from-another-language"></a>
 
@@ -751,6 +775,8 @@ For working examples see [model collaboration](README.md#model-collaboration),
 
 ### K. VS Code
 
+For direct OpenAI-compatible and relay transports, the host may configure `codingagent.headers` as a map of extra request header names to string values. The extension validates names and values, rejects transport-owned fields, and applies the map after its protocol authentication header. Per-role model overrides can inherit or replace the map. These values remain plaintext in VS Code settings; use the [extension setup guide](../../VSCODEGETSTARTED.md#direct-api-automatic-requests) for examples and the full credential boundary.
+
 Before the first request for each chat session/provider, a login-only window opens without entering or submitting a prompt. Sign in if needed, then close that tab/window within the request timeout; the pending request proceeds in a new page using the same temporary login cookies. Later turns reuse that login. Cancellation during login sends no prompt.
 
 `vscode/` contains an extension host (`src/`), webview UI (`media/`), build scripts,
@@ -767,11 +793,10 @@ executable and disposable profile to qualify real editor APIs and bundled native
 execution. Text file mentions support `#page=N`; combined previews enforce their
 48,000-character budget and report omitted content. Unit tests, browser-panel
 tests, actual editor-host runs and live-provider evaluation are separate evidence.
-The dedicated Agent Multiplexer view imports and exports versioned muxiX task
-boards as JSON. Imports are bounded, deduplicated drafts; they never start an
-agent. Persona/provider/skill mappings are checked against the selected
-workspace, and source sessions, tool selections and other unmapped values are
-shown as review notes rather than treated as runnable or resumable state.
+The dedicated Agent Multiplexer view is the VS Code surface for managing
+project-local agent task boards. Task definitions and bounded results are stored
+in `<workspace>/.codingagentlib/multiplexer/board-v1.json`; visual flow JSON
+import/export is optional and creates drafts without starting agents.
 It also supports an explicitly configured external CLI task with a literal
 argument vector, a ready Git worktree, per-run approval, bounded/redacted output
 and a stored execution receipt. CLI tasks can use either a detached captured
@@ -784,10 +809,12 @@ credentials and session history remain managed by that CLI; interchange does
 not include its executable path or argument vector.
 Each multiplexer task can use the native read-only Plan mode or approved Build mode; Plan is unavailable for external CLI processes.
 Completed prerequisites pass a bounded, redacted result summary to dependent tasks as explicitly untrusted context with task/session provenance. This does not change run permissions.
-The VS Code Agent Multiplexer board renders task prerequisites as an SVG DAG and lets each task keep its own persona, provider/model, skills, runtime and permission settings. Queue runs follow dependency order and stop before tasks whose prerequisites did not complete.
+The VS Code Agent Multiplexer board renders task prerequisites as an SVG DAG and lets each task keep its own persona, provider/model, skills, runtime and permission settings. Its **[d] Design a team** action starts a planning wizard. The configured Planning model runs three bounded rounds over the objective and repository facts: task decomposition, a completeness/risk/ownership/dependency audit, then plan refinement. The audit and editable task titles/goals/agent assignments/prerequisites are shown for human review. Saving adds only validated local drafts; it does not start agents, prepare worktrees or grant permissions. Queue runs follow dependency order and stop before tasks whose prerequisites did not complete.
 Saved per-task tool allowlists remain visible and survive edits or runs after editor reload when the live tool catalog has not been rediscovered; those saved entries stay locked until discovery refreshes the available choices.
-Typed graph contracts are checked on task edits, queueing, scheduling and launch: input fields must name selected prerequisite IDs, and required fields and data types must be guaranteed by producer output schemas. Legacy boards still open for review; incompatible dataflow cannot launch.
-The VS Code multiplexer also supports bounded agent handoffs between tasks in open workspaces. Messages enter a persisted recipient inbox and require explicit acceptance before the next explicit run; host interruption marks delivery uncertain for user-confirmed retry. Handoffs are untrusted context, not permission grants, and do not start or interrupt recipient tasks.
+Typed graph contracts are checked on task edits, queueing, scheduling and launch: input fields must name selected prerequisite IDs, and required fields and data types must be guaranteed by producer output schemas. Legacy boards still open for review; incompatible dataflow cannot launch. Prepared worktrees can pair explicit setup and teardown commands: both use bounded literal arguments and reviewed execution, teardown receipts gate cleanup, and a task must be set up again after teardown.
+The VS Code multiplexer Kanban groups work into six concise lifecycle lanes and adds board search, quick attention/review filters and stable agent identity avatars, with a human reviewer marker for gated work. The VS Code multiplexer supports bounded handoffs and status requests between tasks in open workspaces, plus attributed discussion comments on task cards. Messages enter a persisted recipient inbox and require explicit human acceptance before the next explicit run; host interruption marks delivery uncertain for user-confirmed retry. Handoffs, status requests and comments are untrusted context, not permission grants, and do not start or interrupt recipient tasks. `request_task_status` asks a queued, paused or failed task for an update on its next accepted run; it never changes task status or runs the recipient. Built-in multiplexer tasks can opt into receipt-backed `task_board_list`, `task_board_read`, `task_board_draft`, `task_board_update`, `task_board_handoff` and `task_board_comment` native tools. List/read expose bounded current-workspace context; draft requires a current board revision, validates its optional agent and dependencies, rejects stale board revisions, redacts secrets and saves only a human-reviewable draft. Update can revise only that same task agent’s still-draft proposals, with another revision check and no execution/permission fields. A handoff targets only a queued, paused built-in or failed task on the current workspace board; it remains pending for human acceptance and a later explicit run. Comments are attributed, stored separately from the acceptance-based inbox, and visible in task discussion/read responses; they do not consume handoff capacity or get injected into task runs. None of these tools queues or runs work, changes permissions or reads another workspace. Agent-authored board text remains untrusted context.
+
+External MCP clients can use the same six board tools through the VS Code host's local `stdio` adapter. **Configure Agent Multiplexer MCP** creates a named external identity and a separate private bearer credential for one open workspace; **Revoke Agent Multiplexer MCP** deletes that credential. The adapter exposes bounded board list/read, proposer-scoped draft create/update, attributed task handoffs that remain pending until human acceptance, and discussion comments that do not start work. Workspace access, task execution and permissions stay with the host and human. Draft/update/handoff/comment calls require a caller-stable `idempotencyKey`; same-key retries return the durable receipt and conflicting payloads fail. A private append-only journal stores identity, operation, payload hash and outcome (not task goals), and the VS Code **Review Agent Multiplexer MCP Receipts** command can inspect recent attempts, including revoked identities. Uncertain writes are not replayed automatically; inspect the board before sending a new key. Each identity is limited to 4,096 unique write keys. External board writes are rejected while task work is active. The adapter supports handshake-era MCP clients through `2025-11-25` and stateless clients in the `2026-07-28` era; modern requests use `server/discover`, per-request protocol metadata, typed results and server identity metadata. Independent-client, security and cross-platform qualification remain open.
 Your standalone HTML assistant does not need this directory. Its provider,
 executable and context modules are extension-specific even when names resemble
 files in `javascript/`.
@@ -1065,6 +1092,10 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 - [vscode/test/web-browser.test.cjs](vscode/test/web-browser.test.cjs) — Real local browser fixtures for submission and cancellation.
 
 - [vscode/src/configmanager.cjs](vscode/src/configmanager.cjs) — Configuration archive exchange or isolated qualification.
+- [vscode/src/remote-workspace-store.cjs](vscode/src/remote-workspace-store.cjs) — HTTP document adapters and immutable revision records for Qdrant, Weaviate, OpenSearch and Elasticsearch.
+- [vscode/src/workspace-sync.cjs](vscode/src/workspace-sync.cjs) — Bounded workspace mirroring, migration, conflict handling and database-first native file commits.
+- [vscode/src/shared-workspace-filesystem.cjs](vscode/src/shared-workspace-filesystem.cjs) — Optional VS Code virtual filesystem that reads shared revisions and commits editor writes before updating the local mirror.
+- [vscode/src/shared-file-tools.cjs](vscode/src/shared-file-tools.cjs) — VS Code native file-tool host actions that commit workspace revisions before changing the local mirror.
 - [vscode/test/configmanager.test.cjs](vscode/test/configmanager.test.cjs) — Configuration archive exchange or isolated qualification.
 - [vscode/test/configmanager-editor-host.cjs](vscode/test/configmanager-editor-host.cjs) — Configuration archive exchange or isolated qualification.
 - [vscode/test/localrelay-editor-host.cjs](vscode/test/localrelay-editor-host.cjs) — Real local relay/LFM3 editor configuration, backup, inference and screenshot qualification.
@@ -1084,15 +1115,18 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 - [vscode/test/agent-group-editor-host.cjs](vscode/test/agent-group-editor-host.cjs) — Real editor role-group verification.
 
 - [vscode/media/multiplexer.css](vscode/media/multiplexer.css) — Responsive dedicated task-board styling.
-- [vscode/media/multiplexer.js](vscode/media/multiplexer.js) — Multiplexer task configuration, explicit queue controls and muxiX board interchange actions.
+- [vscode/media/multiplexer.js](vscode/media/multiplexer.js) — Multiplexer task configuration, project-local queue controls and visual flow transfer actions.
 - [vscode/media/multiplexer.svg](vscode/media/multiplexer.svg) — Agent Multiplexer Activity Bar icon.
 - [vscode/src/multiplexer-cli.cjs](vscode/src/multiplexer-cli.cjs) — Bounded external CLI process runner using literal arguments, cancellation and output caps.
 - [vscode/src/multiplexer-cli-supervisor.cjs](vscode/src/multiplexer-cli-supervisor.cjs) — Detached per-task process owner, private control socket, bounded redacted runtime journal and extension-host reattachment.
 - [vscode/src/multiplexer-cli-terminal.cjs](vscode/src/multiplexer-cli-terminal.cjs) — Optional VS Code integrated terminal runner, lifecycle reconciliation and focus/stop actions for interactive CLI tasks.
-- [vscode/src/multiplexer-browser.cjs](vscode/src/multiplexer-browser.cjs) — Task-scoped Playwright browser tools and bounded workspace flow recording/replay, per-action approval, persisted native receipts, multimodal screenshot artifacts and context lifecycle.
-- [vscode/src/multiplexer-model.cjs](vscode/src/multiplexer-model.cjs) — Bounded task schema, lifecycle transitions, and safe muxiX task-board mapping.
+- [vscode/src/multiplexer-browser.cjs](vscode/src/multiplexer-browser.cjs) — Task-scoped Playwright browser tools and bounded workspace flow recording/replay, per-action approval, persisted native receipts, multimodal screenshot artifacts, context lifecycle and validated ConfigManager flow archive hooks.
+- [vscode/src/multiplexer-board-tools.cjs](vscode/src/multiplexer-board-tools.cjs) — Versioned, bounded native tool schemas and validation for task-board list/search, task detail reads, conflict-checked draft proposals, proposer-scoped draft updates, task handoffs and attributed discussion comments.
+- [vscode/src/multiplexer-mcp-bridge.cjs](vscode/src/multiplexer-mcp-bridge.cjs) — Local stdio MCP server and private token-authenticated IPC bridge to the VS Code host's workspace-scoped board tools.
+- [vscode/src/multiplexer-model.cjs](vscode/src/multiplexer-model.cjs) — Bounded task schema, lifecycle transitions, and safe visual flow mapping.
+- [vscode/src/team-planning.cjs](vscode/src/team-planning.cjs) — Bounded structured task-plan requests and validation of proposed agent assignments and acyclic prerequisites.
 - [vscode/src/multiplexer-tools.cjs](vscode/src/multiplexer-tools.cjs) — Validates and narrows each built-in task to tools already available under host policy.
-- [vscode/src/multiplexer-view.cjs](vscode/src/multiplexer-view.cjs) — Workspace-state persistence, webview bridge, sequential queue runner, and JSON board import/export.
+- [vscode/src/multiplexer-view.cjs](vscode/src/multiplexer-view.cjs) — Project-local `.codingagentlib` task-board persistence, webview bridge, sequential queue runner, and optional visual-flow JSON import/export.
 - [vscode/src/multiplexer-runtime.cjs](vscode/src/multiplexer-runtime.cjs) — Validates task worktree state, resolves the native run root and guards dirty-session resumes.
 - [vscode/src/task-worktrees.cjs](vscode/src/task-worktrees.cjs) — Explicit local Git worktree preparation, bounded status/diff inspection, clean merge and safe close operations.
 - [vscode/test/multiplexer-browser.cjs](vscode/test/multiplexer-browser.cjs) — Chromium task configuration, launch and responsive-layout check.
@@ -1109,7 +1143,7 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 - [vscode/test/task-worktree-run.test.cjs](vscode/test/task-worktree-run.test.cjs) — Task board worktree-bound session persistence, inspection and reload coverage.
 
 
-Inventory: **459 existing nonignored SDK files**, including examples, documentation,
+Inventory: **476 existing nonignored SDK files**, including examples, documentation,
 fixtures and tests; build/cache/session artifacts are excluded. Each is listed
 below. Counts include the optional extension pack; importing the core does not
 load all these files.
@@ -1456,6 +1490,11 @@ packaging support. No integration requires you to load this whole index.
 
 #### VS Code extension host, webview, build and tests
 
+For native editor setup and mobile access through the optional Telegram bot,
+see the [RabbitHole VS Code guide](vscode/README.md#telegram-phone-connection).
+The bot transport is an extension-host integration; it is not part of the
+portable browser, JavaScript SDK, Python SDK or Rust SDK.
+
 | File | Responsibility |
 | --- | --- |
 | [vscode/.gitignore](vscode/.gitignore) | License / source or distribution housekeeping |
@@ -1483,10 +1522,21 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/scripts/benchmark-turn.cjs](vscode/scripts/benchmark-turn.cjs) | Extension build/check/benchmark utility |
 | [vscode/scripts/build-native.cjs](vscode/scripts/build-native.cjs) | Extension build/check/benchmark utility |
 | [vscode/scripts/check-binary.cjs](vscode/scripts/check-binary.cjs) | Extension build/check/benchmark utility |
+| [vscode/scripts/download-vscode-test.cjs](vscode/scripts/download-vscode-test.cjs) | Download stable VS Code into a temporary cache and export executable/CLI paths for installed-artifact checks |
 | [vscode/scripts/release-provenance.cjs](vscode/scripts/release-provenance.cjs) | Deterministic Git-visible source and artifact identity report |
+| [vscode/scripts/sync-codeix-default-skills.cjs](vscode/scripts/sync-codeix-default-skills.cjs) | Reproducibly sync or check the pinned-MIT codeiX offline skill snapshot from the server seed |
 | [vscode/scripts/test-editor-host.cjs](vscode/scripts/test-editor-host.cjs) | Disposable actual VS Code extension-host runner; requires an installed editor and display |
+| [vscode/scripts/test-installed-flow.cjs](vscode/scripts/test-installed-flow.cjs) | Installed extension flow runner with disposable VS Code profile and report output |
+| [vscode/scripts/vscode-cli.cjs](vscode/scripts/vscode-cli.cjs) | Platform-aware VS Code CLI launcher for native binaries and Windows command shims |
 | [vscode/src/action-review.cjs](vscode/src/action-review.cjs) | Extension host component: action review |
 | [vscode/src/agent-library.cjs](vscode/src/agent-library.cjs) | Extension host component: automatic skill/agent discovery, matching, destructive command guardrails, and secret redaction |
+| [vscode/src/shared-skill-catalog.cjs](vscode/src/shared-skill-catalog.cjs) | Loopback codeiX profile search plus hash-pinned skill-page reads, strict UTF-8 context budgeting, relevant offline snapshot selection and duplicate filtering |
+| [vscode/src/codeix-default-skills.json](vscode/src/codeix-default-skills.json) | Bundled reference text, hashes and attribution for all server-seeded codeiX skills; parity-tested against the server seed |
+| [vscode/test/shared-skill-catalog.test.cjs](vscode/test/shared-skill-catalog.test.cjs) | Live/offline skill selection, hash pinning, source snapshot parity and context-budget regression coverage |
+| [vscode/test/vscode-cli.test.cjs](vscode/test/vscode-cli.test.cjs) | Native and Windows command-shim invocation regression coverage |
+| [vscode/src/telegram.cjs](vscode/src/telegram.cjs) | Paired private Telegram bot polling, mobile commands and bounded agent/multiplexer notifications |
+| [vscode/src/worktree-setup.cjs](vscode/src/worktree-setup.cjs) | Explicit bounded setup and teardown command execution for prepared task worktrees |
+| [vscode/src/worktree-setup.cjs](vscode/src/worktree-setup.cjs) | Explicit bounded setup command execution for prepared task worktrees |
 | [vscode/src/attachments.cjs](vscode/src/attachments.cjs) | Extension host component: attachments |
 | [vscode/src/chat-commands.cjs](vscode/src/chat-commands.cjs) | Extension host component: / slash commands and @ mention parser and help formatter |
 | [vscode/src/controller.cjs](vscode/src/controller.cjs) | Extension host component: controller |
@@ -1494,6 +1544,8 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/src/executable.cjs](vscode/src/executable.cjs) | Extension host component: executable |
 | [vscode/src/execution-mode.cjs](vscode/src/execution-mode.cjs) | Extension host component: execution mode |
 | [vscode/src/extension.cjs](vscode/src/extension.cjs) | Extension host component: extension |
+| [vscode/src/followup-context.cjs](vscode/src/followup-context.cjs) | Bounded, secret-screened transcript and Git context for next-task suggestions |
+| [vscode/src/team-planning.cjs](vscode/src/team-planning.cjs) | Bounded Planning-model task breakdown requests and validated task/dependency proposals |
 | [vscode/src/history-context.cjs](vscode/src/history-context.cjs) | Extension host component: history context |
 | [vscode/src/loop-guard.cjs](vscode/src/loop-guard.cjs) | Extension host component: loop guard |
 | [vscode/src/output.cjs](vscode/src/output.cjs) | Extension host component: output |
@@ -1511,13 +1563,17 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/test/apply-edits.test.cjs](vscode/test/apply-edits.test.cjs) | Test / fixture: apply edits.test |
 | [vscode/test/attachments.test.cjs](vscode/test/attachments.test.cjs) | Test / fixture: attachments.test |
 | [vscode/test/chat-commands-and-library.test.cjs](vscode/test/chat-commands-and-library.test.cjs) | Test / fixture: slash commands, @ mentions, skills/agents discovery, and guardrails |
+| [vscode/test/controller-fork.test.cjs](vscode/test/controller-fork.test.cjs) | Controller task-context isolation and lifecycle regression tests |
+| [vscode/test/shared-skill-catalog.test.cjs](vscode/test/shared-skill-catalog.test.cjs) | Live/offline codeiX profile behavior, seed parity and context-bound tests |
 | [vscode/test/check-source-binding.test.cjs](vscode/test/check-source-binding.test.cjs) | Test / fixture: check source binding.test |
 | [vscode/test/conflict-browser.cjs](vscode/test/conflict-browser.cjs) | Test / fixture: conflict browser |
 | [vscode/test/editor-context.test.cjs](vscode/test/editor-context.test.cjs) | Test / fixture: editor context.test |
+| [vscode/test/followup-context.test.cjs](vscode/test/followup-context.test.cjs) | Bounded transcript, redaction and local Git context tests for task follow-ups |
 | [vscode/test/execution-mode.test.cjs](vscode/test/execution-mode.test.cjs) | Test / fixture: execution mode.test |
 | [vscode/test/extension.test.cjs](vscode/test/extension.test.cjs) | Test / fixture: extension.test |
 | [vscode/test/history-context.test.cjs](vscode/test/history-context.test.cjs) | Test / fixture: history context.test |
 | [vscode/test/history-performance.test.cjs](vscode/test/history-performance.test.cjs) | Test / fixture: history performance.test |
+| [vscode/test/installed-flow-config.cjs](vscode/test/installed-flow-config.cjs) | Installed extension UI flow configuration and fixture data |
 | [vscode/test/loop-guard.test.cjs](vscode/test/loop-guard.test.cjs) | Test / fixture: loop guard.test |
 | [vscode/test/model-handoff.test.cjs](vscode/test/model-handoff.test.cjs) | Test / fixture: model handoff.test |
 | [vscode/test/multimodal-continuity.test.cjs](vscode/test/multimodal-continuity.test.cjs) | Test / fixture: multimodal continuity.test |
@@ -1544,7 +1600,10 @@ packaging support. No integration requires you to load this whole index.
 | [vscode/test/verification-binding.test.cjs](vscode/test/verification-binding.test.cjs) | Test / fixture: verification binding.test |
 | [vscode/test/verification.test.cjs](vscode/test/verification.test.cjs) | Test / fixture: verification.test |
 | [vscode/test/worker-lifecycle.test.cjs](vscode/test/worker-lifecycle.test.cjs) | Test / fixture: worker lifecycle.test |
+| [vscode/test/worktree-setup.test.cjs](vscode/test/worktree-setup.test.cjs) | Explicit setup command validation and worktree setup execution tests |
+| [vscode/test/worktree-setup-compose.integration.test.cjs](vscode/test/worktree-setup-compose.integration.test.cjs) | Opt-in real Docker Compose isolation check for two prepared worktrees |
 | [vscode/test/editor-host.cjs](vscode/test/editor-host.cjs) | Actual VS Code activation, editor context, attachment commands, native verification and ZIP qualification |
+| [vscode/examples/worktree-setup-template.cjs](vscode/examples/worktree-setup-template.cjs) | Example bounded setup template for a prepared worktree |
 
 <a id="howto-validate-an-integration"></a>
 | [DATABASE.md](DATABASE.md) | SuiteDB storage, client or integration checks |
@@ -2256,8 +2315,7 @@ bounds, node types and edge endpoints; they never open referenced source files o
 execute content. Graph and ontology formats are respectively
 `codingagentlib/project-knowledge-v1` and `codingagentlib/project-ontology-v1`.
 The shared **Project memory** dialog supports refresh, separate downloads and
-reviewed imports in the browser agent and VS Code. `rstiX` additionally builds a
-graph directly from its open RST document, separate from server workspace files.
+reviewed imports in the browser agent and VS Code.
 
 <a id="coding-guide-reusable-python-tools"></a>
 
@@ -2389,23 +2447,6 @@ unauthenticated HTTP server. Hosts implement network authentication and remote
 server trust. Timeouts/transport loss can leave an uncertain call; inspect and
 reconcile it before retrying. Shell transports must be explicitly closed.
 
-<a id="coding-guide-rstix-workflow"></a>
-
-### rstiX workflow
-
-Open RST files, a folder, a RST ZIP, `needs.json` or a native `.rstix.json` project.
-Select a need to edit title/status/tags/body; drag cards to change layout only.
-Connect cards or use the dependency inspector to update actual RST options.
-Use the source editor for structural changes or nested need bodies. Apply source
-explicitly; malformed/duplicate-ID edits do not replace the current document.
-
-Export native projects for layout plus source, RST ZIPs for source files, or
-`needs.json` for interchange. Non-RST assets and build configuration remain
-outside rstiX's RST-only project. Directives/includes/conf.py are never executed.
-The graph review detects missing targets and cycles but does not replace a real
-Sphinx build. [Full app guide](../rstiX/README.md).
-
-<a id="coding-guide-optional-model-mosaic"></a>
 
 ### Optional model mosaic
 
@@ -2459,7 +2500,7 @@ guarantees.
 JavaScript `ProjectGraphMemory` takes host-supplied source snapshots. It hashes
 source, extracts lexical declarations/imports, and indexes RST needs through the
 shared static parser. Optional `@tlal/agent-memory` includes the parser; browser
-hosts indexing RST must load `architex/sphinx-rst.js`. Storage defaults to memory.
+hosts indexing RST can load `codingagentlib/javascript/sphinx-rst.js`. Storage defaults to memory.
 For durability, provide host-owned `load(project)` and atomic
 `save(project,record,expected)` callbacks, scoped to the current tenant.
 JavaScript `contextProvider`, Python `ProjectKnowledge.context_provider`, and
@@ -2520,7 +2561,7 @@ result references add implicit dependencies and participate in cycle checks.
 Open the editor from an agent session to load/save workflow revisions through
 its restricted same-origin bridge. Standalone use supports native/workflow JSON
 exchange. Editing/importing never executes steps. Static HTML/SVG exports from
-the flow editor and rstiX embed through sandboxed iframes without agent access.
+the flow editor embeds through a sandboxed iframe without agent access.
 Keep native JSON for continued editing.
 
 <a id="coding-guide-snapshot-safe-project-memory-stores"></a>

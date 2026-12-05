@@ -16,16 +16,21 @@ const MAX_TASK_FILES = 1000;
 const MAX_TASK_FILE_SCAN = 5000;
 const TASK_FILE_SCAN_CONCURRENCY = 64;
 const MAX_TASK_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_TASK_SEARCH_QUERY_BYTES = 256;
+const MAX_TASK_SEARCH_FILE_BYTES = 256 * 1024;
+const MAX_TASK_SEARCH_BYTES = 8 * 1024 * 1024;
+const MAX_TASK_SEARCH_RESULTS = 1000;
+const NON_GIT_SKIP_DIRS = new Set(['.git', '.hg', '.svn', 'node_modules', 'vendor', 'dist', 'build', 'target', '.next', '.venv', 'venv', '__pycache__']);
 
 function safeId(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(value)) throw Error('Invalid task ID for worktree.');
   return value;
 }
 
-async function git(root, args, { maxBuffer = MAX_OUTPUT } = {}) {
+async function git(root, args, { maxBuffer = MAX_OUTPUT, env } = {}) {
   const cwd = await fs.realpath(root);
   try {
-    const result = await execFileAsync('git', args, { cwd, timeout: TIMEOUT, maxBuffer, windowsHide: true, encoding: 'utf8' });
+    const result = await execFileAsync('git', args, { cwd, timeout: TIMEOUT, maxBuffer, windowsHide: true, encoding: 'utf8', ...(env ? { env } : {}) });
     // Git's -z modes return NUL-delimited paths, where leading/trailing spaces
     // are valid filename characters. Remove only the ordinary final line
     // ending used by commands such as rev-parse; never trim path data.
@@ -50,6 +55,49 @@ function worktreePath(repo, id) {
   return path.join(path.dirname(repo), '.rabbithole-worktrees', digest, safeId(id));
 }
 
+function cliStagePath(repo, id) {
+  const digest = crypto.createHash('sha256').update(repo).digest('hex').slice(0, 16);
+  return path.join(path.dirname(repo), '.rabbithole-cli-stages', digest, safeId(id));
+}
+
+async function cliStagePathForTask(root, id) { return cliStagePath(await repository(root), id); }
+
+async function prepareCliStage(root, id) {
+  const repo = await repository(root), target = cliStagePath(repo, id), head = await git(root, ['rev-parse', 'HEAD']);
+  await ensureSafeDestination(repo, target);
+  await git(repo, ['worktree', 'add', '--detach', target, head]);
+  try {
+    // Keep the task worktree's exact file view while giving the CLI an isolated
+    // Git worktree. The database mirror will commit its changed files before
+    // they are pulled back into the task worktree.
+    const entries = await fs.readdir(target, { withFileTypes: true });
+    for (const entry of entries) if (entry.name !== '.git') await fs.rm(path.join(target, entry.name), { recursive: true, force: true });
+    const privateRoots = new Set(['.git', '.codingagentlib', '.codingagentlib-rust']);
+    await fs.cp(root, target, {
+      recursive: true,
+      force: true,
+      dereference: false,
+      filter: async source => {
+        const relative = path.relative(root, source);
+        if (!relative) return true;
+        if (relative.split(path.sep).some(part => privateRoots.has(part))) return false;
+        const stat = await fs.lstat(source).catch(() => null);
+        return !!stat && !stat.isSymbolicLink();
+      },
+    });
+    return { repo, path: target };
+  } catch (error) {
+    await git(repo, ['worktree', 'remove', '--force', target]).catch(async () => { await fs.rm(target, { recursive: true, force: true }); });
+    throw error;
+  }
+}
+
+async function removeCliStage(repo, stagePath) {
+  const expected = cliStagePath(await repository(repo), path.basename(stagePath));
+  if (path.resolve(stagePath) !== path.resolve(expected)) throw Error('Refusing to remove a CLI stage outside its derived task path.');
+  await git(repo, ['worktree', 'remove', '--force', stagePath]).catch(async () => { await fs.rm(stagePath, { recursive: true, force: true }); });
+}
+
 async function ensureSafeDestination(repo, target) {
   const parent = path.dirname(target);
   await fs.mkdir(parent, { recursive: true });
@@ -70,7 +118,46 @@ async function prepare(root, id, { allowDirtyBase = false } = {}) {
   if (status && !allowDirtyBase) { const error = Error('The base workspace has uncommitted changes. Confirm creating the task worktree from committed HEAD without those changes.'); error.code = 'dirty_base'; throw error; }
   await ensureSafeDestination(repo, target);
   await git(repo, ['worktree', 'add', '-b', branch, target, head]);
-  return { repo, path: target, branch, baseCommit: head, baseBranch: await git(repo, ['branch', '--show-current']), baseChangesExcluded: !!status, status: 'ready', createdAt: Date.now() };
+  return { repo, path: target, branch, baseCommit: head, baseBranch: await git(repo, ['branch', '--show-current']), baseSource: 'head', baseChangesExcluded: !!status, status: 'ready', createdAt: Date.now() };
+}
+
+async function prepareFromOrigin(root, id, { allowDirtyBase = false } = {}) {
+  const repo = await repository(root), target = worktreePath(repo, id);
+  const status = await git(repo, ['status', '--porcelain=v1', '-z']);
+  if (status && !allowDirtyBase) { const error = Error('The base workspace has uncommitted changes. Confirm creating the task worktree from origin without those changes.'); error.code = 'dirty_base'; throw error; }
+  const branch = 'rabbithole/' + safeId(id);
+  await git(repo, ['check-ref-format', '--branch', branch]);
+  const nonInteractiveEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' };
+  const remoteHead = await git(repo, ['-c', 'credential.interactive=never', 'ls-remote', '--symref', '--exit-code', 'origin', 'HEAD'], { env: nonInteractiveEnv });
+  const defaultBranch = remoteHead.match(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD(?:\r?\n|$)/m)?.[1];
+  if (!defaultBranch) throw Error('Could not resolve origin\'s default branch. Check that origin publishes HEAD and try again.');
+  await git(repo, ['check-ref-format', 'refs/heads/' + defaultBranch]);
+  const remoteRef = `refs/remotes/origin/${defaultBranch}`;
+  await git(repo, ['-c', 'credential.interactive=never', 'fetch', '--no-tags', '--no-recurse-submodules', 'origin', `refs/heads/${defaultBranch}:${remoteRef}`], {
+    env: nonInteractiveEnv,
+  });
+  const baseCommit = await git(repo, ['rev-parse', '--verify', `${remoteRef}^{commit}`]);
+  if (!/^[a-f0-9]{40,64}$/i.test(baseCommit)) throw Error('Origin returned an invalid starting commit.');
+  await ensureSafeDestination(repo, target);
+  await git(repo, ['worktree', 'add', '-b', branch, target, baseCommit]);
+  return { repo, path: target, branch, baseCommit, baseBranch: `origin/${defaultBranch}`, baseSource: 'origin', baseChangesExcluded: !!status, status: 'ready', createdAt: Date.now() };
+}
+
+async function prepareFromPullRequest(root, id, pullRequestNumber, { allowDirtyBase = false } = {}) {
+  if (!Number.isSafeInteger(pullRequestNumber) || pullRequestNumber < 1 || pullRequestNumber > 1_000_000) throw Error('Pull request number must be an integer from 1 to 1,000,000.');
+  const repo = await repository(root), target = worktreePath(repo, id);
+  const status = await git(repo, ['status', '--porcelain=v1', '-z']);
+  if (status && !allowDirtyBase) { const error = Error('The base workspace has uncommitted changes. Confirm creating the task worktree from the pull request without those changes.'); error.code = 'dirty_base'; throw error; }
+  const branch = 'rabbithole/' + safeId(id);
+  await git(repo, ['check-ref-format', '--branch', branch]);
+  const nonInteractiveEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' };
+  const remoteRef = `refs/rabbithole/pull/${pullRequestNumber}`;
+  await git(repo, ['-c', 'credential.interactive=never', 'fetch', '--no-tags', '--no-recurse-submodules', 'origin', `+refs/pull/${pullRequestNumber}/head:${remoteRef}`], { env: nonInteractiveEnv });
+  const baseCommit = await git(repo, ['rev-parse', '--verify', `${remoteRef}^{commit}`]);
+  if (!/^[a-f0-9]{40,64}$/i.test(baseCommit)) throw Error('Origin returned an invalid pull request starting commit.');
+  await ensureSafeDestination(repo, target);
+  await git(repo, ['worktree', 'add', '-b', branch, target, baseCommit]);
+  return { repo, path: target, branch, baseCommit, baseBranch: `origin/pull/${pullRequestNumber}/head`, baseSource: 'pull-request', pullRequestNumber, baseChangesExcluded: !!status, status: 'ready', createdAt: Date.now() };
 }
 
 async function inspect(root, id, metadata) {
@@ -105,6 +192,17 @@ function safeRelativeFile(value) {
   return parts;
 }
 
+async function regularFilePathWithoutSymlinks(root, parts) {
+  let current = root;
+  for (let index = 0; index < parts.length; index++) {
+    current = path.join(current, parts[index]);
+    const stat = await fs.lstat(current);
+    if (stat.isSymbolicLink() || (index === parts.length - 1 ? !stat.isFile() : !stat.isDirectory())) return null;
+    if (index === parts.length - 1) return { path: current, stat };
+  }
+  return null;
+}
+
 function quoteDiffPath(value) {
   const bytes = Buffer.from(value, 'utf8');
   if ([...bytes].every((byte) => byte > 0x20 && byte < 0x7f && byte !== 0x22 && byte !== 0x5c)) return value;
@@ -120,8 +218,7 @@ function quoteDiffPath(value) {
   return encoded + '"';
 }
 
-async function listFiles(root, id, metadata) {
-  const info = await inspect(root, id, metadata);
+async function listFilesFromInfo(info) {
   const output = await git(info.path, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { maxBuffer: MAX_OUTPUT });
   const candidates = output.split('\0').filter(Boolean);
   const files = [], scanCount = Math.min(candidates.length, MAX_TASK_FILE_SCAN);
@@ -151,6 +248,58 @@ async function listFiles(root, id, metadata) {
   return { files, truncated };
 }
 
+async function listFilesFromDirectory(root) {
+  const files = [];
+  const queue = [''];
+  let scanned = 0, truncated = false;
+  while (queue.length && scanned < MAX_TASK_FILE_SCAN && files.length < MAX_TASK_FILES) {
+    const relativeDir = queue.shift();
+    let entries;
+    try { entries = await fs.readdir(path.join(root, relativeDir), { withFileTypes: true }); }
+    catch { truncated = true; continue; }
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    for (const entry of entries) {
+      if (scanned >= MAX_TASK_FILE_SCAN || files.length >= MAX_TASK_FILES) { truncated = true; break; }
+      scanned++;
+      if (!entry.name || entry.name === '.' || entry.name === '..' || /[\\\u0000-\u001f\u007f]/.test(entry.name)) continue;
+      const relative = relativeDir ? relativeDir + '/' + entry.name : entry.name;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (!NON_GIT_SKIP_DIRS.has(entry.name.toLowerCase())) queue.push(relative);
+      } else if (entry.isFile()) {
+        try { const stat = await fs.lstat(path.join(root, ...relative.split('/'))); if (stat.isFile() && !stat.isSymbolicLink()) files.push({ path: relative, size: stat.size }); }
+        catch { truncated = true; }
+      }
+    }
+  }
+  if (queue.length || scanned >= MAX_TASK_FILE_SCAN) truncated = true;
+  return { files, truncated };
+}
+
+async function workspaceRoot(root) {
+  if (typeof root !== 'string' || !root) throw Error('Choose a filesystem workspace first.');
+  const actual = await fs.realpath(root);
+  if (!(await fs.stat(actual)).isDirectory()) throw Error('Workspace root is not a directory.');
+  try { return await repository(actual); }
+  catch (error) {
+    if (!String(error.message).includes('Git worktree operation failed')) throw error;
+    return actual;
+  }
+}
+
+async function listFiles(root, id, metadata) {
+  return listFilesFromInfo(await inspect(root, id, metadata));
+}
+
+async function listWorkspaceFiles(root) {
+  const actual = await workspaceRoot(root);
+  try { return await listFilesFromInfo({ path: await repository(actual) }); }
+  catch (error) {
+    if (!String(error.message).includes('Git worktree operation failed')) throw error;
+    return listFilesFromDirectory(actual);
+  }
+}
+
 async function resolveTaskFile(root, id, metadata, relativePath) {
   const parts = safeRelativeFile(relativePath);
   const info = await inspect(root, id, metadata);
@@ -163,6 +312,96 @@ async function resolveTaskFile(root, id, metadata, relativePath) {
   if (linkStat.isSymbolicLink() || !stat.isFile()) throw Error('Only regular task files can be opened.');
   if (stat.size > MAX_TASK_FILE_BYTES) throw Error('Task file exceeds the 2 MiB editor preview limit.');
   return { path: resolved, relativePath: rel.split(path.sep).join('/'), size: stat.size };
+}
+
+async function resolveWorkspaceFile(root, relativePath) {
+  const parts = safeRelativeFile(relativePath);
+  const repo = await workspaceRoot(root);
+  const safeFile = await regularFilePathWithoutSymlinks(repo, parts);
+  if (!safeFile) throw Error('Workspace file is missing, not regular, or resolves through a symlink.');
+  const resolved = await fs.realpath(safeFile.path).catch(() => '');
+  const relative = resolved ? path.relative(repo, resolved) : '';
+  if (!resolved || !relative || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) throw Error('Workspace file is missing or resolves outside the repository.');
+  const linkStat = await fs.lstat(safeFile.path);
+  const stat = await fs.stat(resolved);
+  if (linkStat.isSymbolicLink() || !stat.isFile()) throw Error('Only regular workspace files can be opened.');
+  if (stat.size > MAX_TASK_FILE_BYTES) throw Error('Workspace file exceeds the 2 MiB editor preview limit.');
+  return { path: resolved, relativePath: relative.split(path.sep).join('/'), size: stat.size };
+}
+
+async function searchTaskFilesFromInfo(info, rawQuery) {
+  if (typeof rawQuery !== 'string' || Buffer.byteLength(rawQuery, 'utf8') > MAX_TASK_SEARCH_QUERY_BYTES || /[\u0000-\u001f\u007f]/.test(rawQuery)) throw Error('Search text must be 1–256 UTF-8 bytes without control characters.');
+  const query = rawQuery.trim();
+  if (!query) throw Error('Enter text to search for.');
+  const queryFolded = query.toLocaleLowerCase('en-US');
+  const listed = info.prelisted || await listFilesFromInfo(info);
+  const matches = [];
+  let bytesScanned = 0, filesScanned = 0, skippedFiles = 0;
+  let truncated = listed.truncated, resultLimitReached = false;
+  const noFollow = require('node:fs').constants.O_NOFOLLOW || 0;
+  for (const file of listed.files) {
+    if (matches.length >= MAX_TASK_SEARCH_RESULTS) { truncated = true; resultLimitReached = true; break; }
+    if (file.size > MAX_TASK_SEARCH_FILE_BYTES || bytesScanned + file.size > MAX_TASK_SEARCH_BYTES) {
+      skippedFiles++;
+      truncated = true;
+      continue;
+    }
+    const parts = safeRelativeFile(file.path);
+    const absolute = path.resolve(info.path, ...parts);
+    if (!absolute.startsWith(info.path + path.sep)) { skippedFiles++; truncated = true; continue; }
+    let handle;
+    try {
+      const safeFile = await regularFilePathWithoutSymlinks(info.path, parts);
+      const before = safeFile?.stat;
+      if (!safeFile || safeFile.path !== absolute || before.size !== file.size) { skippedFiles++; truncated = true; continue; }
+      handle = await fs.open(absolute, require('node:fs').constants.O_RDONLY | noFollow);
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.size !== before.size || (before.ino && opened.ino && before.ino !== opened.ino)) { skippedFiles++; truncated = true; continue; }
+      if (opened.size > MAX_TASK_SEARCH_FILE_BYTES) { skippedFiles++; truncated = true; continue; }
+      const real = await fs.realpath(absolute);
+      const relative = path.relative(info.path, real);
+      if (!relative || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) { skippedFiles++; truncated = true; continue; }
+      const remaining = MAX_TASK_SEARCH_BYTES - bytesScanned;
+      if (remaining <= 0) { truncated = true; break; }
+      const buffer = Buffer.alloc(Math.min(opened.size, MAX_TASK_SEARCH_FILE_BYTES, remaining));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      bytesScanned += bytesRead;
+      filesScanned++;
+      const contents = buffer.subarray(0, bytesRead);
+      const after = await handle.stat();
+      if (buffer.length < opened.size || bytesRead < opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) { skippedFiles++; truncated = true; continue; }
+      if (contents.includes(0)) { skippedFiles++; truncated = true; continue; }
+      const text = contents.toString('utf8');
+      if (!Buffer.from(text, 'utf8').equals(contents)) { skippedFiles++; truncated = true; continue; }
+      const lines = text.split('\n');
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines[index].replace(/\r$/, ''), folded = line.toLocaleLowerCase('en-US');
+        const offset = folded.indexOf(queryFolded);
+        if (offset < 0) continue;
+        const center = Math.max(0, offset - 120);
+        const snippet = line.slice(center, center + 360);
+        matches.push({ path: file.path, line: index + 1, snippet: (center ? '…' : '') + snippet + (center + 360 < line.length ? '…' : '') });
+        if (matches.length >= MAX_TASK_SEARCH_RESULTS) { truncated = true; resultLimitReached = true; break; }
+      }
+    } catch { skippedFiles++; truncated = true; }
+    finally { await handle?.close().catch(() => {}); }
+  }
+  return { query, matches, filesScanned, bytesScanned, skippedFiles, truncated, resultLimitReached, limits: { files: Math.min(listed.files.length, MAX_TASK_FILES), bytes: MAX_TASK_SEARCH_BYTES, results: MAX_TASK_SEARCH_RESULTS } };
+}
+
+async function searchTaskFiles(root, id, metadata, rawQuery) {
+  return searchTaskFilesFromInfo(await inspect(root, id, metadata), rawQuery);
+}
+
+async function searchWorkspaceFiles(root, rawQuery) {
+  const actual = await workspaceRoot(root);
+  let listed;
+  try { await repository(actual); listed = { path: actual }; }
+  catch (error) {
+    if (!String(error.message).includes('Git worktree operation failed')) throw error;
+    listed = { path: actual, prelisted: await listFilesFromDirectory(actual) };
+  }
+  return searchTaskFilesFromInfo(listed, rawQuery);
 }
 
 function parseHunks(patch, taskId) {
@@ -283,22 +522,51 @@ function selectPatch(entries, selection) {
   return result;
 }
 
-async function applySelected(root, entries, selection) {
+async function applySelected(root, entries, selection, { beforeApply } = {}) {
   const repo = await repository(root);
   if (await git(repo, ['status', '--porcelain=v1', '-z'])) throw Error('Base workspace must be clean before adopting selected task hunks.');
   const baseHead = await git(repo, ['rev-parse', 'HEAD']);
   const patch = selectPatch(entries, selection);
   const temp = path.join(os.tmpdir(), 'rabbithole-mux-' + crypto.randomBytes(12).toString('hex') + '.patch');
   await fs.writeFile(temp, patch, { flag: 'wx', mode: 0o600 });
+  let sharedCommitted = false;
   try {
     await git(repo, ['apply', '--check', '--index', temp]);
     if (await git(repo, ['rev-parse', 'HEAD']) !== baseHead || await git(repo, ['status', '--porcelain=v1', '-z'])) throw Error('Base workspace changed during hunk adoption.');
-    await git(repo, ['apply', '--index', temp]);
+    if (typeof beforeApply === 'function') {
+      const previewRoot = path.join(path.dirname(repo), '.rabbithole-preview-' + crypto.randomBytes(12).toString('hex'));
+      try {
+        await git(repo, ['worktree', 'add', '--detach', previewRoot, baseHead]);
+        const files = [...new Set(entries.flatMap((entry) => parseHunks(entry.patch, entry.taskId).flatMap((file) => file.hunks.filter((hunk) => selection.includes(hunk.id)).map(() => file.path))))];
+        const baseHashes = new Map();
+        for (const relativePath of files) {
+          const target = path.join(previewRoot, ...relativePath.split('/')), stat = await fs.lstat(target);
+          if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Selected hunks include a base path that is not a regular file.');
+          baseHashes.set(relativePath, crypto.createHash('sha256').update(await fs.readFile(target)).digest('hex'));
+        }
+        await git(previewRoot, ['apply', '--index', temp]);
+        const changes = [];
+        for (const relativePath of files) {
+          const target = path.join(previewRoot, ...relativePath.split('/'));
+          const stat = await fs.lstat(target);
+          if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Selected hunks include a path that is not a regular file.');
+          const realTarget = await fs.realpath(target), relTarget = path.relative(previewRoot, realTarget);
+          if (relTarget.startsWith('..') || path.isAbsolute(relTarget)) throw Error('Selected hunks resolve outside the task preview workspace.');
+          changes.push({ path: relativePath, bytes: await fs.readFile(target), deleted: false, expectedBaseHash: baseHashes.get(relativePath) });
+        }
+        if (await git(repo, ['rev-parse', 'HEAD']) !== baseHead || await git(repo, ['status', '--porcelain=v1', '-z'])) throw Error('Base workspace changed during hunk adoption.');
+        sharedCommitted = !!(await beforeApply(changes));
+      } finally {
+        await git(repo, ['worktree', 'remove', '--force', previewRoot]).catch(async () => { await fs.rm(previewRoot, { recursive: true, force: true }); });
+      }
+    }
+    if (await git(repo, ['rev-parse', 'HEAD']) !== baseHead) throw Error('Base branch changed during hunk adoption.');
+    await git(repo, sharedCommitted ? ['apply', '--cached', temp] : ['apply', '--index', temp]);
     return { files: [...new Set(entries.flatMap((entry) => parseHunks(entry.patch, entry.taskId).flatMap((file) => file.hunks.filter((hunk) => selection.includes(hunk.id)).map(() => file.path))))], selectedHunks: selection.length };
   } finally { await fs.rm(temp, { force: true }); }
 }
 
-async function merge(root, id, metadata) {
+async function merge(root, id, metadata, { beforeMerge } = {}) {
   const repo = await repository(root), info = await inspect(repo, id, metadata);
   if (info.dirty) throw Error('Save or commit worktree changes before merging.');
   const baseHead = await git(repo, ['rev-parse', 'HEAD']);
@@ -306,6 +574,60 @@ async function merge(root, id, metadata) {
   const baseStatus = await git(repo, ['status', '--porcelain=v1', '-z']);
   if (baseStatus) throw Error('Base workspace has uncommitted changes. Commit or stash them before merging.');
   if (info.commits < 1) throw Error('There are no committed task changes to merge.');
+  if (typeof beforeMerge === 'function') {
+    const previewRoot = path.join(path.dirname(repo), '.rabbithole-merge-preview-' + crypto.randomBytes(12).toString('hex'));
+    try {
+      await git(repo, ['worktree', 'add', '--detach', previewRoot, baseHead]);
+      await git(previewRoot, ['merge', '--no-edit', '--no-ff', info.branch]);
+      const mergeHead = await git(previewRoot, ['rev-parse', 'HEAD']);
+      const status = await git(previewRoot, ['diff', '--name-status', '-z', '--no-renames', baseHead, mergeHead]);
+      const fields = status.split('\0'); if (fields.at(-1) === '') fields.pop();
+      if (fields.length % 2 !== 0) throw Error('Git returned an incomplete merged path list.');
+      const changes = [], expected = [];
+      for (let index = 0; index < fields.length; index += 2) {
+        const operation = fields[index], relativePath = fields[index + 1];
+        if (!['A', 'M', 'D'].includes(operation) || !relativePath || relativePath.startsWith('/') || relativePath.includes('\\') || relativePath.split('/').some(part => !part || part === '.' || part === '..' || part === '.git' || part === '.codingagentlib' || part === '.codingagentlib-rust')) throw Error('Task merge includes a file operation or path that shared workspace storage cannot safely materialize.');
+        let expectedBaseHash = 'missing';
+        if (operation === 'A') {
+          try { await fs.lstat(path.join(repo, ...relativePath.split('/'))); throw Error('Task merge would overwrite an untracked or ignored base-workspace path: ' + relativePath); }
+          catch (error) { if (error.code !== 'ENOENT') throw error; }
+        } else {
+          const baseTarget = path.join(repo, ...relativePath.split('/')), baseStat = await fs.lstat(baseTarget);
+          if (!baseStat.isFile() || baseStat.isSymbolicLink()) throw Error('Task merge base path is not a regular file: ' + relativePath);
+          expectedBaseHash = crypto.createHash('sha256').update(await fs.readFile(baseTarget)).digest('hex');
+        }
+        if (operation === 'D') { changes.push({ path: relativePath, bytes: Buffer.alloc(0), deleted: true, expectedBaseHash }); expected.push({ path: relativePath, deleted: true, hash: crypto.createHash('sha256').update(Buffer.alloc(0)).digest('hex') }); continue; }
+        const target = path.join(previewRoot, ...relativePath.split('/')), stat = await fs.lstat(target);
+        if (!stat.isFile() || stat.isSymbolicLink()) throw Error('Task merge includes a path that is not a regular file: ' + relativePath);
+        const realTarget = await fs.realpath(target), relTarget = path.relative(previewRoot, realTarget);
+        if (relTarget.startsWith('..') || path.isAbsolute(relTarget)) throw Error('Task merge path resolves outside the preview workspace: ' + relativePath);
+        const bytes = await fs.readFile(target), hash = crypto.createHash('sha256').update(bytes).digest('hex');
+        changes.push({ path: relativePath, bytes, deleted: false, expectedBaseHash }); expected.push({ path: relativePath, deleted: false, hash });
+      }
+      if (await git(repo, ['rev-parse', 'HEAD']) !== baseHead) throw Error('Base branch changed during task merge preparation.');
+      const committed = await beforeMerge(changes);
+      if (committed) {
+        if (await git(repo, ['rev-parse', 'HEAD']) !== baseHead) throw Error('Base branch changed while the shared task merge was committing. The database revisions are retained.');
+        for (const item of expected) {
+          const target = path.join(repo, ...item.path.split('/'));
+          if (item.deleted) {
+            try { await fs.lstat(target); throw Error('Merged path changed after its shared database commit: ' + item.path); }
+            catch (error) { if (error.code !== 'ENOENT') throw error; }
+          } else {
+            const stat = await fs.lstat(target), realTarget = await fs.realpath(target), relTarget = path.relative(repo, realTarget);
+            if (!stat.isFile() || stat.isSymbolicLink() || relTarget.startsWith('..') || path.isAbsolute(relTarget) || crypto.createHash('sha256').update(await fs.readFile(target)).digest('hex') !== item.hash) throw Error('Merged path changed after its shared database commit: ' + item.path);
+          }
+        }
+        try { await git(repo, ['update-ref', '-m', 'RabbitHole shared task merge', 'HEAD', mergeHead, baseHead]); }
+        catch (error) { throw Error('Shared workspace files were committed, but the local Git base ref changed before merge finalization. After reviewing the current branch, run `git reset --mixed ' + mergeHead + '` if you want to finish this prepared merge. The shared revisions are retained. ' + String(error.message || error)); }
+        try { await git(repo, ['read-tree', mergeHead]); }
+        catch (error) { throw Error('The local base ref now points to the prepared merge, but its Git index could not be updated. After resolving the reported Git condition, run `git reset --mixed ' + mergeHead + '` to finish the index update. The shared revisions are retained. ' + String(error.message || error)); }
+        return { ...info, status: 'merged', mergedAt: Date.now(), mergeCommit: mergeHead, sharedChangeSet: true };
+      }
+    } finally {
+      await git(repo, ['worktree', 'remove', '--force', previewRoot]).catch(async () => { await fs.rm(previewRoot, { recursive: true, force: true }); });
+    }
+  }
   await git(repo, ['merge', '--no-edit', '--no-ff', info.branch]);
   return { ...info, status: 'merged', mergedAt: Date.now(), mergeCommit: await git(repo, ['rev-parse', 'HEAD']) };
 }
@@ -314,7 +636,9 @@ async function close(root, id, metadata) {
   const repo = await repository(root), info = await inspect(repo, id, metadata);
   if (info.dirty) throw Error('Worktree has uncommitted changes. Commit or preserve them before closing; forced removal is disabled.');
   await git(repo, ['worktree', 'remove', info.path]);
-  return { ...info, status: 'closed', closedAt: Date.now() };
+  // Keep the prepared-base contract on closed records: callers still normalize
+  // the lifecycle metadata after the worktree directory has been removed.
+  return { ...metadata, ...info, status: 'closed', closedAt: Date.now() };
 }
 
-module.exports = { prepare, inspect, diff, listFiles, resolveTaskFile, parseHunks, selectPatch, applySelected, merge, close, repository, worktreePath, MAX_TASK_FILES, MAX_TASK_FILE_SCAN, MAX_TASK_FILE_BYTES };
+module.exports = { prepare, prepareFromOrigin, prepareFromPullRequest, inspect, diff, listFiles, listWorkspaceFiles, resolveTaskFile, resolveWorkspaceFile, searchTaskFiles, searchWorkspaceFiles, parseHunks, selectPatch, applySelected, merge, close, repository, worktreePath, cliStagePathForTask, prepareCliStage, removeCliStage, MAX_TASK_FILES, MAX_TASK_FILE_SCAN, MAX_TASK_FILE_BYTES, MAX_TASK_SEARCH_QUERY_BYTES, MAX_TASK_SEARCH_FILE_BYTES, MAX_TASK_SEARCH_BYTES, MAX_TASK_SEARCH_RESULTS };

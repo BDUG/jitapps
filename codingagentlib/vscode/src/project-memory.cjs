@@ -95,7 +95,7 @@ class ProjectMemory {
     const { text, ...meta } = n;
     return { ...meta };
   }
-  async dispatch(workspace, data) {
+  async dispatch(workspace, data, { beforeWrite } = {}) {
     const file = this.file(workspace, data.project),
       action = data.action || "list";
     if (["save", "delete"].includes(action)) {
@@ -144,6 +144,10 @@ class ProjectMemory {
           throw Error(
             "A project supports up to 500 notes and 5 MB; split oversized projects before saving",
           );
+        if (beforeWrite !== undefined) {
+          if (typeof beforeWrite !== "function") throw Error("Project-memory write hook must be a function");
+          await beforeWrite({ file, text, action });
+        }
         temp = file + "." + crypto.randomUUID() + ".tmp";
         await fs.writeFile(temp, text, { mode: 0o600, flag: "wx" });
         await fs.rename(temp, file);

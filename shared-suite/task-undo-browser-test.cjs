@@ -147,7 +147,7 @@ const assert = require("node:assert/strict"),
             format: "suite-worklist/v1",
             tasks: [
               {
-                tool: "mockiX",
+                tool: "codeiX",
                 title: "Incoming work",
                 task: { id: "new", text: "Imported task", done: true },
               },

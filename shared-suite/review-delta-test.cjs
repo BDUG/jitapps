@@ -55,7 +55,7 @@ assert.equal(
     .selection.length,
   0,
 );
-assert.throws(() => C.reviewDelta(old, report([], "mockiX"), []), /this app/);
+assert.throws(() => C.reviewDelta(old, report([], "codeiX"), []), /this app/);
 for (const indices of [[99], [-1], [0.5], ["0"], null])
   assert.throws(() => C.reviewDelta(old, current, indices), /unavailable/);
 const states = delta.comparison.items

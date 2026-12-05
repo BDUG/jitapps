@@ -1,8 +1,8 @@
 # graphiX
 
-A standalone, local-first SVG editor with an Architex-inspired workspace. No build, package installation, account or AI service is required. Documents stay in your browser unless you export them.
+A standalone, local-first SVG editor with an suite-style workspace. No build, package installation, account or AI service is required. Documents stay in your browser unless you export them.
 
-Open `graphiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/graphiX/`. The existing Architex server also serves this folder.
+Open `graphiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/graphiX/`. The suite server also serves this folder.
 
 ## Draw and edit
 
@@ -34,7 +34,7 @@ Supported imports include paths, geometric shapes, text, groups, gradients, clip
 
 ## Verification
 
-`node graphiX/browser-test.cjs` runs the functional browser checks with Playwright and Chromium. Serve the repository on port 8000 first. The test covers drawing, properties, handle resizing, undo/redo, persistence, SVG/PNG exports and sanitized input. Playwright must be available to Node and Chromium at `/usr/bin/chromium` (the same development setup as Architex).
+`node graphiX/browser-test.cjs` runs the functional browser checks with Playwright and Chromium. Serve the repository on port 8000 first. The test covers drawing, properties, handle resizing, undo/redo, persistence, SVG/PNG exports and sanitized input. Playwright must be available to Node and Chromium at `/usr/bin/chromium` (the same local setup).
 
 
 ## Tool-specific AI chat

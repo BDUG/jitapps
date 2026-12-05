@@ -9,6 +9,9 @@
   let undoStack = [];
   let redoStack = [];
   let busy = false;
+  let trackiXInboxItems = [];
+  let trackiXInboxPolling = false;
+  let trackiXInboxTimer = null;
 
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -44,7 +47,7 @@
 
   function selectedEvidence() {
     const issue = selectedIssue();
-    return issue ? doc.evidence.filter(item => item.issueKey === issue.key).slice().reverse() : [];
+    return issue ? doc.evidence.filter(item => item.issueKey === issue.key).slice().reverse().sort((a, b) => Number(b.finding?.status === 'open') - Number(a.finding?.status === 'open')) : [];
   }
 
   function renderEvidence() {
@@ -84,26 +87,38 @@
     list.replaceChildren();
     for (const item of selectedEvidence()) {
       const row = document.createElement('li');
+      row.dataset.evidenceId = item.id;
       const label = document.createElement('strong');
       const state = Trackix.evidenceStatus(item, doc);
-      label.textContent = `${item.type} · ${state}${item.requirementId ? ` · ${item.requirementId} v${item.requirementVersion}` : ''}`;
+      label.textContent = `${item.type} · ${item.finding ? `${item.finding.status} · ${item.finding.severity} · ` : ''}${state}${item.requirementId ? ` · ${item.requirementId} v${item.requirementVersion}` : ''}`;
       const detail = document.createElement('p');
-      detail.textContent = `${item.text} · ${item.source} · ${item.createdAt}`;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.textContent = 'Remove';
-      remove.setAttribute('aria-label', `Remove ${item.type} evidence`);
-      remove.onclick = () => {
-        const next = copy(doc);
-        next.evidence = next.evidence.filter(entry => entry.id !== item.id);
-        commit(next);
-      };
-      row.append(label, detail, remove);
+      detail.textContent = `${item.text}${item.finding ? ` · ${item.finding.path}${item.finding.line ? ':' + item.finding.line : ''}` : ''} · ${item.source} · ${item.createdAt}`;
+      row.append(label, detail);
+      if (item.finding) {
+        const disposition = (status, text) => {
+          const button = document.createElement('button'); button.type = 'button'; button.textContent = text;
+          button.setAttribute('aria-label', `${text} finding ${item.id}`);
+          button.onclick = () => {
+            const next = copy(doc), finding = next.evidence.find(entry => entry.id === item.id)?.finding;
+            if (!finding) return;
+            finding.status = status; finding.updatedAt = new Date().toISOString(); commit(next);
+            $('status').textContent = `Finding ${item.id} marked ${status}.`;
+          };
+          row.append(button);
+        };
+        if (item.finding.status === 'open') { disposition('resolved', 'Resolve'); disposition('dismissed', 'Dismiss'); }
+        else disposition('open', 'Reopen');
+      } else {
+        const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Remove';
+        remove.setAttribute('aria-label', `Remove ${item.type} evidence`);
+        remove.onclick = () => { const next = copy(doc); next.evidence = next.evidence.filter(entry => entry.id !== item.id); commit(next); };
+        row.append(remove);
+      }
       list.append(row);
     }
   }
 
-  function addEvidence(type, text, status = 'pending', source = 'manual', requirementId = '', binding = null) {
+  function addEvidence(type, text, status = 'pending', source = 'manual', requirementId = '', binding = null, finding = null) {
     const issue = binding?.issueKey ? doc.issues.find(item => item.key === binding.issueKey) : selectedIssue();
     if (!issue) throw Error('Select an issue first.');
     const next = copy(doc);
@@ -113,6 +128,7 @@
       createdAt: new Date().toISOString(), version: 1,
       inputRevision: binding?.inputRevision || Trackix.issueRevision(issue),
     };
+    if (type === 'review' && finding) evidence.finding = finding;
     if (type === 'check' && requirementId) {
       const requirement = next.requirements.find(item => item.id === requirementId && item.issueKey === issue.key);
       if (!requirement && !binding) throw Error('Select a current acceptance requirement for this check result.');
@@ -127,10 +143,31 @@
   async function importTrailFile(file) {
     if (!file) return;
     if (file.size > 1024 * 1024) throw Error('Trail bundle exceeds the 1 MB import limit.');
-    const records = Trackix.importTrailBundle(JSON.parse(await file.text()));
+    return importTrailBundle(JSON.parse(await file.text()));
+  }
+
+  function importTrailBundle(bundle) {
+    const records = Trackix.importTrailBundle(bundle);
     const next = copy(doc);
     const hasImportedEvidence = (type, issueKey, source, marker) => next.evidence.some(item => item.type === type
       && item.issueKey === issueKey && item.source === source && item.text.startsWith(marker));
+    const pullRequestDetails = record => record.status === 'available'
+      ? `${record.state} · review ${record.reviewDecision} · mergeability ${record.mergeable} · ${record.checks}${record.url ? ` · ${record.url}` : ''}`
+      : 'remote status unavailable';
+    const pullRequestImportAction = record => {
+      const marker = `task ${record.taskId} · GitHub PR #${record.pullRequestNumber} · `;
+      const prior = next.evidence.filter(item => item.type === 'check' && item.issueKey === record.issueKey
+        && item.source === 'VS Code multiplexer' && item.text.startsWith(marker));
+      const observedTimestamp = Date.parse(record.createdAt);
+      const latest = prior.map(item => ({ item, timestamp: Date.parse(item.createdAt) }))
+        .filter(entry => Number.isFinite(entry.timestamp))
+        .reduce((found, entry) => !found || entry.timestamp >= found.timestamp ? entry : found, null);
+      if (latest && Number.isFinite(observedTimestamp) && latest.timestamp > observedTimestamp) return { action: 'skip' };
+      const sameDetails = latest && latest.item.text.startsWith(`${marker}${pullRequestDetails(record)} · observed `);
+      if (sameDetails && Number.isFinite(observedTimestamp) && observedTimestamp > latest.timestamp) return { action: 'refresh', item: latest.item };
+      if (sameDetails) return { action: 'skip' };
+      return { action: 'append' };
+    };
     let incomingEvidence = 0;
     for (const record of records) {
       if (!next.issues.some(entry => entry.key === record.issueKey)) continue;
@@ -139,6 +176,8 @@
         const diff = `task ${record.taskId} · workspace diff ${record.commit} ·`;
         if (!hasImportedEvidence('commit', record.issueKey, 'VS Code workspace snapshot', commit)) incomingEvidence++;
         if (!hasImportedEvidence('diff', record.issueKey, 'VS Code workspace snapshot', diff)) incomingEvidence++;
+      } else if (record.recordType === 'pull-request') {
+        if (pullRequestImportAction(record).action === 'append') incomingEvidence++;
       } else {
         const isTrace = record.recordType === 'trace', isCheckpoint = record.recordType === 'checkpoint', isCheck = record.recordType === 'check';
         const type = isTrace ? 'trace' : isCheckpoint ? 'checkpoint' : isCheck ? 'check' : 'session';
@@ -153,7 +192,7 @@
       }
     }
     if (next.evidence.length + incomingEvidence > 2000) throw Error(`Import would exceed trackiX's 2,000 evidence limit. Remove ${next.evidence.length + incomingEvidence - 2000} existing evidence item${next.evidence.length + incomingEvidence - 2000 === 1 ? '' : 's'} before importing.`);
-    let imported = 0, skipped = 0;
+    let imported = 0, refreshed = 0, skipped = 0;
     for (const record of records) {
       const issue = next.issues.find(entry => entry.key === record.issueKey);
       if (!issue) { skipped++; continue; }
@@ -176,6 +215,36 @@
           const files = record.paths.length ? record.paths.join(', ') : 'no tracked or untracked file paths';
           add('diff', `${diffMarker} ${record.paths.length} paths · +${record.insertions}/-${record.deletions} lines · ${files}${record.omittedPaths ? ` · ${record.omittedPaths} additional paths omitted` : ''} · observed ${record.createdAt}`);
         }
+        continue;
+      }
+      if (record.recordType === 'pull-request') {
+        const marker = `task ${record.taskId} · GitHub PR #${record.pullRequestNumber} · `;
+        const importAction = pullRequestImportAction(record);
+        if (importAction.action === 'skip') { skipped++; continue; }
+        const details = pullRequestDetails(record);
+        const text = Trackix.redactEvidenceText(`${marker}${details} · observed ${record.createdAt}`).slice(0, 4000);
+        if (importAction.action === 'refresh') {
+          importAction.item.createdAt = record.createdAt;
+          importAction.item.text = text;
+          refreshed++;
+          continue;
+        }
+        const prior = next.evidence.filter(item => item.type === 'check' && item.issueKey === record.issueKey
+          && item.source === 'VS Code multiplexer' && item.text.startsWith(marker));
+        const status = 'pending';
+        // Keep the audit trail, but make an older observation visibly stale when
+        // a newer PR state arrives. trackiX evidence status is not a PR verdict.
+        for (const item of prior) {
+          if (item.status !== 'stale') item.status = 'stale';
+        }
+        next.evidence.push({
+          id:'trail-' + (root.crypto?.randomUUID?.() || Date.now().toString(36) + '-' + imported),
+          type:'check', issueKey:record.issueKey,
+          text,
+          source:'VS Code multiplexer', status, createdAt:record.createdAt,
+          version:1, inputRevision:Trackix.issueRevision(issue),
+        });
+        imported++;
         continue;
       }
       if (record.recordType === 'trace' || record.recordType === 'checkpoint') {
@@ -221,8 +290,71 @@
       });
       imported++;
     }
-    if (imported) commit(next);
-    $('status').textContent = `Imported ${imported} trail record${imported === 1 ? '' : 's'}; skipped ${skipped} duplicate or unlinked record${skipped === 1 ? '' : 's'}. Session completion is not acceptance verification.`;
+    if (imported || refreshed) commit(next);
+    $('status').textContent = `Imported ${imported} trail record${imported === 1 ? '' : 's'}; refreshed ${refreshed} existing observation${refreshed === 1 ? '' : 's'}; skipped ${skipped} duplicate, out-of-date, or unlinked record${skipped === 1 ? '' : 's'}. Session completion is not acceptance verification.`;
+    return { imported, refreshed, skipped };
+  }
+
+  function renderTrackixInbox() {
+    const section = $('live-trails'), list = $('live-trails-list'), status = $('live-trails-status');
+    if (!section || !list || !status) return;
+    section.hidden = !trackiXInboxItems.length;
+    list.replaceChildren();
+    for (const item of trackiXInboxItems) {
+      const row = document.createElement('li');
+      const summary = document.createElement('div'); summary.className = 'live-trail-summary';
+      const keys = [...new Set((item.bundle?.records || []).map(record => String(record.issueKey || '').toUpperCase()))].filter(Boolean).sort();
+      const matching = keys.filter(key => doc.issues.some(issue => issue.key === key));
+      const title = document.createElement('strong'); title.textContent = `${item.recordCount} evidence records · ${keys.join(', ') || 'no issue keys'}`;
+      const detail = document.createElement('p'); detail.textContent = `${matching.length} issue key${matching.length === 1 ? '' : 's'} match this board · received ${new Date(item.createdAt * 1000).toLocaleString()}`;
+      summary.append(title, detail);
+      const actions = document.createElement('div'); actions.className = 'live-trail-actions';
+      const apply = document.createElement('button'); apply.type = 'button'; apply.textContent = 'Review and import'; apply.disabled = matching.length === 0;
+      apply.onclick = async () => {
+        if (!matching.length) return;
+        if (!confirm(`Import ${item.recordCount} VS Code evidence records for ${matching.join(', ')} into this trackiX board? Records for other issues will be skipped. Nothing runs when evidence is imported.`)) return;
+        try {
+          const result = importTrailBundle(item.bundle);
+          await acknowledgeTrackixInboxItem(item.id);
+          status.textContent = `Imported ${result.imported} pending VS Code trail records; refreshed ${result.refreshed} existing observations; skipped ${result.skipped} duplicates, out-of-date, or unlinked records.`;
+        } catch (error) { status.textContent = 'Pending trail import failed: ' + String(error.message || error).slice(0, 240); }
+      };
+      const dismiss = document.createElement('button'); dismiss.type = 'button'; dismiss.textContent = 'Dismiss';
+      dismiss.onclick = async () => {
+        if (!confirm('Remove this pending VS Code evidence bundle from the local inbox without importing it?')) return;
+        try { await acknowledgeTrackixInboxItem(item.id); status.textContent = 'Pending evidence bundle dismissed.'; }
+        catch (error) { status.textContent = 'Could not dismiss pending evidence: ' + String(error.message || error).slice(0, 240); }
+      };
+      actions.append(apply, dismiss); row.append(summary, actions); list.append(row);
+    }
+    if (!trackiXInboxItems.length) status.textContent = 'No pending evidence bundles.';
+    else status.textContent = `${trackiXInboxItems.length} local bundle${trackiXInboxItems.length === 1 ? '' : 's'} pending. Import is explicit; nothing runs.`;
+  }
+
+  function localSuiteOriginAvailable() {
+    return ['localhost', '127.0.0.1', '::1'].includes(location.hostname) && ['http:', 'https:'].includes(location.protocol);
+  }
+
+  async function refreshTrackixInbox() {
+    if (trackiXInboxPolling || !localSuiteOriginAvailable()) return;
+    trackiXInboxPolling = true;
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const response = await fetch('/api/trackix-trails', { cache: 'no-store', signal: controller.signal, headers: { 'X-Architex-Request': '1' } });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!data || !Array.isArray(data.items) || data.items.length > 20) throw Error('Invalid local inbox response.');
+      trackiXInboxItems = data.items.filter(item => item && typeof item.id === 'string' && item.bundle && Array.isArray(item.bundle.records)).slice(0, 20);
+      renderTrackixInbox();
+    } catch { /* The local suite server or inbox may be unavailable; manual file import remains available. */ }
+    finally { clearTimeout(timer); trackiXInboxPolling = false; }
+  }
+
+  async function acknowledgeTrackixInboxItem(id) {
+    const response = await fetch('/api/trackix-trails?id=' + encodeURIComponent(id), { method: 'DELETE', cache: 'no-store', headers: { 'X-Architex-Request': '1' } });
+    if (!response.ok) throw Error('The local inbox did not acknowledge the imported or dismissed bundle.');
+    trackiXInboxItems = trackiXInboxItems.filter(item => item.id !== id);
+    renderTrackixInbox();
   }
 
   function filteredIssues() {
@@ -236,7 +368,7 @@
       const trail = doc.evidence.filter(item => item.issueKey === i.key)
         .map(item => `${item.type} ${item.status} ${item.source} ${item.text}`).join(' ');
       const requirements = (doc.requirements || []).filter(item => item.issueKey === i.key).map(item => `${item.id} ${item.text}`).join(' ');
-      if (q && !`${i.key} ${i.summary} ${i.description} ${i.assignee} ${i.reporter} ${(i.labels || []).join(' ')} ${comments} ${requirements} ${trail}`.toLowerCase().includes(q)) return false;
+      if (q && !`${i.key} ${i.summary} ${i.description} ${i.assignee} ${i.reporter} ${(i.labels || []).join(' ')} ${comments} ${requirements} ${trail} ${(doc.evidence || []).filter(item => item.issueKey === i.key).map(item => item.finding?.path || '').join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }
@@ -301,12 +433,37 @@
         commentsEl.append(li);
       }
     }
+    const trackerLinks = $('tracker-links');
+    if (trackerLinks) {
+      trackerLinks.replaceChildren();
+      for (const ref of iss.trackerLinks || []) {
+        const row = document.createElement('li');
+        const name = document.createElement('strong');
+        name.textContent = `${ref.provider} · ${ref.id}`;
+        row.append(name);
+        if (ref.url) {
+          const link = document.createElement('a');
+          link.href = ref.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          link.textContent = ' Open';
+          row.append(link);
+        }
+        trackerLinks.append(row);
+      }
+    }
   }
 
   function renderBoardOnly() {
     const m = Trackix.metrics(doc);
     if ($('metrics-bar')) {
       $('metrics-bar').textContent = `${m.total} issues · ${m.counts.in_progress} in progress · ${m.donePoints}/${m.totalPoints} pts done · ${m.blocked} blocked`;
+    }
+    const trackerLinks = doc.issues.flatMap(issue => issue.trackerLinks || []);
+    const trackerMode = $('tracker-mode');
+    if (trackerMode) {
+      trackerMode.textContent = trackerLinks.length
+        ? `Local Kanban active · ${trackerLinks.length} issue${trackerLinks.length === 1 ? '' : 's'} linked to external trackers`
+        : 'Standalone local Kanban · no external tracker needed';
+      trackerMode.dataset.connected = trackerLinks.length ? 'true' : 'false';
     }
     TrackixRender.renderBoard($('board-wrap'), doc, {
       issues: filteredIssues(),
@@ -351,6 +508,7 @@
   }
 
   function bindEvents() {
+    $('refresh-live-trails')?.addEventListener('click', refreshTrackixInbox);
     $('name').onchange = () => {
       const next = copy(doc);
       next.name = $('name').value.trim() || 'Untitled Board';
@@ -450,7 +608,7 @@
       if ($('requirement-id').value === requirement.id) { $('requirement-id').value = ''; $('requirement-text').value = ''; }
       $('status').textContent = `Removed ${requirement.id}; linked check results are stale.`;
     };
-    $('trail-type').onchange = () => { if ($('trail-type').value !== 'check') $('trail-requirement').value = ''; renderEvidence(); };
+    $('trail-type').onchange = () => { if ($('trail-type').value !== 'check') $('trail-requirement').value = ''; $('finding-fields').hidden = $('trail-type').value !== 'review'; renderEvidence(); };
 
     $('new-board').onclick = () => {
       commit(Trackix.createDefault());
@@ -494,7 +652,7 @@
       const num = next.nextNumber || (next.issues.length + 1);
       const id = 'iss-' + (root.crypto?.randomUUID?.() || Date.now().toString(36));
       const key = `${next.projectKey}-${num}`;
-      next.issues.unshift({ ...copy(iss), id, key, summary: iss.summary + ' (copy)', comments: [] });
+      next.issues.unshift({ ...copy(iss), id, key, summary: iss.summary + ' (copy)', comments: [], trackerLinks: [] });
       next.activeId = id;
       next.nextNumber = num + 1;
       commit(next);
@@ -506,7 +664,8 @@
       if (!iss) return;
       const linkedEvidence = doc.evidence.filter(item => item.issueKey === iss.key).length;
       const linkedRequirements = (doc.requirements || []).filter(item => item.issueKey === iss.key).length;
-      if ((linkedEvidence || linkedRequirements) && !confirm(`Delete ${iss.key} and its ${linkedRequirements} acceptance requirement${linkedRequirements === 1 ? '' : 's'} and ${linkedEvidence} trail record${linkedEvidence === 1 ? '' : 's'}? Undo can restore them while this page remains open.`)) return;
+      const linkedTrackers = (iss.trackerLinks || []).length;
+      if ((linkedEvidence || linkedRequirements || linkedTrackers) && !confirm(`Delete ${iss.key} and its ${linkedRequirements} acceptance requirement${linkedRequirements === 1 ? '' : 's'}, ${linkedEvidence} trail record${linkedEvidence === 1 ? '' : 's'}, and ${linkedTrackers} saved tracker reference${linkedTrackers === 1 ? '' : 's'}? Remote tracker issues will remain. Undo can restore local data while this page remains open.`)) return;
       const next = copy(doc);
       next.issues = next.issues.filter(i => i.id !== iss.id);
       next.requirements = (next.requirements || []).filter(item => item.issueKey !== iss.key);
@@ -550,8 +709,13 @@
       const status = $('trail-status').value;
       const text = $('trail-text').value.trim();
       if (!text) { $('trail-text').focus(); return; }
-      try { addEvidence(type, text, status, 'manual', $('trail-requirement').value); $('trail-text').value = ''; $('status').textContent = 'Evidence linked to issue'; }
-      catch (error) { $('status').textContent = error.message; }
+      try {
+        const finding = type === 'review' ? { severity: $('finding-severity').value, path: $('finding-path').value.trim(), ...( $('finding-line').value ? { line: Number($('finding-line').value) } : {}), status: 'open', updatedAt: new Date().toISOString() } : null;
+        addEvidence(type, text, status, 'manual', $('trail-requirement').value, null, finding);
+        $('trail-text').value = '';
+        if (type === 'review') { $('finding-path').value = ''; $('finding-line').value = ''; }
+        $('status').textContent = type === 'review' ? 'Actionable review finding linked to issue' : 'Evidence linked to issue';
+      } catch (error) { $('status').textContent = error.message; }
     };
 
     $('add-comment').onclick = () => {
@@ -599,6 +763,133 @@
       setTimeout(() => URL.revokeObjectURL(url), 10000);
       $('export-dialog').close();
     };
+
+    const trackerProvider = $('tracker-provider');
+    const trackerDialog = $('tracker-dialog');
+    const trackerUi = () => {
+      const provider = trackerProvider.value;
+      const currentIssue = selectedIssue();
+      const importing = $('tracker-action').value === 'import';
+      const savedLink = currentIssue?.trackerLinks?.find(ref => ref.provider === provider) || null;
+      $('tracker-base').value = savedLink?.baseUrl || '';
+      $('tracker-target').value = savedLink?.target || '';
+      $('tracker-workspace').value = savedLink?.workspace || '';
+      $('tracker-project').value = savedLink?.projectId || '';
+      $('tracker-jira-user').value = savedLink?.jiraUser || '';
+      $('tracker-jira-version').value = savedLink?.jiraVersion || '3';
+      const special = ['youtrack', 'openproject', 'taiga'].includes(provider);
+      $('tracker-target-row').hidden = special;
+      $('tracker-workspace-row').hidden = provider !== 'plane';
+      $('tracker-project-row').hidden = !special;
+      $('tracker-jira-user-row').hidden = provider !== 'jira';
+      $('tracker-jira-version-row').hidden = provider !== 'jira';
+      $('tracker-jira-type-row').hidden = provider !== 'jira' || importing;
+      $('tracker-target').required = !special;
+      $('tracker-project').required = special;
+      $('tracker-workspace').required = provider === 'plane';
+      $('tracker-base').required = ['jira', 'youtrack', 'openproject', 'redmine'].includes(provider);
+      const defaults = { jira: 'PROJ', github: 'owner/repository', gitlab: 'project path or numeric project ID', linear: 'team UUID', plane: 'project UUID', redmine: 'project identifier' };
+      $('tracker-target-row').firstChild.textContent = `${({ jira: 'Jira project key', github: 'GitHub repository', gitlab: 'GitLab project', linear: 'Linear team ID', plane: 'Plane project ID', redmine: 'Redmine project ID' })[provider] || 'Project or repository'} `;
+      $('tracker-target').placeholder = defaults[provider] || '';
+      $('tracker-help').textContent = provider === 'jira' ? 'Use your Jira site URL, project key, and API token. Jira Cloud requires your account email; Data Center can use a personal access token. Import uses API v3 for Cloud or v2 for Data Center.'
+        : provider === 'taiga' ? 'Use a Taiga API access token. The project ID is numeric.'
+        : provider === 'openproject' ? 'Use an OpenProject API key and numeric project ID.'
+          : provider === 'youtrack' ? 'Use a permanent YouTrack token and project ID (for example 0-0).'
+            : provider === 'plane' ? 'Use a Plane personal access token, workspace slug, and project UUID.'
+              : provider === 'linear' ? 'Use a Linear API key and team UUID.'
+                : provider === 'redmine' ? 'Use a Redmine API key and project identifier.'
+                  : provider === 'gitlab' ? 'Use a GitLab access token with permission to create project issues.'
+                    : 'Use a GitHub token with Issues write permission.';
+      if (savedLink) $('tracker-help').textContent += ' This issue is already linked here; the action will update its remote title and description.';
+      $('do-tracker').textContent = importing ? 'Import remote issues' : (savedLink ? 'Update linked issue' : 'Create remote issue');
+      $('tracker-description').textContent = importing
+        ? 'Adds remote issues that are not already linked to this board. Existing local issues are left unchanged. Credentials are sent once to the local connector and are not saved.'
+        : 'Creates or updates the selected remote issue. The action cannot be undone from trackiX. Credentials are sent once to the local connector and are not saved in this board.';
+    };
+    $('open-tracker').onclick = () => {
+      $('tracker-action').value = 'send';
+      trackerUi(); trackerDialog.showModal(); $('tracker-token').focus();
+    };
+    $('tracker-action').onchange = trackerUi;
+    trackerProvider.onchange = () => { $('tracker-token').value = ''; trackerUi(); };
+    $('tracker-close').onclick = () => { trackerDialog.close(); $('tracker-token').value = ''; };
+    trackerDialog.onclose = () => { $('tracker-token').value = ''; };
+    $('do-tracker').onclick = async () => {
+      const issue = selectedIssue();
+      const importing = $('tracker-action').value === 'import';
+      if (!issue && !importing) return;
+      const provider = trackerProvider.value;
+      const savedLink = issue?.trackerLinks?.find(ref => ref.provider === provider) || null;
+      if (!$('tracker-token').value.trim()) { $('tracker-token').focus(); $('status').textContent = 'Enter an access token for this request.'; return; }
+      if (['jira', 'youtrack', 'openproject', 'redmine'].includes(provider) && !$('tracker-base').value.trim()) { $('tracker-base').focus(); $('status').textContent = 'Enter the tracker instance URL.'; return; }
+      if ((importing || !savedLink || ['github', 'gitlab', 'plane'].includes(provider)) && !['youtrack', 'openproject', 'taiga'].includes(provider) && !$('tracker-target').value.trim()) { $('tracker-target').focus(); $('status').textContent = 'Enter the destination project or team.'; return; }
+      if ((importing || !savedLink) && ['youtrack', 'openproject', 'taiga'].includes(provider) && !$('tracker-project').value.trim()) { $('tracker-project').focus(); $('status').textContent = 'Enter the destination project ID.'; return; }
+      if (provider === 'plane' && !($('tracker-workspace').value.trim() || savedLink?.workspace)) { $('tracker-workspace').focus(); $('status').textContent = 'Enter the Plane workspace slug.'; return; }
+      const button = $('do-tracker');
+      button.disabled = true;
+      $('status').textContent = `${importing ? 'Loading issues from' : 'Sending issue to'} ${provider}…`;
+      const payload = {
+        ...(importing ? { action: 'list', provider, baseUrl: $('tracker-base').value.trim(), target: $('tracker-target').value.trim(), workspace: $('tracker-workspace').value.trim(), projectId: $('tracker-project').value.trim(), jiraUser: $('tracker-jira-user').value.trim(), jiraVersion: $('tracker-jira-version').value }
+          : savedLink ? { action: 'update', reference: {
+          ...savedLink,
+          baseUrl: $('tracker-base').value.trim() || savedLink.baseUrl,
+          target: $('tracker-target').value.trim() || savedLink.target,
+          workspace: $('tracker-workspace').value.trim() || savedLink.workspace,
+          projectId: $('tracker-project').value.trim() || savedLink.projectId,
+          jiraVersion: $('tracker-jira-version').value,
+          jiraUser: $('tracker-jira-user').value.trim() || savedLink.jiraUser || '',
+        } } : {
+          provider, baseUrl: $('tracker-base').value.trim(), target: $('tracker-target').value.trim(),
+          workspace: $('tracker-workspace').value.trim(), projectId: $('tracker-project').value.trim(),
+          jiraUser: $('tracker-jira-user').value.trim(), jiraVersion: $('tracker-jira-version').value,
+          issueType: $('tracker-jira-type').value.trim() || 'Task',
+        }),
+        token: $('tracker-token').value,
+        ...(!importing ? { issue: { summary: issue.summary, description: issue.description } } : {}),
+      };
+      try {
+        const response = await fetch(new URL('/api/trackers', location.origin), {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Architex-Request': '1' },
+          credentials: 'same-origin', redirect: 'error', body: JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (!response.ok) throw Error(result.error || `Connector returned HTTP ${response.status}.`);
+        if (importing) {
+          if (!Array.isArray(result.issues)) throw Error('Tracker returned an invalid issue list.');
+          const next = copy(doc);
+          let imported = 0;
+          const trackerIdentity = ref => `${ref.provider}:${ref.baseUrl || ''}:${ref.workspace || ''}:${ref.target || ''}:${ref.projectId || ''}:${ref.remoteKey || ref.id}`;
+          const existing = new Set(next.issues.flatMap(local => (local.trackerLinks || []).map(trackerIdentity)));
+          for (const remote of result.issues.slice(0, 100)) {
+            const identity = trackerIdentity({ ...remote, provider });
+            if (existing.has(identity)) continue;
+            const number = next.nextNumber || (next.issues.length + 1);
+            const id = 'iss-' + (root.crypto?.randomUUID?.() || Date.now().toString(36) + '-' + imported);
+            next.issues.push({ id, key: `${next.projectKey}-${number}`, type: ['epic', 'story', 'task', 'bug', 'subtask'].includes(remote.type) ? remote.type : 'task', summary: String(remote.summary || '').slice(0, 240), description: String(remote.description || '').slice(0, 8000), status: ['backlog', 'todo', 'in_progress', 'in_review', 'done'].includes(remote.status) ? remote.status : 'backlog', priority: ['lowest', 'low', 'medium', 'high', 'highest'].includes(remote.priority) ? remote.priority : 'medium', assignee: String(remote.assignee || '').slice(0, 120), reporter: provider, sprintId: null, parentKey: null, points: null, labels: Array.isArray(remote.labels) ? remote.labels.slice(0, 20).map(label => String(label).slice(0, 40)) : [], blockedBy: [], comments: [], trackerLinks: [{ provider, id: String(remote.id || remote.remoteKey), remoteKey: String(remote.remoteKey || remote.id), url: String(remote.url || ''), baseUrl: String(remote.baseUrl || payload.baseUrl || ''), target: String(remote.target || payload.target || ''), workspace: String(remote.workspace || payload.workspace || ''), projectId: String(remote.projectId || payload.projectId || ''), ...(provider === 'jira' ? { jiraVersion: String(remote.jiraVersion || payload.jiraVersion || '3'), jiraUser: String(remote.jiraUser || payload.jiraUser || '') } : {}), createdAt: new Date().toISOString() }] });
+            next.nextNumber = number + 1;
+            existing.add(identity);
+            imported++;
+          }
+          commit(next);
+          $('status').textContent = `Imported ${imported} new ${provider} issue${imported === 1 ? '' : 's'}; existing linked issues were skipped.`;
+        } else {
+          const latest = doc.issues.find(item => item.id === issue.id);
+          if (!latest) throw Error('The local issue was removed during the request. The remote issue may already exist.');
+          const next = copy(doc);
+          const target = next.issues.find(item => item.id === issue.id);
+          if (savedLink) target.trackerLinks = (target.trackerLinks || []).map(ref => ref.provider === provider ? { ...ref, ...result } : ref);
+          else target.trackerLinks = [...(target.trackerLinks || []), { ...result, createdAt: new Date().toISOString() }].slice(-20);
+          commit(next);
+          $('status').textContent = `${savedLink ? 'Updated' : 'Created'} ${result.id} in ${provider}.`;
+        }
+        trackerDialog.close();
+      } catch (error) {
+        $('status').textContent = `Tracker integration failed: ${error.message}`;
+      } finally {
+        $('tracker-token').value = '';
+        button.disabled = false;
+      }
+    };
   }
 
   root.TrackixApp = {
@@ -620,5 +911,12 @@
   if (typeof document !== 'undefined') {
     bindEvents();
     renderAll();
+    refreshTrackixInbox();
+    trackiXInboxTimer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') refreshTrackixInbox();
+    }, 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden') refreshTrackixInbox();
+    });
   }
 })(typeof window === 'undefined' ? globalThis : window);

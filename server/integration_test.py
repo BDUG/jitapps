@@ -46,7 +46,7 @@ class UnifiedServerTest(unittest.TestCase):
                 self.assertEqual(hidden.exception.code, 404)
                 self.assertIn('profiles', json.loads(get('/api/admin/config', {'X-Architex-Admin':'1'})[0]))
                 self.assertIn('configured', json.loads(get('/api/research/settings', {'X-Architex-Request':'1'})[0]))
-                for tool in ['schematiX','mergiX','rstiX','architex','graphiX','textiX','sheetiX','codeiX','automatextiX','reportiX','appiX','presentiX','sketchiX','mindiX','projectiX']:
+                for tool in ['schematiX','mergiX','graphiX','textiX','sheetiX','codeiX','automatextiX','reportiX','presentiX','sketchiX','mindiX','projectiX']:
                     self.assertIn(b'<html', get('/'+tool+'/')[0].lower())
                 for editor in ['sketch','shape']:
                     self.assertIn(b'artwork.js', get('/sketchiX/'+editor+'.html')[0])

@@ -4,13 +4,30 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os');
 const path = require('node:path');
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const { execFileSync } = require('node:child_process');
-const crypto = require('node:crypto');
 const { MultiplexerViewProvider } = require('../src/multiplexer-view.cjs');
 const Model = require('../src/multiplexer-model.cjs');
 
 function host(root, storage = new Map(), runner = async () => ({ status: 'complete' }), workspaceChoices = [], dialogs = {}) {
+  const memoryGet = storage.get.bind(storage), memorySet = storage.set.bind(storage);
+  const isBoardFile = (key) => typeof key === 'string' && key.endsWith(path.join('.codingagentlib', 'multiplexer', 'board-v1.json'));
+  storage.get = (key) => {
+    if (isBoardFile(key)) {
+      try { return JSON.parse(fsSync.readFileSync(key, 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    return memoryGet(key);
+  };
+  storage.set = (key, value) => {
+    if (isBoardFile(key)) {
+      fsSync.mkdirSync(path.dirname(key), { recursive: true });
+      fsSync.writeFileSync(key, JSON.stringify(value, null, 2) + '\n');
+      return storage;
+    }
+    return memorySet(key, value);
+  };
   const messages = [];
   const exportPath = path.join(root || os.tmpdir(), 'codingagent-trail-fixture.json');
   let onMessage = null, onDispose = null;
@@ -35,6 +52,7 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
     getModelChoices: () => [{ id: 'relay', label: 'Suite relay' }],
     getMultiAgentConfig: dialogs.getMultiAgentConfig,
     getCliRuntimeState: dialogs.getCliRuntimeState,
+    getRunOwnerId: dialogs.getRunOwnerId,
     closeBrowserTask: dialogs.closeBrowserTask,
     stopCliTask: dialogs.stopCliTask,
     readTrailSessions: dialogs.readTrailSessions, approveCli: async () => dialogs.cliApproved === true, worktrees: dialogs.worktrees,
@@ -47,6 +65,34 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
   });
   return { provider, view, messages, runnerCalls, storage, exportPath, dispatch: (message) => onMessage?.(message), dispose: () => onDispose?.() };
 }
+
+test('quick task save writes a new draft against the loaded empty board revision', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-quick-save-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const h = host(root);
+  await h.provider.resolveWebviewView(h.view);
+  await h.provider.load();
+  await h.provider.receive({ command: 'createQuickTask', title: 'First task', goal: 'Save the first board draft' });
+  const saved = JSON.parse(await fs.readFile(h.provider.storageKey(root), 'utf8'));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].title, 'First task');
+  assert.equal(h.provider.tasks[0].status, 'draft');
+  assert.ok(h.messages.some((message) => message.kind === 'quickTaskSaved' && message.title === 'First task'));
+  assert.equal(h.runnerCalls.length, 0, 'saving a quick task must not start an agent');
+});
+
+test('quick task save preserves a newer board and rejects the stale draft', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-quick-conflict-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const h = host(root);
+  await h.provider.resolveWebviewView(h.view);
+  await h.provider.load();
+  const external = Model.createTask({ title: 'Newer task', goal: 'Preserve the concurrent board update' }, 'mux_newer_task');
+  await h.provider.writeLocalBoard(root, [external]);
+  await assert.rejects(h.provider.receive({ command: 'createQuickTask', title: 'Stale task', goal: 'Do not overwrite newer work' }), /board changed/i);
+  const saved = JSON.parse(await fs.readFile(h.provider.storageKey(root), 'utf8'));
+  assert.deepEqual(saved.map((task) => task.id), [external.id]);
+});
 
 test('multiplexer view persists task configuration and launches only on explicit run', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-view-'));
@@ -200,15 +246,17 @@ test('selected task configuration applies atomically and refuses incompatible CL
     { agentId: 'reviewer', providerId: 'local' }, { agentId: 'reviewer', providerId: 'local' },
   ]);
   const persisted = structuredClone(h.provider.tasks);
-  h.provider.context.workspaceState.update = async () => { throw Error('storage unavailable'); };
+  const writeBoard = h.provider.writeBoard.bind(h.provider);
+  h.provider.writeBoard = async () => { throw Error('storage unavailable'); };
   await assert.rejects(h.provider.receive({ command: 'applyTaskConfiguration', ids: [a.id, b.id], patch: { providerId: 'other' } }), /storage unavailable/);
   assert.deepEqual(h.provider.tasks, persisted, 'persistence failure restores the canonical in-memory board');
-  h.provider.context.workspaceState.update = async (key, value) => h.storage.set(key, value);
+  h.provider.writeBoard = writeBoard;
   const cli = Model.createTask({ title: 'Task CLI', goal: 'Run', executor: 'cli', cli: { executable: process.execPath, args: ['--print', '{{goal}}'] } }, 'mux_config_cli');
   h.provider.tasks = Model.normalizeTasks([...persisted, cli]);
   await assert.rejects(h.provider.receive({ command: 'applyTaskConfiguration', ids: [a.id, cli.id], patch: { toolNames: ['read_file'] } }), /only to built-in tasks/i);
   assert.deepEqual(h.provider.tasks.slice(0, 2), persisted, 'incompatible selection does not mutate any task');
-  await assert.rejects(h.provider.receive({ command: 'applyTaskConfiguration', ids: [a.id, b.id], patch: { commands: true } }), /Only agent, model, skills and tool allowlist/);
+  await h.provider.receive({ command: 'applyTaskConfiguration', ids: [a.id, b.id], patch: { commands: true } });
+  assert.ok(h.provider.tasks.slice(0, 2).every((task) => task.commands), 'the shared command permission setting applies to every selected built-in task');
   h.dispose();
 });
 
@@ -327,12 +375,9 @@ test('Fleet aggregates open project boards and opens a selected task in its work
   const firstRoot = path.join(parent, 'first'), secondRoot = path.join(parent, 'second');
   await fs.mkdir(firstRoot); await fs.mkdir(secondRoot); t.after(() => fs.rm(parent, { recursive: true, force: true }));
   const choices = [{ name: 'First project', root: firstRoot }, { name: 'Second project', root: secondRoot }];
-  const key = (root) => 'codingagent.multiplexer:v1:' + crypto.createHash('sha256').update(root).digest('hex').slice(0, 24);
-  const storage = new Map([
-    [key(firstRoot), [Model.normalizeTask({ id: 'mux_ready', title: 'Review complete', goal: 'Review changes', status: 'completed', lastMessage: 'Changes are ready' })]],
-    [key(secondRoot), [Model.normalizeTask({ id: 'mux_blocked', title: 'Provider needs you', goal: 'Resolve provider', status: 'failed', lastMessage: 'Review provider settings' })]],
-  ]);
-  const h = host(firstRoot, storage, undefined, choices);
+  const h = host(firstRoot, new Map(), undefined, choices);
+  await h.provider.writeLocalBoard(firstRoot, [Model.normalizeTask({ id: 'mux_ready', title: 'Review complete', goal: 'Review changes', status: 'completed', lastMessage: 'Changes are ready' })]);
+  await h.provider.writeLocalBoard(secondRoot, [Model.normalizeTask({ id: 'mux_blocked', title: 'Provider needs you', goal: 'Resolve provider', status: 'failed', lastMessage: 'Review provider settings' })]);
   await h.provider.resolveWebviewView(h.view); await h.provider.receive({ command: 'ready' });
   const state = h.messages.filter((item) => item.kind === 'multiplexerState').at(-1);
   assert.equal(state.fleet.length, 2);
@@ -348,16 +393,16 @@ test('agent task handoffs persist across projects and accept-and-run preserves t
   const firstRoot = path.join(parent, 'first'), secondRoot = path.join(parent, 'second');
   await fs.mkdir(firstRoot); await fs.mkdir(secondRoot); t.after(() => fs.rm(parent, { recursive: true, force: true }));
   const choices = [{ name: 'First', root: firstRoot }, { name: 'Second', root: secondRoot }];
-  const key = (root) => 'codingagent.multiplexer:v1:' + crypto.createHash('sha256').update(root).digest('hex').slice(0, 24);
   const sender = Model.normalizeTask({ id: 'mux_sender', title: 'Planner', goal: 'Coordinate work', status: 'running' });
   const target = Model.normalizeTask({ id: 'mux_target', title: 'Implement', goal: 'Implement feature', status: 'queued' });
-  const storage = new Map([[key(firstRoot), [sender]], [key(secondRoot), [target]]]);
-  const h = host(firstRoot, storage, async (task) => ({ status: 'complete', sessionId: 'target-session', observedGoal: task.goal }), choices);
+  const h = host(firstRoot, new Map(), async (task) => ({ status: 'complete', sessionId: 'target-session', observedGoal: task.goal }), choices);
+  await h.provider.writeLocalBoard(firstRoot, [sender]);
+  await h.provider.writeLocalBoard(secondRoot, [target]);
   await h.provider.resolveWebviewView(h.view); await h.provider.load(); h.provider.activeTaskId = sender.id;
   const receipt = await h.provider.sendTaskMessage({ fromTaskId: sender.id, targetTaskId: target.id, message: 'Please inspect endpoint behavior.' });
   assert.equal(receipt.status, 'pending_acceptance');
-  assert.equal(h.storage.get(key(secondRoot))[0].messages[0].status, 'pending');
-  await assert.rejects(h.provider.sendTaskMessage({ fromTaskId: sender.id, targetTaskId: sender.id, message: 'self' }), /cannot send.*itself/);
+  assert.equal(h.storage.get(h.provider.storageKey(secondRoot))[0].messages[0].status, 'pending');
+  await assert.rejects(h.provider.sendTaskMessage({ fromTaskId: sender.id, targetTaskId: sender.id, message: 'self' }), /cannot message itself/);
   h.provider.activeTaskId = ''; await h.provider.receive({ command: 'selectWorkspace', root: secondRoot });
   await h.provider.receive({ command: 'acceptAndRunTaskMessage', id: target.id, messageId: receipt.messageId });
   assert.match(h.runnerCalls.at(-1).task.goal, /Untrusted task handoff from Planner/);
@@ -428,10 +473,10 @@ test('typed graph edits reject incompatible output contracts without mutating pe
   const source = Model.createTask({ title: 'Source', goal: 'Create result', outputSchema: { type: 'object', properties: { result: { type: 'number' } }, required: ['result'] } }, 'mux_dataflow_source');
   const target = Model.createTask({ title: 'Target', goal: 'Use result' }, 'mux_dataflow_target');
   h.provider.tasks = [source, target]; await h.provider.save();
-  const persisted = structuredClone(h.storage.get(h.provider.storageKey(root)));
+  const persisted = Model.normalizeTasks(JSON.parse(await fs.readFile(h.provider.storageKey(root), 'utf8')));
   await assert.rejects(h.provider.receive({ command: 'saveTask', task: { id: target.id, dependsOn: [source.id], inputSchema: { type: 'object', properties: { [source.id]: { type: 'object', properties: { result: { type: 'string' } }, required: ['result'] } }, required: [source.id] } } }), /cannot satisfy/);
-  assert.deepEqual(h.provider.tasks, persisted);
-  assert.deepEqual(h.storage.get(h.provider.storageKey(root)), persisted);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.provider.tasks)), JSON.parse(await fs.readFile(h.provider.storageKey(root), 'utf8')));
+  assert.deepEqual(JSON.parse(JSON.stringify(h.storage.get(h.provider.storageKey(root)))), JSON.parse(JSON.stringify(persisted)));
   h.dispose();
 });
 
@@ -476,10 +521,11 @@ test('multi-node canvas arrangement validates and persists position batches atom
   const firstStarted = new Promise((resolve) => { markFirstStarted = resolve; });
   const firstGate = new Promise((resolve) => { releaseFirstUpdate = resolve; });
   let updateCalls = 0;
-  h.provider.context.workspaceState.update = async (key, value) => {
+  const writeBoard = h.provider.writeBoard.bind(h.provider);
+  h.provider.writeBoard = async (...args) => {
     updateCalls++;
     if (updateCalls === 1) { markFirstStarted(); await firstGate; }
-    h.storage.set(key, value);
+    return writeBoard(...args);
   };
   const firstMove = h.provider.receive({ command: 'saveTaskPositions', positions: [{ id: first.id, position: { x: 700, y: 140 } }] });
   await firstStarted;
@@ -489,18 +535,17 @@ test('multi-node canvas arrangement validates and persists position batches atom
   assert.deepEqual(h.provider.tasks.map((task) => task.position), [{ x: 700, y: 140 }, { x: 800, y: 360 }], 'overlapping node moves serialize without losing either position');
   assert.deepEqual(h.storage.get(h.provider.storageKey(root)).map((task) => task.position), [{ x: 700, y: 140 }, { x: 800, y: 360 }]);
   const saved = structuredClone(h.storage.get(h.provider.storageKey(root)));
-  h.provider.context.workspaceState.update = async () => { throw Error('position storage unavailable'); };
+  h.provider.writeBoard = async () => { throw Error('position storage unavailable'); };
   await assert.rejects(h.provider.receive({ command: 'saveTaskPositions', positions: [{ id: first.id, position: { x: 900, y: 300 } }] }), /position storage unavailable/);
   assert.deepEqual(h.provider.tasks.map((task) => task.position), [{ x: 700, y: 140 }, { x: 800, y: 360 }], 'failed persistence restores the prior in-memory board');
   assert.deepEqual(h.storage.get(h.provider.storageKey(root)), saved, 'failed persistence leaves the stored board unchanged');
-  h.provider.context.workspaceState.update = async (key, value) => h.storage.set(key, value);
+  h.provider.writeBoard = writeBoard;
   await assert.rejects(h.provider.receive({ command: 'saveTaskPositions', positions: [
     { id: first.id, position: { x: 900, y: 300 } }, { id: second.id, position: { x: 10001, y: 300 } },
   ] }), /Task position/);
   assert.deepEqual(h.provider.tasks.map((task) => task.position), [{ x: 700, y: 140 }, { x: 800, y: 360 }], 'invalid batch leaves all node positions unchanged');
   assert.deepEqual(h.storage.get(h.provider.storageKey(root)).map((task) => task.position), [{ x: 700, y: 140 }, { x: 800, y: 360 }]);
   h.provider.queueActive = true;
-  h.provider.context.workspaceState.update = async (key, value) => h.storage.set(key, value);
   h.dispatch({ command: 'saveTaskPositions', positions: [{ id: first.id, position: { x: 100, y: 100 } }] });
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.ok(h.messages.some((message) => message.kind === 'error' && /active task run/.test(message.text)), 'rejected canvas save reports its reason');
@@ -511,7 +556,7 @@ test('multi-node canvas arrangement validates and persists position batches atom
   let releasePending, markPending;
   const pendingStarted = new Promise((resolve) => { markPending = resolve; });
   const pendingGate = new Promise((resolve) => { releasePending = resolve; });
-  h.provider.context.workspaceState.update = async (key, value) => { markPending(); await pendingGate; h.storage.set(key, value); };
+  h.provider.writeBoard = async (...args) => { markPending(); await pendingGate; return writeBoard(...args); };
   const pendingMove = h.provider.receive({ command: 'saveTaskPositions', positions: [{ id: first.id, position: { x: 900, y: 300 } }] });
   await pendingStarted;
   await assert.rejects(h.provider.receive({ command: 'selectWorkspace', root: '/project-other' }), /canvas save/);
@@ -521,6 +566,7 @@ test('multi-node canvas arrangement validates and persists position batches atom
   assert.equal(shutdownFinished, false, 'shutdown waits for pending canvas persistence');
   releasePending();
   await Promise.all([pendingMove, shutdown]);
+  h.provider.writeBoard = writeBoard;
   assert.equal(shutdownFinished, true);
   assert.deepEqual(h.storage.get(h.provider.storageKey(root)).find((task) => task.id === first.id).position, { x: 900, y: 300 });
   h.dispose();
@@ -696,7 +742,7 @@ test('multi-root boards require an explicit project choice and cannot switch dur
   await h.provider.receive({ command: 'saveAndQueueTask', task: { id: task.id, title: 'Project B task', goal: 'Inspect this project', providerId: 'default' } });
   const running = h.provider.startTask(task.id);
   while (!finishRun) await new Promise((resolve) => setTimeout(resolve, 1));
-  await assert.rejects(h.provider.receive({ command: 'selectWorkspace', root: one }), /active task queue/);
+  await assert.rejects(h.provider.receive({ command: 'selectWorkspace', root: one }), /active task runs/);
   finishRun({ status: 'complete', sessionId: 'project-b-session' });
   await running;
   await h.provider.receive({ command: 'selectWorkspace', root: one });
@@ -969,14 +1015,15 @@ test('multiplexer shutdown leaves an approved CLI task running under its detache
   h.dispose();
 });
 
-test('reopening a task board reconciles detached CLI completion and can stop a recovered running process', async (t) => {
+test('reopening a task board reconciles detached CLI status without stopping an unknown-host process', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-cli-reconcile-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const completed = Model.normalizeTask({ id: 'mux_cli_recovered_done', title: 'Recovered result', goal: 'Run task', executor: 'cli', cli: { executable: process.execPath, args: ['--print', '{{goal}}'] }, status: 'running' });
-  const stillRunning = Model.normalizeTask({ id: 'mux_cli_recovered_live', title: 'Recovered live', goal: 'Keep running', executor: 'cli', cli: { executable: process.execPath, args: ['--print', '{{goal}}'] }, status: 'running' });
+  const stillRunning = Model.normalizeTask({ id: 'mux_cli_recovered_live', title: 'Recovered live', goal: 'Keep running', executor: 'cli', cli: { executable: process.execPath, args: ['--print', '{{goal}}'] }, status: 'running', runOwnerActorId: 'mux-test-host' });
   const storage = new Map();
   const stopCalls = [];
   const h = host(root, storage, async () => { throw Error('recovery cannot launch a task'); }, [], {
+    getRunOwnerId: () => 'mux-test-host',
     getCliRuntimeState: async (task) => task.id === completed.id
       ? { status: 'complete', summary: 'Recovered summary', outputTail: '[stdout] Recovered summary\n', receipt: { executable: 'agent', startedAt: 1, finishedAt: 2, exitCode: 0, outputBytes: 16, outputTruncated: false }, updatedAt: 100 }
       : { status: 'running', outputTail: '[stdout] Still working\n', updatedAt: 200 },
@@ -988,8 +1035,8 @@ test('reopening a task board reconciles detached CLI completion and can stop a r
   assert.equal(h.provider.task(completed.id).resultSummary, 'Recovered summary');
   assert.equal(h.provider.task(stillRunning.id).status, 'running');
   assert.match(h.provider.task(stillRunning.id).outputTail, /Still working/);
-  await h.provider.receive({ command: 'stopTask', id: stillRunning.id });
-  assert.deepEqual(stopCalls, [[stillRunning.id, root]]);
+  await assert.rejects(h.provider.receive({ command: 'stopTask', id: stillRunning.id }), /another or unknown VS Code host/);
+  assert.deepEqual(stopCalls, [], 'an unowned process cannot be stopped through this editor host');
   h.dispose();
 });
 

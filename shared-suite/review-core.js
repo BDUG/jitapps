@@ -69,23 +69,6 @@
       );
       fn(doc);
     }
-    if (tool === "architex") {
-      duplicates(
-        arr(d.metamodel?.components),
-        (e) => e.name,
-        "metamodel.components",
-        "repeated-component-name",
-      );
-      arr(d.metamodel?.components).forEach((e, i) => {
-        if (blank(e.description))
-          add(
-            "info",
-            "component-purpose",
-            "metamodel.components." + i,
-            "Component has no description of its purpose.",
-          );
-      });
-    }
     if (tool === "graphiX" && root.DOMParser) {
       const doc = new root.DOMParser().parseFromString(
         d.svg || "",
@@ -103,7 +86,7 @@
           );
       }
     }
-    if (tool === "textiX" || tool === "appiX")
+    if (tool === "textiX")
       markup(d.html, (doc) => {
         let previous = 0;
         for (const [i, h] of [
@@ -130,19 +113,7 @@
               "html.links." + i,
               "A generic link label does not explain its destination.",
             );
-        if (tool === "appiX")
-          for (const [i, b] of [...doc.querySelectorAll("button")].entries())
-            if (
-              blank(b.textContent) &&
-              blank(b.getAttribute("aria-label")) &&
-              blank(b.getAttribute("title"))
-            )
-              add(
-                "warning",
-                "button-accessible-name",
-                "html.buttons." + i,
-                "Button has no visible or explicit accessible name.",
-              );
+
       });
     if (tool === "sheetiX")
       duplicates(arr(d.sheets), (s) => s.name, "sheets", "repeated-sheet-name");
@@ -305,53 +276,6 @@
             "empty-board-note",
             "items." + i,
             "A note or text item has no content.",
-          );
-      });
-    }
-    if (tool === "mockiX") {
-      const screens = arr(d.screens),
-        seen = new Set(screens[0] ? [screens[0].id] : []),
-        queue = [...seen],
-        byId = new Map(screens.map((s) => [s.id, s]));
-      for (let i = 0; i < queue.length; i++)
-        for (const e of arr(byId.get(queue[i])?.elements))
-          if (!e.hidden && e.target && !seen.has(e.target)) {
-            seen.add(e.target);
-            queue.push(e.target);
-          }
-      screens.forEach((s, i) => {
-        if (i && !seen.has(s.id))
-          add(
-            "info",
-            "unlinked-prototype-screen",
-            "screens." + i,
-            "This screen cannot be reached from the first screen through visible component links.",
-          );
-        readable(s.elements, "screens." + i + ".elements");
-        arr(s.elements).forEach((e, j) => {
-          if (
-            !e.hidden &&
-            ["button", "input", "textarea"].includes(e.type) &&
-            blank(e.text)
-          )
-            add(
-              "warning",
-              "unlabeled-mockup-control",
-              "screens." + i + ".elements." + j,
-              "Control has no visible label or placeholder.",
-            );
-        });
-      });
-      arr(d.flow?.nodes).forEach((n, i) => {
-        if (
-          n.type === "decision" &&
-          arr(d.flow?.edges).filter((e) => e.from === n.id).length < 2
-        )
-          add(
-            "warning",
-            "decision-missing-branches",
-            "flow.nodes." + i,
-            "Decision step has fewer than two outgoing branches.",
           );
       });
     }

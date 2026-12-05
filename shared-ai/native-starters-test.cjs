@@ -38,7 +38,7 @@ for (const app of apps) {
 }
 assert.equal(C.starters("shelliX")[0].mode, "plan");
 assert.ok(
-  C.brief("mockiX", C.starters("mockiX")[0]).includes("reusable definitions"),
+  C.brief("codeiX", C.starters("codeiX")[0]).includes("reusable definitions"),
 );
 assert.deepEqual(C.starters("__proto__"), []);
 assert.equal(C.starters("sketchiX shape editor").length, 3);

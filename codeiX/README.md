@@ -2,7 +2,7 @@
 
 A VS Code-style local code workspace with a review-driven coding agent. It provides a file explorer, tabs, line numbers, basic syntax highlighting, project search, history, import/export, and a coding-agent panel connected to the existing relay and workspace runtime.
 
-No build, account or Node runtime is required for editing. Open `codeiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/codeiX/`. The existing `python3 server/server.py` command can serve this tool and supply its AI relay. ZIP support reuses the local JSZip asset in `../architex/vendor/`; keep the folders together when hosting.
+No build, account or Node runtime is required for editing. Open `codeiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/codeiX/`. The existing `python3 server/server.py` command can serve this tool and supply its AI relay. ZIP support reuses the local JSZip asset in `../shared-suite/vendor/`; keep the folders together when hosting.
 
 ## Edit a project
 
@@ -111,7 +111,7 @@ Native chat and the Coding agent tab support [multimodal references and returned
 
 ## Install a project on the suite desktop
 
-Choose **Add to desktop** in the header. Set the tile name, description and logo; then save it. codeiX projects require a static HTML entry point and bundled browser-compatible code. appiX uses the current generated app, including no-code designer output. The installer captures a snapshot; later editor changes are published by choosing **Update …** in the same dialog.
+Choose **Add to desktop** in the header. Set the tile name, description and logo; then save it. codeiX projects require a static HTML entry point and bundled browser-compatible code. app uses the current generated app, including no-code designer output. The installer captures a snapshot; later editor changes are published by choosing **Update …** in the same dialog.
 
 From the desktop tile's **App settings**, edit its metadata/logo or remove it. Standard apps are protected. The runner's **Edit source project** action loads the saved source into its original editor after confirmation. Added apps are stored only in this browser/origin, run in an isolated frame, and have optional HTTPS network access. Export the source project separately for backup. See [desktop app installation](../README.md#add-your-own-desktop-apps).
 

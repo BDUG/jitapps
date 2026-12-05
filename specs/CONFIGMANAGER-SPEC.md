@@ -29,6 +29,10 @@ explicit because filesystem discovery cannot identify their logical state.
   it preserves typed IndexedDB values. Editor bridge uses the extension's API to
   restore plaintext exported keys into encrypted SecretStorage. Neither bridge
   executes archived commands or starts an agent/model.
+- RabbitHole shared-database credentials are keyed by provider and endpoint
+  origin in SecretStorage. The archive follows the extension's registered
+  secret-key inventory and round-trips these credentials without placing key
+  values in settings or workspace files.
 - Missing optional surfaces are reported in archive coverage; files-only backup
   must not be presented as a browser/SecretStorage backup.
 - Tests exercise relocated file/key roundtrips, SQLite/WAL, tampering, traversal,

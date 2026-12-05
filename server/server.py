@@ -11,6 +11,7 @@ import sqlite3
 import shutil
 import sys
 import threading
+import urllib.parse
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 MCP_HTTP_LOCK = threading.RLock()
@@ -20,12 +21,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from server import relay, crawler, google_search, workflow_commands, agent_runtime, skill_catalog, skill_api, image_provider, server_settings, wormhole_share
 from server.relay import validate_origin
-from server import github_rst, projects, agent_state, presentation_render
+from server import projects, agent_state, presentation_render
 
 SLOTS=threading.BoundedSemaphore(3)
 class Handler(relay.Handler):
     def end_headers(self):
-        if self.path.startswith(('/api/database','/api/model-hosting')):
+        if self.path.startswith(('/api/database','/api/model-hosting','/api/trackers','/api/trackix-trails')):
             self.send_header('Cache-Control','no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'SAMEORIGIN')
@@ -45,6 +46,9 @@ class Handler(relay.Handler):
             self.send_error(404);return None
         sharing=getattr(self.server,'wormhole_share',None)
         if sharing and target.is_relative_to(sharing.directory):
+            self.send_error(404);return None
+        trackix_inbox=getattr(self.server,'trackix_inbox',None)
+        if trackix_inbox and target.is_relative_to(trackix_inbox.directory):
             self.send_error(404);return None
         if target.name=='google-device.json' or target.name.startswith('.google-device-'):
             self.send_error(404);return None
@@ -69,6 +73,15 @@ class Handler(relay.Handler):
             self.send_error(404);return None
         return super().send_head()
     def do_DELETE(self):
+        if urllib.parse.urlsplit(self.path).path == '/api/trackix-trails':
+            if not self.local_admin() or self.headers.get('X-Architex-Request') != '1':
+                self.send_json(403,{'error':'trackiX trail acknowledgements require their same localhost origin'});return
+            query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try:
+                removed=self.server.trackix_inbox.acknowledge((query.get('id') or [''])[0])
+                self.send_json(200 if removed else 404,{'removed':removed})
+            except ValueError as error:self.send_json(400,{'error':str(error)})
+            return
         if self.path!='/api/mcp':self.send_error(404);return
         if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'MCP requires its same localhost origin'});return
         from server import mcp_http
@@ -77,6 +90,12 @@ class Handler(relay.Handler):
         mcp_http.send(self,200 if removed else 404,{})
 
     def do_GET(self):
+        if urllib.parse.urlsplit(self.path).path == '/api/trackix-trails':
+            if not self.local_admin() or self.headers.get('X-Architex-Request') != '1':
+                self.send_json(403,{'error':'trackiX trail inbox requires its same localhost origin'});return
+            try:self.send_json(200,{'items':self.server.trackix_inbox.list_pending()})
+            except (OSError,ValueError):self.send_json(503,{'error':'Local trackiX evidence inbox is unavailable'})
+            return
         if self.path=='/api/model-hosting':
             from server.model_hosting_api import handle
             handle(self);return
@@ -140,6 +159,22 @@ class Handler(relay.Handler):
                 with settings.lock: settings.active_requests -= 1
 
     def _do_POST(self):
+        if urllib.parse.urlsplit(self.path).path == '/api/trackix-trails':
+            if not self.local_admin() or self.headers.get('X-Architex-Request') != '1':
+                self.send_json(403,{'error':'trackiX trail inbox requires its same localhost origin'});return
+            if self.headers.get_content_type() != 'application/json':self.send_json(415,{'error':'Use application/json'});return
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=1024*1024+64*1024:raise ValueError('TrackiX trail request exceeds 1 MiB')
+                data=json.loads(self.rfile.read(size))
+                if not isinstance(data,dict) or data.get('op')!='enqueue':raise ValueError('Use the enqueue operation with a trail bundle')
+                self.send_json(200,{'item':self.server.trackix_inbox.enqueue(data.get('bundle'))})
+            except (ValueError,TypeError,UnicodeError,RecursionError) as error:self.send_json(400,{'error':str(error)[:300]})
+            except OSError:self.send_json(503,{'error':'Local trackiX evidence inbox is unavailable'})
+            return
+        if self.path=='/api/trackers':
+            from server.tracker_integrations import handle
+            handle(self);return
         if self.path=='/api/web-model':
             from server.web_models import handle
             handle(self);return
@@ -170,23 +205,6 @@ class Handler(relay.Handler):
             except PermissionError as error:self.send_json(403,{'error':str(error)})
             except (ValueError,KeyError,TypeError,UnicodeError,RecursionError) as error:self.send_json(400,{'error':str(error)})
             except OSError as error:self.send_json(503,{'error':'Project storage unavailable: '+str(error)[:200]})
-            return
-        if self.path=='/api/rstix/github':
-            if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Use the same local suite origin'});return
-            if self.headers.get_content_type()!='application/json':self.send_json(415,{'error':'Use application/json'});return
-            try:
-                size=int(self.headers.get('Content-Length','0'))
-                if not 0<size<=16000:raise ValueError('Repository request exceeds 16 KB')
-                data=json.loads(self.rfile.read(size))
-                if not isinstance(data,dict):raise ValueError('Use a JSON object')
-                if not SLOTS.acquire(blocking=False):self.send_json(429,{'error':'Scanner busy; retry later'});return
-                def cancelled():
-                    import select,socket
-                    try:return bool(select.select([self.connection],[],[],0)[0]) and self.connection.recv(1,socket.MSG_PEEK)==b''
-                    except OSError:return True
-                try:self.send_json(200,github_rst.scan(data,cancelled=cancelled))
-                finally:SLOTS.release()
-            except (ValueError,TypeError,KeyError,UnicodeError) as error:self.send_json(400,{'error':str(error)[:300]})
             return
         if self.path=='/api/wormhole':
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'File sharing requires its same localhost origin'});return
@@ -393,6 +411,9 @@ def main(default_port=8000, shutdown_event=None):
     server.projects = projects.Projects(args.projects_root or Path(args.config).expanduser().parent/'projects')
     server.agent_runtime.private_paths.add(server.projects.root)
     server.wormhole_share = wormhole_share.Sharing(Path(args.config).expanduser().parent/'.suite-wormhole')
+    from server.trackix_inbox import Inbox
+    server.trackix_inbox = Inbox(Path(args.config).expanduser().parent/'.suite-trackix-inbox')
+    server.agent_runtime.private_paths.add(server.trackix_inbox.directory)
     server.skill_catalog = skill_catalog.Catalog(args.skills_db or str(Path(args.config).parent/'skills/catalog.sqlite3'),offline=args.skills_offline or os.environ.get('SUITE_SKILLS_OFFLINE')=='1')
     server.agent_runtime.shared_skills = server.skill_catalog
     server.skill_catalog.start()

@@ -63,7 +63,7 @@ const assert = require("node:assert/strict"),
           task: { id: "a", text: "Existing task", done: true },
         },
         {
-          tool: "mockiX",
+          tool: "codeiX",
           title: "Other source",
           task: { id: "b", text: "Imported task", done: true },
         },

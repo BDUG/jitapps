@@ -43,7 +43,7 @@ const photo = C.create("photiX", "starter-0", seeds, seeds.photiX);
 assert.equal(photo.operations[0].type, "text");
 assert.equal(photo.image, seeds.photiX.image);
 assert.throws(() => C.entries("unknown"));
-assert.throws(() => C.create("mockiX", "unknown", seeds, seeds.mockiX));
+assert.throws(() => C.create("codeiX", "unknown", seeds, seeds.codeiX));
 console.log(
   "PASS: 21 app catalogues with two templates/two layouts each, fresh native examples, immutable seeds, locked-layer preservation, formulas, inline images and unknown-entry rejection.",
 );

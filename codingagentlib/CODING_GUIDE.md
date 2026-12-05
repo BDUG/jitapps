@@ -88,8 +88,7 @@ bounds, node types and edge endpoints; they never open referenced source files o
 execute content. Graph and ontology formats are respectively
 `codingagentlib/project-knowledge-v1` and `codingagentlib/project-ontology-v1`.
 The shared **Project memory** dialog supports refresh, separate downloads and
-reviewed imports in the browser agent and VS Code. `rstiX` additionally builds a
-graph directly from its open RST document, separate from server workspace files.
+reviewed imports in the browser agent and VS Code.
 
 ## Reusable Python tools
 
@@ -208,19 +207,6 @@ unauthenticated HTTP server. Hosts implement network authentication and remote
 server trust. Timeouts/transport loss can leave an uncertain call; inspect and
 reconcile it before retrying. Shell transports must be explicitly closed.
 
-## rstiX workflow
-
-Open RST files, a folder, a RST ZIP, `needs.json` or a native `.rstix.json` project.
-Select a need to edit title/status/tags/body; drag cards to change layout only.
-Connect cards or use the dependency inspector to update actual RST options.
-Use the source editor for structural changes or nested need bodies. Apply source
-explicitly; malformed/duplicate-ID edits do not replace the current document.
-
-Export native projects for layout plus source, RST ZIPs for source files, or
-`needs.json` for interchange. Non-RST assets and build configuration remain
-outside rstiX's RST-only project. Directives/includes/conf.py are never executed.
-The graph review detects missing targets and cycles but does not replace a real
-Sphinx build. [Full app guide](../rstiX/README.md).
 
 ## Optional model mosaic
 
@@ -272,7 +258,7 @@ guarantees.
 JavaScript `ProjectGraphMemory` takes host-supplied source snapshots. It hashes
 source, extracts lexical declarations/imports, and indexes RST needs through the
 shared static parser. Optional `@tlal/agent-memory` includes the parser; browser
-hosts indexing RST must load `architex/sphinx-rst.js`. Storage defaults to memory.
+hosts indexing RST can load `codingagentlib/javascript/sphinx-rst.js`. Storage defaults to memory.
 For durability, provide host-owned `load(project)` and atomic
 `save(project,record,expected)` callbacks, scoped to the current tenant.
 JavaScript `contextProvider`, Python `ProjectKnowledge.context_provider`, and
@@ -331,7 +317,7 @@ result references add implicit dependencies and participate in cycle checks.
 Open the editor from an agent session to load/save workflow revisions through
 its restricted same-origin bridge. Standalone use supports native/workflow JSON
 exchange. Editing/importing never executes steps. Static HTML/SVG exports from
-the flow editor and rstiX embed through sandboxed iframes without agent access.
+the flow editor embeds through sandboxed iframes without agent access.
 Keep native JSON for continued editing.
 
 ### Snapshot-safe project-memory stores

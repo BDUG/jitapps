@@ -148,11 +148,11 @@ const assert = require("node:assert/strict"),
     await page.goto(base + "/");
     await page.evaluate(() => {
       localStorage.removeItem("suite-notebook-v1:textiX");
-      localStorage.setItem("suite-notebook-v1:mockiX", "{broken");
+      localStorage.setItem("suite-notebook-v1:codeiX", "{broken");
     });
     await page.locator("#suite-tasks-open").click();
     await page.locator("#tb-add").click();
-    await page.locator("#te-app").selectOption("mockiX");
+    await page.locator("#te-app").selectOption("codeiX");
     assert.equal(await page.locator("#te-save").isDisabled(), true);
     await page.locator("#te-app").selectOption("textiX");
     await page.locator("#te-text").fill("First notebook task");
@@ -166,7 +166,7 @@ const assert = require("node:assert/strict"),
     assert.equal(created.tasks[0].text, "First notebook task");
     assert.equal(
       await page.evaluate(() =>
-        localStorage.getItem("suite-notebook-v1:mockiX"),
+        localStorage.getItem("suite-notebook-v1:codeiX"),
       ),
       "{broken",
     );

@@ -1370,6 +1370,18 @@ pub(crate) fn execute(
         "workflow_status" => {
             let run_id = text(args, "runId")?;
             valid_id(run_id)?;
+            if runtime.volatile_session_writes {
+                let session = runtime.sessions.get(id).ok_or("Unknown session")?;
+                return session["events"]
+                    .as_array()
+                    .and_then(|events| events.iter().rev().find(|event| {
+                        event["kind"] == "observation"
+                            && event["value"]["tool"] == "workflow_run"
+                            && event["value"]["result"]["runId"] == run_id
+                    }))
+                    .map(|event| event["value"]["result"].clone())
+                    .ok_or_else(|| "Unknown workflow run in this shared session".into());
+            }
             let path = private(runtime, id, "workflows")?.join(format!("{run_id}.json"));
             let value: Value = serde_json::from_slice(&fs::read(path)?)?;
             Ok(value)
@@ -1576,6 +1588,30 @@ pub(crate) fn execute(
             let steps = value["definition"]["steps"]
                 .as_array()
                 .ok_or("Invalid workflow")?;
+            if runtime.volatile_session_writes
+                && steps.iter().any(|step| {
+                    matches!(
+                        step["tool"].as_str(),
+                        Some(
+                            "write_file"
+                                | "replace_text"
+                                | "apply_edits"
+                                | "apply_patch"
+                                | "delete_file"
+                                | "restore_file"
+                                | "write_script"
+                                | "delete_script"
+                                | "run_script"
+                                | "run_command"
+                                | "nodejs"
+                                | "python3"
+                                | "tool_run"
+                        )
+                    )
+                })
+            {
+                return Err("This workflow contains file-writing or process steps that cannot use the shared database commit mediator. Run these steps as individual advertised tools instead.".into());
+            }
             let mut results = vec![];
             let run = ident();
             for (index, step) in steps.iter().enumerate() {
@@ -1602,12 +1638,16 @@ pub(crate) fn execute(
                 results.push(observation);
                 if failed {
                     let state = json!({"runId":run,"status":"failed","results":results});
-                    let _ = atomic(&private(runtime, id, "workflows")?.join(format!("{run}.json")), &state);
+                    if !runtime.volatile_session_writes {
+                        let _ = atomic(&private(runtime, id, "workflows")?.join(format!("{run}.json")), &state);
+                    }
                     return Ok(state);
                 }
             }
             let state = json!({"runId":run,"status":"complete","results":results});
-            let _ = atomic(&private(runtime, id, "workflows")?.join(format!("{run}.json")), &state);
+            if !runtime.volatile_session_writes {
+                let _ = atomic(&private(runtime, id, "workflows")?.join(format!("{run}.json")), &state);
+            }
             Ok(state)
         }
         "package_results" => package(runtime, id, cancel),

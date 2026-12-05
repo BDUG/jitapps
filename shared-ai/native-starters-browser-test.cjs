@@ -117,7 +117,7 @@ const assert = require("node:assert/strict"),
       );
       assert.equal(calls, 0);
     }
-    await page.goto(base + "/mockiX/");
+    await page.goto(base + "/codeiX/");
     await page.locator("#sai-launch").click();
     await page.locator("#sai-prompt").fill("keep");
     await page.locator("#suite-prompt-library-chat").click();
@@ -160,7 +160,7 @@ const assert = require("node:assert/strict"),
     );
     assert.equal(calls, 0);
     console.log(
-      "PASS: guided native starting points across all registered apps, preserved documents/drafts, explicit build/preview/insert, no automatic AI calls, shell plan default, length/read-only protection, mockiX workflow persistence and mobile layout.",
+      "PASS: guided native starting points across all registered apps, preserved documents/drafts, explicit build/preview/insert, no automatic AI calls, shell plan default, length/read-only protection, codeiX workflow persistence and mobile layout.",
     );
   } finally {
     await browser.close();

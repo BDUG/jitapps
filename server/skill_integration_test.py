@@ -57,8 +57,8 @@ class IntegrationTests(unittest.TestCase):
                             context=json.loads(provider.messages[-2]['content'])['retrievedSkillContext']
                             self.assertEqual(context['app'],app)
                             self.assertTrue(context['skills'])
-                session=post('/api/agent',{'op':'start','goal':'Inspect skills','tool':'architex'})['id']
-                profile=catalog.profile('architex');custom='custom:integration';profile['selected'].append(custom);profile['overrides']={custom:{'name':'Workspace verification','description':'Review workspace changes','content':'# Verification\nInspect nebula changes and verify results.'}};catalog.save_profile('architex',profile)
+                session=post('/api/agent',{'op':'start','goal':'Inspect skills','tool':'codeiX'})['id']
+                profile=catalog.profile('codeiX');custom='custom:integration';profile['selected'].append(custom);profile['overrides']={custom:{'name':'Workspace verification','description':'Review workspace changes','content':'# Verification\nInspect nebula changes and verify results.'}};catalog.save_profile(profile)
                 custom_read=post('/api/agent',{'op':'tool','session':session,'tool':'catalog_read','args':{'id':custom},'callId':'read-custom'})
                 self.assertTrue(custom_read['ok']);self.assertIn('nebula',custom_read['result']['text'])
                 custom_search=post('/api/agent',{'op':'tool','session':session,'tool':'catalog_search','args':{'query':'nebula'},'callId':'search-custom'})

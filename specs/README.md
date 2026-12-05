@@ -1,6 +1,6 @@
 # Spec-Driven Development (SDD)
 
-This directory tracks formal specifications, acceptance criteria, and live verification status for the TLAL OS suite, its 26 local-first apps, the Coding Agent, and the Python / JavaScript / Rust SDKs.
+This directory tracks formal specifications, acceptance criteria, and live verification status for the TLAL OS suite, its 22 local-first apps, the Coding Agent, and the Python / JavaScript / Rust SDKs.
 
 ## Workflow
 
@@ -22,14 +22,16 @@ This directory tracks formal specifications, acceptance criteria, and live verif
 - [CODING-AGENT-GAPS.md](CODING-AGENT-GAPS.md) — Source-backed feature assessment, acceptance requirements and implementation ledger.
 
 - [DATABASE-SPEC.md](DATABASE-SPEC.md) — SuiteDB document/vector/graph contracts and qualification.
+- [REMOTE-WORKSPACE-STORE-SPEC.md](REMOTE-WORKSPACE-STORE-SPEC.md) — RabbitHole and Agent Multiplexer shared database storage, provider schema, migration, and multi-install collaboration.
 
 - [RELEASE-QUALIFICATION-SPEC.md](RELEASE-QUALIFICATION-SPEC.md) — Live reliability, installed-editor, app format, independent protocol, sandbox and CI qualification requirements.
 - [APP-FORMAT-MATRIX.md](APP-FORMAT-MATRIX.md) — Advertised app formats and open per-format import/edit/export/reopen qualification.
-- [SUITE-SPEC.md](SUITE-SPEC.md) — Suite-wide architecture, security, UX, and app contract invariants across all 26 apps.
+- [SUITE-SPEC.md](SUITE-SPEC.md) — Suite-wide architecture, security, UX, and app contract invariants across all 22 apps.
 - [FLOW-DESIGNER-SPEC.md](FLOW-DESIGNER-SPEC.md) — Visual workflow editing, task configuration, execution boundaries and production acceptance for automatextiX.
-- [AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md](AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md) — VS Code and `muxiX` agent multiplexing, `rstiX` WYSIWYG editing and `trackiX` agent development trails.
+- [AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md](AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md) — VS Code and `muxiX` agent multiplexing and `trackiX` agent development trails.
+- [AGENT-MULTIPLEXER-UX-ROADMAP.md](AGENT-MULTIPLEXER-UX-ROADMAP.md) — Product principles, reference-derived capability map, prioritized UX/MCP plan, acceptance gates, and current qualification gaps for the VS Code Agent Multiplexer.
 - [EXT-SPEC.md](EXT-SPEC.md) — Coding Agent Extension Pack v1.2; [implementation and acceptance map](EXT-IMPLEMENTATION.md).
 - [CODING-AGENT-SPEC.md](CODING-AGENT-SPEC.md) — Coding Agent runtime, `ReactAgent`, `uv` Python environments, `ScriptLibrary`, `MemoryManager`, `StructMem`/`egGENT`/`A-MEM`/`MAGMA`/`GAM`, conversation compression, and SDKs.
 - [Coding Agent & SDK Handbook](../docs/coding-agent-book/HANDBOOK.md) — Practical cookbooks for Python, JavaScript/TypeScript, Rust, and the CLI.
 - [CNCFIX-SPEC.md](CNCFIX-SPEC.md) — `cncfiX` CNCF Landscape Diagram Builder specification.
-- [APPS-STATUS-REPORT.md](APPS-STATUS-REPORT.md) — Current implementation and test-verification status report for all 26 apps, server, and SDKs.
+- [APPS-STATUS-REPORT.md](APPS-STATUS-REPORT.md) — Current implementation and test-verification status report for all 22 apps, server, and SDKs.

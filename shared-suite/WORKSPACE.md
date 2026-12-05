@@ -12,7 +12,7 @@ Search names, labels, text, descriptions, notes and other editable text. Results
 
 Enter replacement text and choose **Preview replacement**. Rich-text HTML and SVG use text-node replacement by default, preserving markup, attributes, links and styling. Matches remain within individual text nodes/fields; phrases split across formatting boundaries are not combined. Replacement text is inserted as text, not executable markup.
 
-**Include raw source and formulas** also searches file contents, JavaScript, CSS, HTML/SVG source and formula strings. This is selected initially in codeiX and appiX. Raw markup replacement can change identifiers inside that markup; inspect its preview carefully. Structured IDs, paths, graph references, embedded media, imported asset metadata, evidence libraries and custom validation scripts are outside bulk replacement. A full schema/reference validation still runs before application.
+**Include raw source and formulas** also searches file contents, JavaScript, CSS, HTML/SVG source and formula strings. This is selected initially in codeiX. Raw markup replacement can change identifiers inside that markup; inspect its preview carefully. Structured IDs, paths, graph references, embedded media, imported asset metadata, evidence libraries and custom validation scripts are outside bulk replacement. A full schema/reference validation still runs before application.
 
 Inspect changed fields, then **Apply reviewed changes**. If content has changed since the preview, application is blocked. A named recovery point is saved before replacement or restoration. Invalid edits leave the current document untouched. A storage error or full recovery store blocks application, so it cannot overwrite content without preserving the prior document.
 
@@ -24,19 +24,16 @@ Under **Recovery**, name and save a point before a substantial edit. Points pers
 
 Native content is preserved rather than approximated using an AI proposal:
 
-- **Architex:** both models and custom rule library. New/changed scripts remain disabled; unchanged existing enabled scripts can retain their status. Normal connection/validation safeguards still apply.
 - **vidiX:** full project and embedded source assets, including assets currently unused by clips. AI chat still receives media metadata through its normal adapter.
 - **reportiX:** the entire research question, brief, collected source library, selections, current report, evidence snapshot, research log and research settings. Restoring does not crawl or compile a report.
 - **codeiX:** complete project files. Restore disconnects a linked OS directory, following native project import; it never writes files to that directory automatically. Reconnect and explicitly write when appropriate.
 - **Other editors:** their validated native editable document. Content restore uses the editor's normal history where available. A recovery copy also remains available independently of native Undo.
 
-Restoring appiX content stops its preview; the user must run it explicitly. Restoration never starts code previews, automation runs, media exports or external commands. Existing enabled Architex validation rules still follow the editor’s normal validation lifecycle. Active editor operations, source imports/exports, network calls and gestures block replacement/restoration until finished.
 
 ## AI workflows
 
 Each of the 13 apps has three task-specific workflows: review, extension and preparation for interchange. sketchiX's sketch/shape editors have their own three workflows. Choose **Use in chat** to append a draft to the existing prompt, preserving any text already entered. It does not send the request. Drafts include acceptance criteria and preservation/verification guidance; edit them, send them through the existing relay, then review any proposed edits as usual.
 
-Examples include formula audits and dashboards in sheetiX, architecture impact and consistent two-model edits in Architex, evidence review in reportiX, clip timing/export budgets in vidiX, and accessible self-contained app changes in appiX. These are prompts, not claims that an AI or external operation already ran.
 
 ## Inspect and share
 
@@ -44,12 +41,10 @@ Inspect document size, collections, strings, embedded asset counts and native st
 
 | App | Additional measurements |
 | --- | --- |
-| Architex | Components, dependencies, instances, data connections and custom rules |
 | graphiX | Vector elements, groups, paths, text and reusable references |
 | textiX | Words, headings, tables, images, links and reading time |
 | sheetiX | Sheets, stored cells, formulas and styled cells |
 | codeiX | Files, source lines, TODO/FIXME markers and UTF-8 bytes |
-| appiX | HTML/CSS/JavaScript line counts and brief words |
 | automatextiX | Steps, edges, AI calls, web calls and command steps |
 | reportiX | Collected/selected sources, report evidence, report presence and question words |
 | presentiX | Slides, objects, images, speaker notes and text words |
@@ -82,7 +77,7 @@ node shared-suite/workspace-native-browser-test.cjs
 node shared-suite/browser-test.cjs
 ```
 
-The workspace browser test exercises all 13 apps and both sketchiX sub-editors: palette, validation/insights, persistent recovery and native restoration, downloadable handoffs and non-sending AI drafts. It also checks sanitized text replacement/import, stale-preview protection, cross-tool isolation, point quotas and mobile layout. Existing shared disk, AI and native editor tests remain relevant. No live provider or external execution is needed for these checks.
+The workspace browser test exercises all 22 apps and both sketchiX sub-editors: palette, validation/insights, persistent recovery and native restoration, downloadable handoffs and non-sending AI drafts. It also checks sanitized text replacement/import, stale-preview protection, cross-tool isolation, point quotas and mobile layout. Existing shared disk, AI and native editor tests remain relevant. No live provider or external execution is needed for these checks.
 
 ## Tool actions and portable inventories
 
@@ -90,12 +85,10 @@ Open **Workspace → Tool actions** (also available from Commands). This adds co
 
 | App | Reviewed editing actions | Inventory contents |
 | --- | --- | --- |
-| architex | Categorize uncategorized definitions; fill missing connection-policy descriptions | Definitions, dependencies, instances, policy/data ports and connections |
 | graphiX | Accessible SVG title/description; group top-level artwork | Vector object types, IDs, labels and styles |
 | textiX | Linked table of contents; semantic first-row table headers | Headings, tables, images and links |
 | sheetiX | Header-row styling; trim literal cell padding while preserving formulas | Sheet/cell addresses, raw values, formula flags and formats |
 | codeiX | Final newlines; project file manifest | Paths, bytes, source lines and TODO markers |
-| appiX | Add missing screen navigation; button feedback interaction | Visual components, screens, bindings and interaction counts (or source sizes) |
 | automatextiX | Terminal output audit logs; disable virtual-file overwrites | Steps, edges, result fields and file mappings |
 | reportiX | Select collected sources; normalize URL inputs | Source titles/URLs, selection and citation-use counts |
 | presentiX | Editable slide numbers; note outlines from existing slide text | Slide titles, object/image counts and speaker notes |
@@ -111,7 +104,7 @@ Each action prepares a native validated change preview. **Apply reviewed changes
 
 **Draft a tool review in AI chat** inserts a tool-specific prompt into the Chat tab. Review and send it yourself; existing context/schema, paging and proposal review remain in use. Inventory generation never sends data to a provider automatically.
 
-Verification: `node shared-suite/capabilities-test.cjs` and, with a suite server, `BASE_URL=http://127.0.0.1:8000 node shared-suite/capabilities-browser-test.cjs`. Browser checks cover every action against native validators, reviewed application/recovery, inventory export and AI drafting across all 13 apps and both sketchiX sub-editors.
+Verification: `node shared-suite/capabilities-test.cjs` and, with a suite server, `BASE_URL=http://127.0.0.1:8000 node shared-suite/capabilities-browser-test.cjs`. Browser checks cover every action against native validators, reviewed application/recovery, inventory export and AI drafting across all 22 apps and both sketchiX sub-editors.
 
 ### Bulk edit
 
@@ -135,12 +128,10 @@ All operations are available in **Workspace → Tool actions** and prepare nativ
 
 | App | Editing capability |
 | --- | --- |
-| architex | Fill unlabeled dependencies using their existing source and target component names. |
 | graphiX | Make artwork responsive with a preserved or dimension-derived SVG viewBox. |
 | textiX | Repair skipped heading levels while preserving text, attributes and inline formatting. |
 | sheetiX | Format numeric literals while preserving formulas, explicit formats and leading-zero identifiers. |
 | codeiX | Add a portable .editorconfig without replacing existing settings. |
-| appiX | Generate missing form-control labels from bindings or component IDs. |
 | automatextiX | Arrange acyclic workflows from left to right by their dependencies without executing steps. |
 | reportiX | Select the collected evidence cited by the current report without modifying source content. |
 | presentiX | Scale text across slides while preserving object geometry and speaker notes. |
@@ -149,7 +140,7 @@ All operations are available in **Workspace → Tool actions** and prepare nativ
 | projectiX | Scale leaf-task estimates while preserving milestones and dependency constraints. |
 | vidiX | Sequence unlocked layers back-to-back, preserving sources, motion and frame drawings. |
 
-Workflow layout rejects cycles and dangling endpoints. Typography and task scaling reject out-of-range results. Video sequencing rejects locked layers and timelines longer than 120 seconds. Responsive SVG conversion requires a viewBox or positive pixel dimensions. Source-only appiX projects remain editable in the source editor.
+Workflow layout rejects cycles and dangling endpoints. Typography and task scaling reject out-of-range results. Video sequencing rejects locked layers and timelines longer than 120 seconds. Responsive SVG conversion requires a viewBox or positive pixel dimensions.
 
 ### Batch editing and spreadsheet transfer
 
@@ -205,12 +196,10 @@ The following actions operate on native documents through the existing review, v
 
 | App | Capability |
 | --- | --- |
-| architex | Fill missing instance parameters from direct component defaults while preserving overrides and ports. |
 | graphiX | Replace an exact fill, stroke or gradient-stop hex color without changing SVG references. |
 | textiX | Create/update a deduplicated reference list from existing external document links. |
 | sheetiX | Fill down or right with shifted relative formula references, preserved absolute anchors and copied styles. |
 | codeiX | Generate a source TODO/FIXME task index with file and line locations. |
-| appiX | Initialize missing state bound to form controls while preserving existing state values and workflows. |
 | automatextiX | Insert configurable pacing delays after HTTP/web steps without changing data mappings. |
 | reportiX | Deduplicate source IDs in existing report citations without changing claims or collected evidence. |
 | presentiX | Fit a complete slide composition inside margins with uniform scaling and preserved image proportions. |
@@ -236,12 +225,10 @@ the same native validator, stale-document protection and recovery pipeline.
 
 | App | Reuse capability |
 | --- | --- |
-| architex | Duplicate the instance graph with fresh instance/connection IDs while reusing metamodel definitions and local port IDs. |
 | graphiX | Create a side-by-side SVG artwork variant with remapped internal IDs and gradient/mask links. |
 | textiX | Duplicate a top-level heading section, preserving plain text and remapping copied internal anchors. |
 | sheetiX | Transpose a rectangular selection while copying styles and shifting formula references. |
 | codeiX | Copy the complete text-file tree into a new relative variant folder. |
-| appiX | Duplicate a no-code screen with copied components, parent links and component-bound workflows. |
 | automatextiX | Copy non-trigger workflow steps as an inactive branch that requires explicit trigger connection. |
 | reportiX | Build a follow-up research checklist from the question, selected sources and existing limitations. |
 | presentiX | Duplicate an editable slide with new slide/object IDs, including images and notes. |
@@ -286,12 +273,10 @@ Native validation, stale-document checks and recovery points still apply.
 
 | App | Added operation |
 | --- | --- |
-| architex | Fill empty metamodel port descriptions |
 | graphiX | Round vector stroke caps and joins |
 | textiX | Keep headings with following text when printing |
 | sheetiX | Align numeric/text literals without changing formulas |
 | codeiX | Normalize CRLF source line endings to LF |
-| appiX | Expand camel-case/underscore button captions |
 | automatextiX | Name unnamed workflow steps without executing them |
 | reportiX | Select collected evidence with valid web URLs |
 | presentiX | Emphasize matching slide titles |
@@ -361,8 +346,7 @@ Editing workflows can be renamed and duplicated in **Workspace → Tools → Reu
 
 ### Field-aware inventory views across the suite
 
-All 23 document editors now expose **Workspace → Tool actions**, including
-markiX, formiX, cncfiX and mockiX. Refresh the inventory, choose a **Filter field**
+All 20 document editors now expose **Workspace → Tool actions**, including
 and use literal contains/equality, empty-or-missing values, or finite numeric
 lower/upper bounds. Global text search combines with the field condition. Choose
 a **Sort field** and direction for stable numeric/natural ordering; empty values
@@ -379,7 +363,6 @@ exchange rather than executing spreadsheet formulas.
 
 markiX inventories now recognize Markdown setext and RST headings through its
 native parser, and omit headings inside code blocks. Its prose cleanup preserves
-Markdown hard breaks, code/raw blocks and original line endings. mockiX grid
 alignment preserves locked elements and keeps positions within screen bounds.
 cncfiX offers **Sort items within each category**, preserving category slots,
 item IDs, classifications and links. All edits still require preview and explicit
@@ -393,7 +376,7 @@ codes do not satisfy numeric filters. Export refuses a stale session snapshot
 until Refresh. This inventory never runs a command or rewrites the audit log.
 
 Browser verification: `CHROMIUM_PATH=/path/to/chrome node shared-suite/inventory-fields-browser-test.cjs`.
-The test starts a private temporary server and visits all 26 apps, checks native
+The test starts a private temporary server and visits all 22 apps, checks native
 inventory access, exercises field controls with deterministic inventory records,
 verifies full filtered exports and unchanged source, and covers native preview,
 Apply and recovery in the four newly wired document editors. It separately checks

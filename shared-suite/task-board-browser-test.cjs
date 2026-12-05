@@ -110,14 +110,14 @@ const assert = require("node:assert/strict"),
         assert.equal(await page.locator("#agent-input").isVisible(), true);
       assert.equal(aiCalls, 0);
     }
-    await page.goto(base + "/mockiX/");
+    await page.goto(base + "/codeiX/");
     await page.locator("#suite-tasks-open").click();
     await page.locator("#tb-notes").click();
     await page.locator("#suite-notebook").waitFor({ state: "visible" });
     await page.locator("#nb-notes").fill("Keep this local draft");
     await page.locator("#nb-close").click();
     await page.locator("#suite-tasks-open").click();
-    await page.locator("#tb-query").fill("Review mockiX");
+    await page.locator("#tb-query").fill("Review codeiX");
     await page.locator("#tb-select").click();
     await page
       .locator("#sai-prompt")
@@ -129,7 +129,7 @@ const assert = require("node:assert/strict"),
     );
     assert.match(
       await page.locator("#sai-prompt").inputValue(),
-      /Review mockiX/,
+      /Review codeiX/,
     );
     assert.equal(aiCalls, 0);
     await page.locator("#sai-close").click();
@@ -137,7 +137,7 @@ const assert = require("node:assert/strict"),
     const another = await page.context().newPage();
     await another.goto(base + "/");
     await another.evaluate(() => {
-      const key = "suite-notebook-v1:mockiX",
+      const key = "suite-notebook-v1:codeiX",
         d = JSON.parse(localStorage.getItem(key));
       d.tasks[0].text = "Updated elsewhere";
       localStorage.setItem(key, JSON.stringify(d));

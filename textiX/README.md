@@ -1,8 +1,8 @@
 # textiX
 
-A standalone word-style rich-text editor with an Architex-inspired workspace. It runs entirely in your browser without a build, account, service or external library.
+A standalone word-style rich-text editor with an suite-style workspace. It runs entirely in your browser without a build, account, service or external library.
 
-Open `textiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/textiX/`. The existing Architex server also serves this folder.
+Open `textiX/index.html` directly, or serve the repository with `python3 -m http.server 8000` and open `/textiX/`. The suite server also serves this folder.
 
 ## Write and format
 

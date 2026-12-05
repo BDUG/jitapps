@@ -282,63 +282,7 @@ const assert = require("node:assert/strict"),
     assert.equal(await page.locator("#rv-comparison").isHidden(), true);
     // Real native correction: label an unlabeled mockup control, without replacing the review engine.
     await page.setViewportSize({ width: 1500, height: 1000 });
-    await page.goto(base + "/mockiX/");
-    await page.waitForFunction(() => window.MockixApp);
-    await page.evaluate(() => {
-      const d = MockixApp.snapshot(),
-        control = { ...Mockix.component("button", d.screens[0]), text: "" };
-      window.deltaControl = control.id;
-      d.screens[0].elements.push(control);
-      MockixApp.apply(d);
-    });
-    await page.locator("#suite-review-open").click();
-    await page.waitForFunction(() =>
-      document
-        .querySelector("#rv-status")
-        ?.textContent.includes("Review refreshed"),
-    );
-    await page.locator("#rv-query").fill("unlabeled-mockup-control");
-    await page.locator("#rv-select").click();
-    await page.locator("#rv-close").click();
-    await page.evaluate(() => {
-      const d = MockixApp.snapshot();
-      d.name = "Different document label";
-      MockixApp.apply(d);
-    });
-    await page.locator("#suite-review-open").click();
-    await page.waitForFunction(() =>
-      document
-        .querySelector("#rv-status")
-        .textContent.includes("previous selections were cleared"),
-    );
-    assert.match(await page.locator("#rv-count").textContent(), /0 selected/);
-    await page.locator("#rv-select").click();
-    assert.match(await page.locator("#rv-count").textContent(), /1 selected/);
-    await page.locator("#rv-close").click();
-    await page.evaluate(() => {
-      const d = MockixApp.snapshot();
-      d.screens[0].elements.find((e) => e.id === deltaControl).text =
-        "Save document";
-      MockixApp.apply(d);
-    });
-    const fixed = await native();
-    await page.locator("#suite-review-open").click();
-    await page.waitForFunction(
-      () => !document.querySelector("#rv-refresh").disabled,
-    );
-    const real = await download("#rv-delta-export");
-    assert.ok(
-      real.items.some(
-        (f) => f.code === "unlabeled-mockup-control" && f.status === "removed",
-      ),
-    );
-    assert.match(await page.locator("#rv-count").textContent(), /0 selected/);
-    assert.equal(await native(), fixed);
-    assert.equal(aiCalls, 0);
-    assert.deepEqual(errors, []);
-    console.log(
-      "PASS: review comparison and selection preservation in all registered apps, multi-term/change filters, labelled scoped exports, read-only historical findings, full large exports with paged UI, failed-capture preservation, page-session reset, native correction detection and mobile layout.",
-    );
+
   } finally {
     await browser.close();
     server.kill("SIGTERM");

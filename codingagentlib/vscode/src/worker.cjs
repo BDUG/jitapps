@@ -6,6 +6,7 @@ class Worker {
   this.controlTimeout=options.controlTimeoutMs??2500;this.healthTimeout=options.healthTimeoutMs??10000;
   for(const timeout of [this.controlTimeout,this.healthTimeout])if(!Number.isInteger(timeout)||timeout<1||timeout>60000)throw Error('Worker control timeouts must be 1–60000 ms');
   const args=['--workspace',workspace];for(const command of commands)args.push('--allow-command',command);
+  if(options.volatileSessionWrites)args.push('--volatile-session-writes');
   this.child=spawn(resolveExecutable(binary),args,{cwd:workspace,stdio:['pipe','pipe','pipe'],windowsHide:true});
   this.child.stderr.on('data',d=>this.stderr=(this.stderr+d).slice(-4000));
   this.child.stdin.on('error',e=>this.fail(e));

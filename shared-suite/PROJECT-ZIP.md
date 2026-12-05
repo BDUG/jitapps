@@ -10,7 +10,7 @@ Every app provides **Project ZIP** in its header and **Workspace â†’ Recovery â†
 4. Review the proposed document changes in Workspace. The live project stays unchanged until **Apply reviewed changes**.
 5. Applying saves the previous document in Recovery. Changed or busy documents require a fresh import/preview. Failed validation leaves the current document intact.
 
-The archive belongs to one exact editor: a shape-editor project is distinct from a main sketchiX diagram. Cross-app packages are rejected. Import uses the current app mode and its native validation; for example, switch Architex out of Direct diagram mode before restoring a typed instance model. New imported validation scripts retain the existing activation safeguards. appiX previews and automation workflows are not executed by import; codeiX does not write imported source to a linked OS workspace automatically.
+The archive belongs to one exact editor: a shape-editor project is distinct from a main sketchiX diagram. Cross-app packages are rejected. Import uses the current app mode and its native validation; Imported validation scripts retain activation safeguards. Automation workflows are not executed by import; codeiX does not write imported source to a linked OS workspace automatically.
 
 ## Included data
 

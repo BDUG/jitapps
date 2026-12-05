@@ -18,7 +18,7 @@ const {spawn}=require('node:child_process');
    const body=route.request().postDataJSON();if(body){calls.push(body);if(body.action==='save')state={...state,...body.config};else state.states=[{id:body.id,status:body.action==='start'?'starting':'stopped',logs:['<script>unsafe</script>']}];}
    return route.fulfill({json:state});
   });
-  await page.goto('http://127.0.0.1:18764/architex/relay.html');
+  await page.goto('http://127.0.0.1:18764/relay');
   await page.locator('#newProvider').selectOption('local');await page.locator('#addProfile').click();
   const ui=page.locator('#model-hosting');await ui.getByText('Lighter hosting enabled.',{exact:true}).waitFor();
   assert.equal(await ui.evaluate(node=>node.parentElement.id),'profileLocalSettings');
@@ -37,7 +37,7 @@ const {spawn}=require('node:child_process');
   await ui.getByRole('button',{name:'Refresh status'}).click();await ui.getByText('Hosting unavailable',{exact:true}).waitFor();
   assert.equal(await ui.locator('[data-processes] script').count(),0);
   // Local routes must not be diagnosed as a missing remote API key in app chat.
-  await page.route('**/api/health',route=>route.fulfill({json:{service:'architex',protocolVersion:2,providerDiagnosticsVersion:1,providerConfigured:false,inputModelRouting:true}}));
+  await page.route('**/api/health',route=>route.fulfill({json:{service:'tlal-relay',protocolVersion:2,providerDiagnosticsVersion:1,providerConfigured:false,inputModelRouting:true}}));
   await page.goto('http://127.0.0.1:18764/graphiX/',{waitUntil:'domcontentloaded'});
   await page.locator('#sai-launch').click();await page.locator('#sai-settings').click();await page.locator('#sai-test').click();
   await page.waitForFunction(()=>document.querySelector('#sai-relay-status').textContent.includes('saved input model routes'));

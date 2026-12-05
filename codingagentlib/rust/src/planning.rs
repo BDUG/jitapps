@@ -67,6 +67,7 @@ pub fn validate(tasks: &Value) -> Result<()> {
 pub fn action(tasks: &Value, action: &Value) -> Result<()> {
     validate(tasks)?;
     let list = tasks.as_array().unwrap();
+    if list.is_empty() { return Ok(()); }
     let dependent = list.iter().any(|task| task.get("dependsOn").and_then(Value::as_array).map(|d| !d.is_empty()).unwrap_or(false));
     if !dependent && action.get("taskId").is_none() { return Ok(()); }
     let task_id = action["taskId"].as_str().ok_or("Bind action.taskId to the ready in_progress task")?;

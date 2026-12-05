@@ -184,7 +184,7 @@ async function assertWorkspacePathNoSymlinks(root, relative, { createParents = f
   return { rootReal, target: path.join(cursor, parts.at(-1)), parent: cursor };
 }
 
-async function saveWorkspaceSkill(workspaceRoot, draft) {
+async function saveWorkspaceSkill(workspaceRoot, draft, { beforeWrite } = {}) {
   validateSkillDraft(draft || {});
   const known = draft.path ? (await discoverSkills(workspaceRoot)).find((skill) => skill.path === draft.path && skill.name === draft.id) : null;
   if (draft.path && !known) throw Error('The selected skill is no longer available in this workspace. Refresh and try again.');
@@ -201,29 +201,34 @@ async function saveWorkspaceSkill(workspaceRoot, draft) {
   }
   const content = skillMarkdown({ ...draft, name: draft.id }, previous);
   if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_BYTES) throw Error('The complete SKILL.md file must stay within 64 KB.');
-  const temp = path.join(parent, `.SKILL.md-${crypto.randomBytes(8).toString('hex')}.tmp`);
-  try {
-    await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    if (known) {
-      const current = await fs.readFile(target, 'utf8');
-      if (crypto.createHash('sha256').update(current).digest('hex') !== draft.expectedHash) throw Error('The skill changed on disk while saving. Refresh it and try again.');
-    } else {
-      try { await fs.access(target); throw Error('A skill already exists at this path. Refresh the skill list before saving.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (beforeWrite) {
+    await beforeWrite(relative, content, known ? draft.expectedHash : 'missing');
+  } else {
+    const temp = path.join(parent, `.SKILL.md-${crypto.randomBytes(8).toString('hex')}.tmp`);
+    try {
+      await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      if (known) {
+        const current = await fs.readFile(target, 'utf8');
+        if (crypto.createHash('sha256').update(current).digest('hex') !== draft.expectedHash) throw Error('The skill changed on disk while saving. Refresh it and try again.');
+      } else {
+        try { await fs.access(target); throw Error('A skill already exists at this path. Refresh the skill list before saving.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+      await fs.rename(temp, target);
+    } finally {
+      await fs.rm(temp, { force: true }).catch(() => {});
     }
-    await fs.rename(temp, target);
-  } finally {
-    await fs.rm(temp, { force: true }).catch(() => {});
   }
   return { path: path.relative(workspaceRoot, target).replace(/\\/g, '/'), sha256: crypto.createHash('sha256').update(content).digest('hex') };
 }
 
-async function deleteWorkspaceSkill(workspaceRoot, relative, expectedHash) {
+async function deleteWorkspaceSkill(workspaceRoot, relative, expectedHash, { beforeDelete } = {}) {
   const known = (await discoverSkills(workspaceRoot)).find((skill) => skill.path === relative);
   if (!known) throw Error('The selected skill is no longer available in this workspace. Refresh and try again.');
   const { target } = await assertWorkspacePathNoSymlinks(workspaceRoot, known.path);
   const raw = await fs.readFile(target, 'utf8');
   if (crypto.createHash('sha256').update(raw).digest('hex') !== expectedHash) throw Error('The skill changed on disk. Refresh it before deleting.');
-  await fs.rm(target);
+  if (beforeDelete) await beforeDelete(known.path, expectedHash);
+  else await fs.rm(target);
   return known.name;
 }
 
@@ -413,7 +418,7 @@ async function discoverProjectWorkflows(workspaceRoot) {
   return workflows;
 }
 
-async function saveProjectWorkflow(workspaceRoot, workflow, { sourcePath = null, expectedHash = null } = {}) {
+async function saveProjectWorkflow(workspaceRoot, workflow, { sourcePath = null, expectedHash = null, beforeWrite } = {}) {
   if (!workflow || typeof workflow !== 'object' || !/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(String(workflow.id || ''))) throw Error('Workflow ID must use 1–100 letters, numbers, underscores or hyphens.');
   const known = sourcePath ? (await discoverProjectWorkflows(workspaceRoot)).find((item) => item.path === sourcePath && item.id === workflow.id && item.path.endsWith('.json')) : null;
   if (sourcePath && !known) throw Error('The selected workflow is no longer available as an editable JSON workflow. Refresh and try again.');
@@ -429,18 +434,22 @@ async function saveProjectWorkflow(workspaceRoot, workflow, { sourcePath = null,
   }
   const content = JSON.stringify(workflow, null, 2) + '\n';
   if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_BYTES) throw Error('Workflow JSON must stay within 64 KB.');
-  const temp = path.join(parent, `.workflow-${crypto.randomBytes(8).toString('hex')}.tmp`);
-  try {
-    await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    if (known) {
-      const current = await fs.readFile(target, 'utf8');
-      if (crypto.createHash('sha256').update(current).digest('hex') !== expectedHash) throw Error('The workflow changed on disk while saving. Refresh it and try again.');
-    } else {
-      try { await fs.access(target); throw Error('A workflow already exists at this path. Refresh the workflow list before saving.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (beforeWrite) {
+    await beforeWrite(relative, content, known ? expectedHash : 'missing');
+  } else {
+    const temp = path.join(parent, `.workflow-${crypto.randomBytes(8).toString('hex')}.tmp`);
+    try {
+      await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      if (known) {
+        const current = await fs.readFile(target, 'utf8');
+        if (crypto.createHash('sha256').update(current).digest('hex') !== expectedHash) throw Error('The workflow changed on disk while saving. Refresh it and try again.');
+      } else {
+        try { await fs.access(target); throw Error('A workflow already exists at this path. Refresh the workflow list before saving.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+      await fs.rename(temp, target);
+    } finally {
+      await fs.rm(temp, { force: true }).catch(() => {});
     }
-    await fs.rename(temp, target);
-  } finally {
-    await fs.rm(temp, { force: true }).catch(() => {});
   }
   return { path: path.relative(workspaceRoot, target).replace(/\\/g, '/'), sha256: crypto.createHash('sha256').update(content).digest('hex') };
 }
@@ -452,13 +461,14 @@ async function readProjectWorkflow(workspaceRoot, sourcePath, expectedHash) {
   return JSON.parse(await safeReadBounded(workspaceRoot, path.join(workspaceRoot, known.path)));
 }
 
-async function deleteProjectWorkflow(workspaceRoot, sourcePath, expectedHash) {
+async function deleteProjectWorkflow(workspaceRoot, sourcePath, expectedHash, { beforeDelete } = {}) {
   const known = (await discoverProjectWorkflows(workspaceRoot)).find((item) => item.path === sourcePath && item.path.endsWith('.json'));
   if (!known) throw Error('The selected workflow is no longer available as an editable JSON workflow.');
   const { target } = await assertWorkspacePathNoSymlinks(workspaceRoot, known.path);
   const raw = await fs.readFile(target, 'utf8');
   if (crypto.createHash('sha256').update(raw).digest('hex') !== expectedHash) throw Error('The workflow changed on disk. Refresh it before deleting.');
-  await fs.rm(target);
+  if (beforeDelete) await beforeDelete(known.path, expectedHash);
+  else await fs.rm(target);
   return known.id;
 }
 

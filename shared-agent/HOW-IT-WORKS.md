@@ -69,7 +69,7 @@ When enabled, app context includes the open project's native document, selected 
 
 Before a planning turn, the agent synchronizes new user instructions and gathers relevant working memory, local skills, reusable workflows and shared catalog information. These are references for the task; they do not grant execution permissions or prove that a previous result is still valid.
 
-The model receives the goal, current step/session identifiers, tool definitions, permissions, app schemas/context, task checklist, observations and verification state. Aggressive context compression is the default. Large history or source fields can become retrieval pointers; complete originals remain available through history/context tools. Request/result paging handles large transfers when needed.
+The model receives the goal, current step/session identifiers, tool definitions, permissions, app schemas/context, task checklist, observations and verification state. Balanced context compression is the default, with a soft target of about 64,000 serialized payload characters. Large history or source fields can become retrieval pointers; complete originals remain available through history/context tools. Request/result paging handles large transfers when needed.
 
 The configured AI relay sends this structured request to the active model provider. The browser and local runtime perform tool execution; the model provider does not directly receive a terminal connection.
 

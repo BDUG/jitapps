@@ -20,21 +20,26 @@ fn main() -> Result<()> {
     let mut arguments = std::env::args().skip(1);
     let mut workspace = None;
     let mut commands = Vec::new();
+    let mut volatile_session_writes = false;
     while let Some(arg) = arguments.next() {
         match arg.as_str() {
             "--workspace" => workspace = Some(arguments.next().ok_or("Missing workspace")?),
             "--allow-command" => commands.push(arguments.next().ok_or("Missing executable")?),
+            "--volatile-session-writes" => volatile_session_writes = true,
             "--help" | "-h" => {
-                eprintln!("codingagent-worker --workspace PATH [--allow-command EXECUTABLE]...");
+                eprintln!("codingagent-worker --workspace PATH [--allow-command EXECUTABLE]... [--volatile-session-writes]");
                 return Ok(());
             }
             _ => return Err(format!("Unknown option: {arg}").into()),
         }
     }
-    let mut agent = Agent::new(
-        workspace.ok_or("--workspace is required")?,
-        &commands.iter().map(String::as_str).collect::<Vec<_>>(),
-    )?;
+    let workspace = workspace.ok_or("--workspace is required")?;
+    let commands = commands.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut agent = if volatile_session_writes {
+        Agent::new_volatile_session_writes(workspace, &commands)?
+    } else {
+        Agent::new(workspace, &commands)?
+    };
     let cancel = agent.cancel_handle();
     let output = Arc::new(Mutex::new(std::io::stdout()));
     let worker_output = output.clone();

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"),
   N = require("./notebook-core");
 const cases = [
   [
-    "architex",
+    "codeiX",
     {
       metamodel: {
         name: "X",
@@ -118,7 +118,7 @@ const cases = [
     "empty-board-note",
   ],
   [
-    "mockiX",
+    "codeiX",
     {
       name: "X",
       screens: [
@@ -180,13 +180,13 @@ const finding = {
     message: "Review this layout",
   },
   book = {
-    ...N.empty("mockiX"),
+    ...N.empty("codeiX"),
     notes: "Keep my notes",
     tasks: [{ id: "mine", text: "My original task", done: true }],
   },
   before = JSON.stringify(book),
-  first = C.toNotebook(book, "mockiX", "Checkout", [finding]),
-  again = C.toNotebook(first.doc, "mockiX", "Checkout", [finding]);
+  first = C.toNotebook(book, "codeiX", "Checkout", [finding]),
+  again = C.toNotebook(first.doc, "codeiX", "Checkout", [finding]);
 assert.equal(first.added, 1);
 assert.equal(again.added, 0);
 assert.equal(first.doc.tasks[0].done, true);
@@ -197,13 +197,13 @@ assert.throws(
   /another app/,
 );
 assert.throws(
-  () => C.toNotebook(book, "mockiX", "X", [{ ...finding, severity: "bad" }]),
+  () => C.toNotebook(book, "codeiX", "X", [{ ...finding, severity: "bad" }]),
   /Invalid/,
 );
 console.log(
   "PASS: app-specific advisories, correct source paths, immutable reports, count integrity, historical audit scope, additive/deduplicated notebook tasks and wrong-app rejection.",
 );
-const exportSource = C.report("mockiX", {
+const exportSource = C.report("codeiX", {
   name: "X",
   screens: [
     {

@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const Trackix = require('./model.js');
 
 const doc = Trackix.createDefault();
+assert.equal(doc.version, 2, 'new boards start in the current native document version');
+assert.ok(doc.issues.every(issue => Array.isArray(issue.trackerLinks)), 'new issues initialize tracker-link collections');
 const validated = Trackix.validate(doc);
 assert.equal(validated.kind, 'trackix-project');
 assert.equal(validated.projectKey, 'TRK');
@@ -27,6 +29,21 @@ assert.equal(withTrail.version, 2);
 assert.equal(Trackix.evidenceStatus(withTrail.evidence[0], withTrail), 'pass');
 const requirement = { id: 'auth-token-expiry', issueKey: 'TRK-1', text: 'Expired tokens are rejected by the API.', version: 1, createdAt: '2026-12-02T10:00:00.000Z' };
 const linkedCheck = { id: 'check-linked', type: 'check', issueKey: 'TRK-1', text: 'API test run 48 passed', source: 'local test receipt', status: 'pass', version: 1, inputRevision: Trackix.issueRevision(validated.issues[0]), requirementId: requirement.id, requirementVersion: requirement.version, requirementRevision: Trackix.requirementRevision(requirement) };
+const finding = { id: 'review-auth-1', type: 'review', issueKey: 'TRK-1', text: 'Token expiry is not checked before cache lookup.', source: 'manual review', status: 'pending', finding: { path: 'src/auth/token-cache.js', line: 84, severity: 'error', status: 'open', updatedAt: '2026-12-03T10:00:00.000Z' } };
+const findingDoc = Trackix.validate({ ...validated, evidence: [finding] });
+assert.deepEqual(findingDoc.evidence[0].finding, finding.finding);
+const findingStale = Trackix.validate({ ...findingDoc, issues: findingDoc.issues.map(issue => issue.key === 'TRK-1' ? { ...issue, summary: issue.summary + ' revised' } : issue) });
+assert.equal(Trackix.evidenceStatus(findingStale.evidence[0], findingStale), 'stale');
+assert.equal(findingStale.evidence[0].finding.status, 'open', 'stale issue inputs must not silently resolve a finding');
+for (const status of ['resolved', 'dismissed', 'open']) {
+  const updated = Trackix.validate({ ...findingDoc, evidence: [{ ...finding, finding: { ...finding.finding, status } }] });
+  assert.equal(updated.evidence[0].finding.status, status);
+}
+assert.throws(() => Trackix.validate({ ...validated, evidence: [{ ...finding, finding: { ...finding.finding, path: '../outside.js' } }] }), /repository-relative path/);
+assert.throws(() => Trackix.validate({ ...validated, evidence: [{ ...finding, finding: { ...finding.finding, path: 'C:/outside.js' } }] }), /repository-relative path/);
+assert.throws(() => Trackix.validate({ ...validated, evidence: [{ ...finding, finding: { ...finding.finding, line: 0 } }] }), /line must be/);
+assert.throws(() => Trackix.validate({ ...validated, evidence: [{ ...finding, finding: { ...finding.finding, severity: 'critical' } }] }), /severity or status/);
+assert.throws(() => Trackix.validate({ ...validated, evidence: [{ ...finding, type: 'commit' }] }), /only on review evidence/);
 const requirementDoc = Trackix.validate({ ...validated, requirements: [requirement], evidence: [linkedCheck] });
 assert.deepEqual(requirementDoc.requirements[0], requirement);
 assert.equal(Trackix.requirementRevision(requirement), '49dc59fa', 'legacy text-only requirement revisions remain stable after optional command fields are added');
@@ -70,6 +87,10 @@ const importedGit = Trackix.importTrailBundle({ kind: 'codingagent-trail', versi
 assert.deepEqual(importedGit[0], { recordType: 'git', taskId: 'mux_task_9', sessionId: '', issueKey: 'TRK-1', commit: 'a'.repeat(40), branch: 'feature/local', paths: ['src/change.js'], omittedPaths: 0, insertions: 4, deletions: 1, createdAt: '2026-12-02T10:00:00.000Z' });
 assert.throws(() => Trackix.importTrailBundle({ kind: 'codingagent-trail', version: 1, origin: 'vscode-rabbithole-multiplexer', records: [{ recordType: 'git', taskId: 'mux_task_9', issueKey: 'TRK-1', commit: 'a'.repeat(40), paths: ['../secret'], observedAt: '2026-12-02T10:00:00Z' }] }), /unsafe repository-relative path/);
 assert.throws(() => Trackix.importTrailBundle({ kind: 'codingagent-trail', version: 1, origin: 'vscode-rabbithole-multiplexer', records: [{ recordType: 'git', taskId: 'mux_task_9', issueKey: 'TRK-1', commit: 'a'.repeat(40), paths: Array.from({ length: 101 }, (_, index) => `f${index}`), observedAt: '2026-12-02T10:00:00Z' }] }), /too many paths/);
+const importedPullRequest = Trackix.importTrailBundle({ kind:'codingagent-trail', version:1, origin:'vscode-rabbithole-multiplexer', records:[{ recordType:'pull-request', taskId:'mux_task_pr', issueKey:'TRK-1', pullRequestNumber:42, status:'available', state:'OPEN', reviewDecision:'CHANGES_REQUESTED', mergeable:'CONFLICTING', url:'https://github.com/acme/project/pull/42', checks:'2 checks: FAILURE', observedAt:'2026-12-02T10:00:00Z' }] });
+assert.equal(importedPullRequest[0].recordType, 'pull-request');
+assert.equal(importedPullRequest[0].reviewDecision, 'CHANGES_REQUESTED');
+assert.throws(() => Trackix.importTrailBundle({ kind:'codingagent-trail', version:1, origin:'vscode-rabbithole-multiplexer', records:[{ recordType:'pull-request', taskId:'mux_task_pr', issueKey:'TRK-1', pullRequestNumber:42, status:'available', state:'OPEN', reviewDecision:'APPROVED', mergeable:'MERGEABLE', url:'https://attacker.example/pull/42', checks:'ok' }] }), /invalid status details/);
 const traceBundle = { kind: 'codingagent-trail', version: 1, origin: 'vscode-rabbithole-multiplexer', records: [
   { recordType: 'trace', taskId: 'mux_task_10', issueKey: 'TRK-1', sessionId: 'session_10', events: [
     { index: 4, kind: 'assistant', status: 'act', step: 2, tool: 'read_file' },

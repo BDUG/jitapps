@@ -11,6 +11,7 @@ const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024;
 const MAX_FLOW_STEPS = 30;
 const MAX_FLOWS = 100;
 const MAX_FLOW_BYTES = 64 * 1024;
+const MAX_FLOW_ARCHIVE_BYTES = 8 * 1024 * 1024;
 const TOOL_NAMES = Object.freeze([
   'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_screenshot',
   'browser_flow_start', 'browser_flow_stop', 'browser_flow_list', 'browser_flow_delete', 'browser_flow_replay',
@@ -59,6 +60,118 @@ function validateAction(name, args = {}) {
 }
 
 function validateFlowId(value) { if (typeof value !== 'string' || !/^[a-f0-9]{32}$/.test(value)) throw Error('Invalid browser flow ID.'); return value; }
+function normalizeFlow(flow, expectedId = null) {
+  if (flow?.version !== 1 || !/^[a-f0-9]{32}$/.test(flow.id) || (expectedId && flow.id !== expectedId)
+    || typeof flow.name !== 'string' || flow.name.length > 80 || typeof flow.createdAt !== 'string' || flow.createdAt.length > 40
+    || !Array.isArray(flow.steps) || !flow.steps.length || flow.steps.length > MAX_FLOW_STEPS) throw Error('Invalid browser flow file.');
+  const steps = flow.steps.map(step => {
+    if (!step || !['browser_navigate', 'browser_click', 'browser_type'].includes(step.tool)) throw Error('Invalid browser flow action.');
+    if (step.tool === 'browser_type') {
+      if (step.requiresText !== true || Object.hasOwn(step.args || {}, 'text')) throw Error('Invalid browser flow type step.');
+      validateAction(step.tool, { selector: step.args?.selector, text: 'placeholder' });
+      return { tool: step.tool, args: { selector: step.args.selector }, requiresText: true };
+    }
+    const safe = validateAction(step.tool, step.args);
+    if (step.tool === 'browser_navigate' && (new URL(safe.url).search || new URL(safe.url).hash)) throw Error('Browser flow contains a private URL.');
+    return { tool: step.tool, args: safe };
+  });
+  const normalized = { version: 1, id: flow.id, name: flow.name, createdAt: flow.createdAt, steps };
+  if (Buffer.byteLength(JSON.stringify(normalized), 'utf8') > MAX_FLOW_BYTES) throw Error('Browser flow exceeds its storage limit.');
+  return normalized;
+}
+function validateFlowArchive(value) {
+  if (!value || value.version !== 1 || !Array.isArray(value.workspaces) || value.workspaces.length > 50) throw Error('Invalid browser flow archive.');
+  const indexes = new Set(); let totalBytes = 0;
+  for (const workspace of value.workspaces) {
+    if (!workspace || !Number.isInteger(workspace.index) || workspace.index < 0 || workspace.index >= 50
+      || typeof workspace.name !== 'string' || workspace.name.length > 240 || !Array.isArray(workspace.flows) || workspace.flows.length > MAX_FLOWS) throw Error('Invalid browser flow archive workspace.');
+    if (indexes.has(workspace.index)) throw Error('Duplicate browser flow workspace index.');
+    indexes.add(workspace.index);
+    const ids = new Set();
+    for (const flow of workspace.flows) {
+      const normalized = normalizeFlow(flow);
+      if (ids.has(normalized.id)) throw Error('Duplicate browser flow in archive.');
+      ids.add(normalized.id);
+      totalBytes += Buffer.byteLength(JSON.stringify(normalized), 'utf8');
+      if (totalBytes > MAX_FLOW_ARCHIVE_BYTES) throw Error('Browser flow archive exceeds its 8 MB limit.');
+    }
+  }
+  return value;
+}
+async function readSavedFlows(workflowRoot) {
+  let entries;
+  try {
+    const stat = await fs.lstat(workflowRoot);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Invalid browser flow storage directory.');
+    entries = await fs.readdir(workflowRoot);
+  } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const files = entries.filter(item => /^[a-f0-9]{32}\.json$/.test(item));
+  if (files.length > MAX_FLOWS) throw Error('Browser flow storage exceeds its 100-flow limit.');
+  const flows = [];
+  for (const name of files) {
+    const filename = path.join(workflowRoot, name), stat = await fs.lstat(filename);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FLOW_BYTES) throw Error('Invalid or oversized browser flow file.');
+    flows.push(normalizeFlow(JSON.parse(await fs.readFile(filename, 'utf8')), name.slice(0, -5)));
+  }
+  return flows;
+}
+async function replaceSavedFlows(workflowRoot, flows) {
+  if (!Array.isArray(flows) || flows.length > MAX_FLOWS) throw Error('Invalid browser flow set.');
+  const normalized = flows.map(flow => normalizeFlow(flow));
+  if (new Set(normalized.map(flow => flow.id)).size !== normalized.length) throw Error('Duplicate browser flow ID.');
+  const parent = path.dirname(workflowRoot), suffix = crypto.randomBytes(12).toString('hex');
+  await fs.mkdir(parent, { recursive: true, mode: 0o700 });
+  const stage = path.join(parent, '.' + path.basename(workflowRoot) + '.restore-' + suffix);
+  const backup = path.join(parent, '.' + path.basename(workflowRoot) + '.backup-' + suffix);
+  await fs.mkdir(stage, { mode: 0o700 });
+  let hadRoot = false, installed = false;
+  try {
+    for (const flow of normalized) await fs.writeFile(path.join(stage, flow.id + '.json'), JSON.stringify(flow), { flag: 'wx', mode: 0o600 });
+    try {
+      const stat = await fs.lstat(workflowRoot);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Invalid browser flow storage directory.');
+      await fs.rename(workflowRoot, backup); hadRoot = true;
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await fs.rename(stage, workflowRoot); installed = true;
+    if (hadRoot) await fs.rm(backup, { recursive: true, force: true });
+  } catch (error) {
+    if (installed) await fs.rm(workflowRoot, { recursive: true, force: true }).catch(() => {});
+    if (hadRoot) await fs.rename(backup, workflowRoot).catch(() => {});
+    throw error;
+  } finally { await fs.rm(stage, { recursive: true, force: true }).catch(() => {}); }
+}
+function createFlowArchiveHooks({ getWorkspaces, workflowRootFor, workflowStoreFor = null } = {}) {
+  if (typeof getWorkspaces !== 'function' || typeof workflowRootFor !== 'function') throw Error('Browser flow archive requires workspace and storage resolvers.');
+  return {
+    captureExtensionData: async () => {
+      const data = { version: 1, workspaces: await Promise.all(getWorkspaces().map(async (item, index) => ({
+        index, name: String(item.name || ''), flows: await (await workflowStoreFor?.(item.uri?.fsPath))?.list() ?? await readSavedFlows(workflowRootFor(item.uri?.fsPath)),
+      }))) };
+      validateFlowArchive(data); return data;
+    },
+    validateExtensionData: validateFlowArchive,
+    applyExtensionData: async data => {
+      validateFlowArchive(data);
+      const open = getWorkspaces(), used = new Set(), targets = [];
+      for (const source of data.workspaces) {
+        let target = open.find(item => item.name === source.name && !used.has(item));
+        if (!target && !used.has(open[source.index])) target = open[source.index];
+        if (!target) { if (source.flows.length) throw Error('Open the destination workspace for each archived browser flow collection.'); continue; }
+        used.add(target); targets.push({ target, flows: source.flows, root: workflowRootFor(target.uri?.fsPath), store: await workflowStoreFor?.(target.uri?.fsPath) });
+      }
+      const prior = [];
+      try {
+        for (const item of targets) {
+          prior.push({ ...item, flows: item.store ? await item.store.list() : await readSavedFlows(item.root) });
+          if (item.store) await item.store.replace(item.flows); else await replaceSavedFlows(item.root, item.flows);
+        }
+      } catch (error) {
+        for (const item of prior.reverse()) await (item.store ? item.store.replace(item.flows) : replaceSavedFlows(item.root, item.flows)).catch(() => {});
+        throw error;
+      }
+    },
+  };
+}
 function validateFlowArgs(name, args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Invalid browser flow arguments.');
   if (name === 'browser_flow_start') { if (Object.keys(args).join() !== 'name') throw Error('Flow start requires only a name.'); return { name: boundedString(args.name, 'Flow name', 80).trim() }; }
@@ -106,8 +219,8 @@ class MultiplexerBrowser {
     return entry;
   }
 
-  async run(taskId, name, rawArgs = {}, { signal } = {}) {
-    if (name.startsWith('browser_flow_')) return this._flow(taskId, name, rawArgs, { signal });
+  async run(taskId, name, rawArgs = {}, { signal, workflowStore = null } = {}) {
+    if (name.startsWith('browser_flow_')) return this._flow(taskId, name, rawArgs, { signal, workflowStore });
     const args = validateAction(name, rawArgs);
     if (name === 'browser_navigate' && this.recordings.has(taskId) && (new URL(args.url).search || new URL(args.url).hash)) throw Error('Cannot record a navigation containing query or fragment data.');
     if (signal?.aborted) throw Error('Browser action cancelled before execution.');
@@ -166,13 +279,15 @@ class MultiplexerBrowser {
     return outcome;
   }
 
-  async _flow(taskId, name, rawArgs, { signal } = {}) {
+  async _flow(taskId, name, rawArgs, { signal, workflowStore = null } = {}) {
     if (signal?.aborted) throw Error('Browser action cancelled before execution.');
     if (typeof taskId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(taskId)) throw Error('Invalid browser task identity.');
-    if (!this.workflowRoot) throw Error('Workspace browser flow storage is unavailable.');
+    if (!workflowStore && !this.workflowRoot) throw Error('Workspace browser flow storage is unavailable.');
     const args = validateFlowArgs(name, rawArgs);
-    await fs.mkdir(this.workflowRoot, { recursive: true, mode: 0o700 });
+    if (!workflowStore) await fs.mkdir(this.workflowRoot, { recursive: true, mode: 0o700 });
     const file = id => path.join(this.workflowRoot, validateFlowId(id) + '.json');
+    const listFlows = async () => workflowStore ? workflowStore.list() : readSavedFlows(this.workflowRoot);
+    const readFlow = async id => { if (!workflowStore) return this._readFlow(file(id)); const flow = (await listFlows()).find(item => item.id === validateFlowId(id)); if (!flow) throw Error('Saved browser flow does not exist.'); return flow; };
     if (name === 'browser_flow_start') {
       if (this.recordings.has(taskId)) throw Error('A browser flow recording is already active for this task.');
       this.recordings.set(taskId, { name: args.name, steps: [] });
@@ -182,25 +297,22 @@ class MultiplexerBrowser {
       const recording = this.recordings.get(taskId);
       if (!recording) throw Error('No browser flow recording is active.');
       if (!recording.steps.length) throw Error('Cannot save an empty browser flow.');
-      const files = (await fs.readdir(this.workflowRoot)).filter(item => /^[a-f0-9]{32}\.json$/.test(item));
-      if (files.length >= MAX_FLOWS) throw Error('Workspace browser flow limit reached. Delete a flow before saving another.');
+      const flows = await listFlows();
+      if (flows.length >= MAX_FLOWS) throw Error('Workspace browser flow limit reached. Delete a flow before saving another.');
       const id = crypto.randomBytes(16).toString('hex'), flow = { version: 1, id, name: recording.name, createdAt: new Date().toISOString(), steps: recording.steps };
       const data = Buffer.from(JSON.stringify(flow));
       if (data.length > MAX_FLOW_BYTES) throw Error('Browser flow exceeds its storage limit.');
-      const temp = path.join(this.workflowRoot, '.' + id + '.tmp');
-      await fs.writeFile(temp, data, { mode: 0o600, flag: 'wx' });
-      await fs.rename(temp, file(id));
+      if (workflowStore) await workflowStore.write(flow);
+      else { const temp = path.join(this.workflowRoot, '.' + id + '.tmp'); await fs.writeFile(temp, data, { mode: 0o600, flag: 'wx' }); await fs.rename(temp, file(id)); }
       this.recordings.delete(taskId);
       return { recording: false, flowId: id, name: flow.name, steps: flow.steps.length };
     }
     if (name === 'browser_flow_list') {
-      const files = (await fs.readdir(this.workflowRoot)).filter(item => /^[a-f0-9]{32}\.json$/.test(item)).slice(0, MAX_FLOWS);
-      const flows = [];
-      for (const item of files) { try { const flow = await this._readFlow(path.join(this.workflowRoot, item)); flows.push({ flowId: flow.id, name: flow.name, steps: flow.steps.length, createdAt: flow.createdAt }); } catch {} }
-      return { flows };
+      const flows = await listFlows();
+      return { flows: flows.slice(0, MAX_FLOWS).map(flow => ({ flowId: flow.id, name: flow.name, steps: flow.steps.length, createdAt: flow.createdAt })) };
     }
-    if (name === 'browser_flow_delete') { await fs.unlink(file(args.flowId)); return { deleted: true, flowId: args.flowId }; }
-    const flow = await this._readFlow(file(args.flowId));
+    if (name === 'browser_flow_delete') { if (workflowStore) await workflowStore.delete(args.flowId); else await fs.unlink(file(args.flowId)); return { deleted: true, flowId: args.flowId }; }
+    const flow = await readFlow(args.flowId);
     const step = flow.steps[args.step];
     if (!step) throw Error('Browser flow step does not exist.');
     const replayArgs = step.requiresText ? { ...step.args, text: args.text } : step.args;
@@ -212,21 +324,7 @@ class MultiplexerBrowser {
   async _readFlow(filename) {
     const stat = await fs.lstat(filename);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FLOW_BYTES) throw Error('Invalid or oversized browser flow file.');
-    const flow = JSON.parse(await fs.readFile(filename, 'utf8'));
-    if (flow?.version !== 1 || !/^[a-f0-9]{32}$/.test(flow.id) || path.basename(filename) !== flow.id + '.json'
-      || typeof flow.name !== 'string' || flow.name.length > 80 || !Array.isArray(flow.steps) || !flow.steps.length || flow.steps.length > MAX_FLOW_STEPS) throw Error('Invalid browser flow file.');
-    flow.steps = flow.steps.map(step => {
-      if (!step || !['browser_navigate', 'browser_click', 'browser_type'].includes(step.tool)) throw Error('Invalid browser flow action.');
-      if (step.tool === 'browser_type') {
-        if (step.requiresText !== true || Object.hasOwn(step.args || {}, 'text')) throw Error('Invalid browser flow type step.');
-        validateAction(step.tool, { selector: step.args?.selector, text: 'placeholder' });
-        return { tool: step.tool, args: { selector: step.args.selector }, requiresText: true };
-      }
-      const safe = validateAction(step.tool, step.args);
-      if (step.tool === 'browser_navigate' && (new URL(safe.url).search || new URL(safe.url).hash)) throw Error('Browser flow contains a private URL.');
-      return { tool: step.tool, args: safe };
-    });
-    return flow;
+    return normalizeFlow(JSON.parse(await fs.readFile(filename, 'utf8')), path.basename(filename, '.json'));
   }
 
   async closeTask(taskId) {
@@ -261,4 +359,4 @@ class MultiplexerBrowser {
   }
 }
 
-module.exports = { MultiplexerBrowser, TOOL_NAMES, TOOL_DEFINITIONS, validateAction, validateUrl, validateFlowArgs };
+module.exports = { MultiplexerBrowser, TOOL_NAMES, TOOL_DEFINITIONS, validateAction, validateUrl, validateFlowArgs, validateFlowArchive, readSavedFlows, replaceSavedFlows, createFlowArchiveHooks };

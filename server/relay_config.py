@@ -138,7 +138,7 @@ def build(p,messages,modalities=None):
         body=dict(providers=[p['upstreamProvider']],text=multimodal.text(turns[-1]['content']),chatbot_global_action='\n\n'.join(multimodal.text(m['content']) for m in messages if m['role']=='system'),previous_history=[{'role':m['role'],'message':multimodal.text(m['content'])} for m in turns[:-1]],temperature=p['temperature'],max_tokens=p['maxTokens'],settings={p['upstreamProvider']:model})
     else:
         if p['apiKey']: headers['Authorization']='Bearer '+p['apiKey']
-        if p['provider']=='openrouter': headers['X-Title']='Architex relay'
+        if p['provider']=='openrouter': headers['X-Title']='TLAL relay'
         body=dict(model=p['model'],messages=messages,stream=False)
         model_name=p['model'].lower().removeprefix('openai/')
         deployment=urllib.parse.urlsplit(endpoint(p)).path.lower().split('/deployments/')[-1].split('/')[0]

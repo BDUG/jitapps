@@ -3,7 +3,7 @@ const assert = require("node:assert/strict"),
   N = require("./notebook-core");
 const apps = [
     { id: "textiX", name: "Documents" },
-    { id: "mockiX", name: "Mockups" },
+    { id: "codeiX", name: "Mockups" },
     { id: "shelliX", name: "Shell" },
   ],
   a = {
@@ -16,13 +16,13 @@ const apps = [
     ],
   },
   b = {
-    ...N.empty("mockiX"),
+    ...N.empty("codeiX"),
     title: "Checkout",
     tasks: [{ id: "same", text: "Refine mobile flow", done: false }],
   },
   store = new Map([
     [C.key("textiX"), JSON.stringify(a)],
-    [C.key("mockiX"), JSON.stringify(b)],
+    [C.key("codeiX"), JSON.stringify(b)],
     [C.key("shelliX"), "{broken"],
   ]);
 const collected = C.collect(apps, (key) => store.get(key) ?? null);
@@ -36,10 +36,10 @@ assert.equal(
   "textiX",
 );
 assert.equal(
-  C.search(collected.books, { tool: "mockiX" })[0].task.text,
+  C.search(collected.books, { tool: "codeiX" })[0].task.text,
   "Refine mobile flow",
 );
-assert.notEqual(C.identity("textiX", "same"), C.identity("mockiX", "same"));
+assert.notEqual(C.identity("textiX", "same"), C.identity("codeiX", "same"));
 const book = collected.books[0],
   before = JSON.stringify(book),
   next = JSON.parse(C.toggle(book, "same", true, book.raw));
@@ -109,7 +109,7 @@ assert.throws(() =>
 );
 assert.throws(
   () =>
-    C.saveTask("mockiX", book.raw, book.raw, {
+    C.saveTask("codeiX", book.raw, book.raw, {
       id: "new",
       text: "x",
       create: true,
@@ -139,7 +139,7 @@ assert.equal(
 const duplicateFlag = C.importWorklist(
   C.worklist([
     {
-      tool: "mockiX",
+      tool: "codeiX",
       title: "Source",
       task: { id: "x", text: "Proofread copy", done: true },
     },
@@ -154,7 +154,7 @@ assert.throws(
   /worklist/,
 );
 assert.throws(
-  () => C.importWorklist(packet, "mockiX", book.raw),
+  () => C.importWorklist(packet, "codeiX", book.raw),
   /another app/,
 );
 assert.throws(() => C.importWorklist(packet, "textiX", "{broken"));
@@ -211,7 +211,7 @@ assert.throws(
 assert.throws(() => C.undo(record, null), /preserve newer/);
 assert.throws(() => C.undo(null, afterStatus), /no dashboard/);
 assert.throws(
-  () => C.change("mockiX", JSON.stringify(a), afterStatus, "wrong app"),
+  () => C.change("codeiX", JSON.stringify(a), afterStatus, "wrong app"),
   /another app/,
 );
 assert.throws(() => C.change("textiX", "{broken", afterStatus, "broken"));
