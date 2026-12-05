@@ -11,14 +11,15 @@ Install [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/): Rust
 From the repository root:
 
 ```sh
-python -m pip install "pyinstaller>=6.11,<7"
+python3 -m venv .venv
+.venv/bin/python -m pip install "pyinstaller>=6.11,<7"
 # Optional Google account sign-in verification in the bundled server:
 cd desktop-tauri
 npm ci
 npm run dev
 ```
 
-Use `python3` instead of `python` where appropriate. If your build Python executable has a different name, set the `PYTHON` environment variable. The default is `python` on Windows and `python3` elsewhere. `npm run dev` stages the current SPA sources and rebuilds the sidecar before starting Tauri. There is no frontend dev server or hot reload; rerun to pick up source changes.
+Use the corresponding `.venv/Scripts/python.exe` path on Windows. The prepare script uses `PYTHON` when set, otherwise it prefers the repository's `.venv` and falls back to `python` on Windows or `python3` elsewhere. Set `PYTHON` to select another build interpreter. `npm run dev` stages the current SPA sources and rebuilds the sidecar before starting Tauri. There is no frontend dev server or hot reload; rerun to pick up source changes.
 
 Create installers:
 

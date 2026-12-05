@@ -23,9 +23,12 @@ Or call `python build.py TARGET` directly on any platform (`python3` where
 appropriate). Targets are `desktop`, `vscode`, `python`, `javascript`, `rust`,
 `sdks` and `all`. With dependencies already installed, omit `--install-deps`.
 The switch runs `npm ci --ignore-scripts` for desktop/extension builds and
-installs Python packaging tools for desktop/Python builds. npm's explicit build
-and packaging lifecycle hooks still run. SDK packages use their existing
-manifests; no version numbers are changed.
+installs Python packaging tools for desktop/Python builds. The shell and
+PowerShell wrappers create and reuse a repository `.venv` for `--install-deps`
+so these installs do not target an OS managed Python. Set `PYTHON` to use a
+specific interpreter instead. npm's explicit build and packaging lifecycle
+hooks still run. SDK packages use their existing manifests; no version numbers
+are changed.
 
 ## Prerequisites
 
@@ -47,10 +50,12 @@ manifests; no version numbers are changed.
   and verifies the crate, including local working-tree changes, without publishing
   it. Review those changes before distributing the resulting package.
 
-`--install-deps` requires network access and does not install OS libraries,
-Node, Rust or Python. Cargo may fetch locked dependencies; Python isolated
-builds may fetch their build backend. `CARGO` can select a custom Cargo binary;
-normal Cargo/npm cache and registry environment variables are inherited.
+`--install-deps` requires network access. It installs project managed Python
+and npm packages, while OS libraries, Node.js, Rust/Cargo and Python itself
+must be installed for the host OS using its supported installer. Cargo may
+fetch locked dependencies; Python isolated builds may fetch their build
+backend. `CARGO` can select a custom Cargo binary; normal Cargo/npm cache and
+registry environment variables are inherited.
 
 ## Artifacts
 
