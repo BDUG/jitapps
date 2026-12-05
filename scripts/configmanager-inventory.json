@@ -137,7 +137,7 @@
     "LD_LIBRARY_PATH"
   ],
   "sourceDigests": {
-    "codingagentlib/vscode/package.json": "8a0594ba238445e6e3186df57df14443eb22a3854b44a853fbbacdd9fa5e7845",
+    "codingagentlib/vscode/package.json": "8b581271258e3103ea51ff42d341a1314f28e0f99cb61ac68c0ab7bdc0c0236f",
     "appiX/ai-adapter.js": "901922472640fd1e5e12b5f7ccdb0c78d5319714deec298bbb198e15121b6996",
     "appiX/app.js": "169f501ae63aabd294dc76a4f456193165712d5c82ca691fc1d1d8ab07f279ef",
     "appiX/deploy.js": "e3be644c0189beb3d2681dfba780aa99c364f35b8f4419179799f63429dc63ea",
@@ -225,7 +225,7 @@
     "codingagentlib/vscode/src/agent-library.cjs": "13916413a4c786842ae0243370b0b94e2cc442a3c736336cb9cd42a9243ffed4",
     "codingagentlib/vscode/src/configmanager.cjs": "1308a83bec8b2b79db456e795f6cbc757c88de0fb214cec5a9c6d78a51e25652",
     "codingagentlib/vscode/src/executable.cjs": "e6ebcdafde425b93fe90e618382ca4543325cd1ade39ae84138d3b19aa832c5a",
-    "codingagentlib/vscode/src/extension.cjs": "0bb91ec52b7b8c1a501967bb546027afdfb2b5fa560f0163508e2a8ac7a9831f",
+    "codingagentlib/vscode/src/extension.cjs": "1f50c69cef2390ae564f75e254f5aa4f78e0255ca074037352cc252ec466f0ae",
     "codingagentlib/vscode/src/multiplexer-browser.cjs": "25b159e7fbc8cac472e9ae63843aa603bee39a65857171607ba5e6b273d0d61d",
     "codingagentlib/vscode/src/multiplexer-cli-supervisor.cjs": "859a4ec2b07a3453ac40fdf811b9657bc1e89e7ec1ee6d87bd2569ca85d73668",
     "codingagentlib/vscode/src/multiplexer-cli.cjs": "d0be6c7c1f59a5460c76d5ae03e44ce135d9c636e9d9de2f5d6c5156e9da3d09",
@@ -277,8 +277,8 @@
     "server/model_hosting.py": "242383e6584a575eaec07d9bb27764b0a153ba484d2639053431289aec14e112",
     "server/presentation_render.py": "d5fd3b202b67b3d0225c3463b299b1315af71f114cb6e10ac1a3c7330e7be0f3",
     "server/projects.py": "4c72cdfe0f01ef4db3b6043b1726f6a2189d4296397a69c3148571c172fd35ee",
-    "server/relay.py": "e67e53ed932f287a7c0e71c4c6d1046d9c74bbbe7cfdff04da07ecc972118d11",
-    "server/relay_config.py": "8f2795fbda76c2e65a619adbf5346b77accd85c9aeb0d8bcfba7bf9a4ad75443",
+    "server/relay.py": "ee646f3279003e11ea396a9b0fc552ea353d6dfd56760cc4dc39c389eadb996d",
+    "server/relay_config.py": "a87c23f472d792c416ed9baf67f610584e70ea2b3827cabc33f86dafe3706cef",
     "server/server.py": "33d9399b0ca8611794f62bdcce17b6058762bd6057dccf1ef67137165f1b7e8d",
     "server/server_settings.py": "d82f07e12fedb7bdf335b41e87118f7e40f25b5e80801a9925dc3f1765c73365",
     "server/skill_api.py": "dab6cb734d979b521e50b2d9d78116c3dfd79bbb524cbf83d941092560c3a199",

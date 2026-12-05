@@ -205,6 +205,15 @@
           "scope": "machine",
           "description": "Optional provider API key (stored in VS Code settings as plaintext; leave blank to use SecretStorage via Configure Model Provider)."
         },
+        "codingagent.headers": {
+          "type": "object",
+          "default": {},
+          "scope": "machine",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra request headers for direct provider requests, for example an API gateway service token such as CF-Access-Client-Id/CF-Access-Client-Secret. Applied after the Authorization header, so a gateway can override it. Content-Type, Host, Cookie and hop-by-hop headers are rejected. Values are stored in VS Code settings as plaintext; per-role overrides accept the same map."
+        },
         "codingagent.executionMode": {
           "type": "string",
           "enum": [

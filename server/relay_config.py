@@ -2,10 +2,34 @@
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import threading
 import urllib.parse
 from server import multimodal
+
+# Extra provider headers carry gateway credentials (for example Cloudflare
+# Access service tokens) that a protocol adapter cannot know about. They are
+# user-supplied, so names stay strict RFC 7230 tokens and may never set
+# routing, body-framing or hop-by-hop fields: those belong to the relay.
+HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
+FORBIDDEN_HEADERS = {'host','content-length','content-type','connection','transfer-encoding','te','trailer','trailers','upgrade','expect','cookie','set-cookie','proxy-authorization','proxy-authenticate','keep-alive'}
+MAX_HEADERS = 20
+
+def custom_headers(value):
+    """Validate a profile's extra request headers and return a fresh copy."""
+    if not isinstance(value, dict) or len(value) > MAX_HEADERS:
+        raise ValueError('Configure at most %d extra provider headers' % MAX_HEADERS)
+    result = {}
+    for name, content in value.items():
+        if not isinstance(name, str) or not HEADER_NAME.match(name) or name.lower() in FORBIDDEN_HEADERS:
+            raise ValueError('Invalid extra provider header name')
+        if not isinstance(content, str) or len(content) > 10000 or any(c in content for c in '\r\n\0'):
+            raise ValueError('Invalid extra provider header value')
+        if any(existing.lower() == name.lower() for existing in result):
+            raise ValueError('Duplicate extra provider header name')
+        result[name] = content
+    return result
 
 TEMPLATES = {
  'openai': ('OpenAI', 'openai', 'https://api.openai.com/v1/chat/completions', 'gpt-4o-mini'),
@@ -17,7 +41,7 @@ TEMPLATES = {
 }
 def preset(provider):
     name, protocol, endpoint, model = TEMPLATES[provider]
-    return dict(id=provider, provider=provider, name=name, protocol=protocol, endpoint=endpoint, model=model, apiKey='', enabled=True, upstreamProvider='openai', maxTokens=4096, tokenLimitEnabled=True, temperature=0.2,inputModalities=['text'])
+    return dict(id=provider, provider=provider, name=name, protocol=protocol, endpoint=endpoint, model=model, apiKey='', headers={}, enabled=True, upstreamProvider='openai', maxTokens=4096, tokenLimitEnabled=True, temperature=0.2,inputModalities=['text'])
 
 def normalize(data, previous=None):
     if not isinstance(data, dict) or data.get('format') not in {'architex-relay-providers','architex-provider-configs'} or data.get('version') != 1:
@@ -52,6 +76,11 @@ def normalize(data, previous=None):
             p['apiKey'] = old['apiKey'] if old and all(old[k]==p[k] for k in ['provider','endpoint','protocol']) else ''
         if not isinstance(p['apiKey'],str) or len(p['apiKey'])>10000 or any(c in p['apiKey'] for c in '\r\n\0'):
             raise ValueError('Invalid API key')
+        # Extra headers are credentials too: omission retains them only for an
+        # unchanged destination, exactly as the API key above.
+        if 'headers' not in raw:
+            p['headers'] = (old.get('headers') or {}) if old and all(old[k]==p[k] for k in ['provider','endpoint','protocol']) else {}
+        p['headers'] = custom_headers(p['headers'] or {})
         endpoint(p)
         result.append(p)
     ids = {p['id'] for p in result}
@@ -127,6 +156,9 @@ def build(p,messages,modalities=None):
         body.pop('max_completion_tokens',None)
         if p['protocol']=='gemini':
             body['generationConfig'].pop('maxOutputTokens',None)
+    # Applied last so a gateway can override a protocol credential header;
+    # body framing stays with the relay because Content-Type is forbidden.
+    headers.update(custom_headers(p.get('headers') or {}))
     return dict(url=endpoint(p),headers=headers,body=body)
 
 class ProviderResponseError(ValueError):
@@ -232,6 +264,8 @@ class Store:
         if not secrets:
             for p in result['profiles']:
                 p['hasApiKey']=bool(p.pop('apiKey'))
+                # Values may be gateway secrets; expose only which names are set.
+                p['headerNames']=sorted(p.pop('headers',{}) or {})
         return result
     def active(self,profile_id=None):
         with self.lock:
