@@ -41,7 +41,8 @@ def plan(target, install=False):
         version = json.loads((folder / "package.json").read_text(encoding="utf-8"))["version"]
         output = ROOT / "dist/vscode" / f"codingagentlib-{host}-{version}.vsix"
         if install:
-            steps += [(folder, ["npm", "ci", "--ignore-scripts"])]
+            steps += [(folder, ["npm", "ci", "--ignore-scripts"]),
+                      (folder, ["npm", "exec", "--no", "--", "playwright", "install", "chromium"])]
         # Build only once; VSCE's prepublish hook checks the resulting native worker.
         steps += [(folder, ["npm", "run", "verify"]),
                   (folder, ["npm", "exec", "--no", "--", "vsce", "package", "--target", host, "--out", str(output)])]

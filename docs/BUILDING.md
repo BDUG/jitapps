@@ -22,8 +22,9 @@ On Windows use PowerShell with the same arguments:
 Or call `python build.py TARGET` directly on any platform (`python3` where
 appropriate). Targets are `desktop`, `vscode`, `python`, `javascript`, `rust`,
 `sdks` and `all`. With dependencies already installed, omit `--install-deps`.
-The switch runs `npm ci --ignore-scripts` for desktop/extension builds and
-installs Python packaging tools for desktop/Python builds. The shell and
+The switch runs `npm ci --ignore-scripts` for desktop/extension builds,
+installs the pinned Playwright Chromium browser for VS Code, and installs
+Python packaging tools for desktop/Python builds. The shell and
 PowerShell wrappers create and reuse a repository `.venv` for `--install-deps`
 so these installs do not target an OS managed Python. Set `PYTHON` to use a
 specific interpreter instead. npm's explicit build and packaging lifecycle
@@ -39,7 +40,8 @@ are changed.
   `pyinstaller>=6.11,<7`, and your OS's [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
   Linux needs WebKitGTK 4.1 and native build libraries; Windows needs MSVC build
   tools; macOS needs Xcode command-line tools. See the [desktop guide](../desktop-tauri/README.md).
-- **VS Code:** Node.js 22+, npm, Rust stable/Cargo. The script builds the native
+- **VS Code:** Node.js 22+, npm, Rust stable/Cargo. With `--install-deps`, the
+  script installs the pinned Playwright Chromium browser, builds the native
   worker, runs extension tests, then packages a VSIX using the local VSCE.
   Supported script host combinations: Linux/macOS/Windows on x64/arm64.
   Run it on the machine/architecture that will host the extension.
