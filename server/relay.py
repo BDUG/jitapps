@@ -33,7 +33,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 def validate_request(data):
-    if not isinstance(data, dict) or set(data) != {'url', 'headers', 'body'}:
+    if not isinstance(data, dict) or set(data) not in ({'url', 'headers', 'body'},{'url','headers','body','payload'}):
         raise ValueError('Expected a chat request with url, headers and body')
     if not isinstance(data['url'], str) or len(data['url']) > 2000:
         raise ValueError('Invalid provider URL')
@@ -49,8 +49,8 @@ def validate_request(data):
         raise ValueError('Provider URLs must use HTTPS, or loopback HTTP')
     if not hostname or url.username or url.password or url.fragment:
         raise ValueError('Provider URL must not contain credentials or fragments')
-    if not (url.path.endswith('/chat/completions') or url.path.endswith(':generateContent') or url.path.endswith('/text/chat')):
-        raise ValueError('Use a complete chat/completions, generateContent or text/chat endpoint')
+    if not (url.path.endswith('/chat/completions') or url.path.endswith(':generateContent') or url.path.endswith('/text/chat') or url.path.endswith('/converse')):
+        raise ValueError('Use a complete chat/completions, generateContent, text/chat or Bedrock Converse endpoint')
     if not isinstance(data['headers'], dict) or not isinstance(data['body'], dict):
         raise ValueError('Invalid provider headers or chat body')
     headers = {}
@@ -67,7 +67,9 @@ def validate_request(data):
     body = data['body']
     if not any(isinstance(body.get(field), (list, str)) for field in ('messages', 'contents', 'text')):
         raise ValueError('Chat request has no conversation')
-    return data['url'], headers, json.dumps(body).encode('utf-8')
+    payload=data.get('payload')
+    if payload is not None and not isinstance(payload,bytes): raise ValueError('Invalid provider request payload')
+    return data['url'], headers, payload if payload is not None else json.dumps(body).encode('utf-8')
 
 def validate_origin(value):
     url = urllib.parse.urlsplit(value)
@@ -125,6 +127,16 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def handle_one_request(self):
+        # A browser may cancel a request while an upstream model is still
+        # responding. Treat disconnects while writing the HTTP response as a
+        # normal closed connection instead of letting socketserver print a
+        # traceback for the expected BrokenPipeError/ConnectionResetError.
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
     def local_admin(self):
         host=self.headers.get('Host','')
         return urllib.parse.urlsplit('http://'+host).hostname in {'localhost','127.0.0.1','::1'} and self.headers.get('Origin','http://'+host)=='http://'+host and self.headers.get('Sec-Fetch-Site')!='cross-site'
@@ -139,7 +151,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/api/health':
             profile = self.server.store.active() if hasattr(self.server, 'store') else {}
-            self.send_json(200, {'service':'tlal-relay','chatRelay':True,'protocolVersion':2,'multimodalVersion':1,'agentHandoff':self.server.store.handoff() if hasattr(self.server,'store') else {},'modelProfiles':self.server.store.model_profiles() if hasattr(self.server,'store') else [],'agentCollaboration':self.server.store.collaboration() if hasattr(self.server,'store') else {'mode':'off'},'providerDiagnosticsVersion':1,'inputModelRouting':bool(getattr(self.server,'model_hosting',None) and self.server.model_hosting.has_routes()),'providerConfigured':bool(profile.get('apiKey')) or profile.get('provider')=='litellm'})
+            self.send_json(200, {'service':'tlal-relay','chatRelay':True,'protocolVersion':2,'multimodalVersion':1,'agentHandoff':self.server.store.handoff() if hasattr(self.server,'store') else {},'modelProfiles':self.server.store.model_profiles() if hasattr(self.server,'store') else [],'activeProfileId':self.server.store.active().get('id') if hasattr(self.server,'store') else None,'agentCollaboration':self.server.store.collaboration() if hasattr(self.server,'store') else {'mode':'off'},'providerDiagnosticsVersion':1,'inputModelRouting':bool(getattr(self.server,'model_hosting',None) and self.server.model_hosting.has_routes()),'providerConfigured':bool(profile.get('apiKey')) or profile.get('provider')=='litellm'})
         elif self.path.startswith('/api/admin/'):
             if not self.local_admin() or self.headers.get('X-Architex-Admin')!='1':
                 self.send_json(403,{'error':'Provider administration is available only from the relay UI on its own local origin'})
@@ -231,7 +243,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if hasattr(self.server,'skill_catalog'):
                     from server.skill_api import augment
                     messages,_=augment(self.server.skill_catalog,data,messages)
-            url,headers,body=validate_request(relay_config.build(profile,messages,None if admin else data.get('modalities')))
+            built=relay_config.build(profile,messages,None if admin else data.get('modalities'))
+            url,headers,body=validate_request(built)
+            request_payload=built.get('payload') or body
         except HostingUnavailable as error:
             self.send_json(503,{'error':str(error),'code':'local_model_unavailable'})
             return
@@ -249,7 +263,7 @@ class Handler(SimpleHTTPRequestHandler):
             threading.Thread(target=progress, daemon=True).start()
         try:
             opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-            req = urllib.request.Request(url, data=body, headers=headers, method='POST')
+            req = urllib.request.Request(url, data=request_payload, headers=headers, method='POST')
             with opener.open(req, timeout=None) as response:
                 payload = response.read()
                 if self.provider_trace is not None:http_trace.response(self.provider_trace,response.status,response.headers,payload)
@@ -288,6 +302,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json(502, {'error':str(error), 'code':error.code})
         except (json.JSONDecodeError, UnicodeDecodeError):
             self.send_json(502, {'error':'Provider returned invalid JSON. Check that the relay endpoint is a non-streaming chat API, not a website or login page.', 'code':'provider_invalid_json'})
+        except (BrokenPipeError, ConnectionResetError):
+            # The client went away while send_json was writing the response.
+            # Do not try to send a second response through the closed socket.
+            pass
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
             if self.provider_trace is not None:self.provider_trace.update(error={'type':type(error).__name__,'message':'Provider transport failed'},elapsedMs=round((__import__('time').time()-self.provider_trace['startedAt'])*1000))
             reason = error.reason if isinstance(error, urllib.error.URLError) else error

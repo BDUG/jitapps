@@ -21,7 +21,7 @@ class Worker {
    }catch(e){this.fail(e);}
   });
   this.child.on('error',e=>this.fail(e));
-  this.child.on('exit',code=>{clearTimeout(this.killTimer);this.closed=true;this.fail(Error('Native worker exited ('+code+'). '+this.stderr+' Inspect the saved session before retrying an uncertain action.'));});
+  this.child.on('exit',(code,signal)=>{clearTimeout(this.killTimer);this.closed=true;if(this.closing&&code===0)return;this.fail(Error('Native worker exited ('+(code===null?'signal '+signal:code)+'). '+this.stderr+' Inspect the saved session before retrying an uncertain action.'));});
  }
  fail(error){
   if(!this.failure)this.failure=error;
@@ -58,16 +58,20 @@ class Worker {
  close(){if(!this.closing)this.closing=this._close();return this.closing;}
  async _close(){
   if(this.closed)return;
+  let closeRequested=false;
   // Start the deadline before interrupt: an unresponsive worker may never acknowledge it.
   let timer;
   const deadline=new Promise(resolve=>{timer=setTimeout(()=>{const error=Error('Native worker shutdown timed out. Review the saved session before resuming; no action was replayed.');error.code='native_worker_timeout';this.fail(error);resolve();},this.controlTimeout);});
   try{
-   await Promise.race([deadline,(async()=>{if(this.failure)return;await this.interrupt();if(this.failure)return;await this.call('close',{}, {timeoutMs:this.controlTimeout});this.child.stdin.end();})()]);
+   await Promise.race([deadline,(async()=>{if(this.failure)return;await this.interrupt();if(this.failure)return;await this.call('close',{}, {timeoutMs:this.controlTimeout});closeRequested=true;this.child.stdin.end();})()]);
   }catch(error){this.fail(error);}finally{
    clearTimeout(timer);
    if(this.child.exitCode===null&&this.child.signalCode===null){
-    this.terminate();
-    if(!await this.waitForExit(this.controlTimeout)){
+    const exitedGracefully=closeRequested&&await this.waitForExit(this.controlTimeout);
+    if(!exitedGracefully){
+     this.terminate();
+    }
+    if(!exitedGracefully&&!await this.waitForExit(this.controlTimeout)){
      this.child.kill('SIGKILL');
      await this.waitForExit(this.controlTimeout);
     }

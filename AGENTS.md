@@ -13,6 +13,11 @@ This repository contains 22 local-first single-page apps, shared UI/AI/agent mod
 - Preserve the distinction between standalone browser scripts, CommonJS/bundled modules and host-only filesystem/process code. Do not imply that all languages expose the same optional features or that a model callback grants filesystem access.
 - Use the repository [SDK integration documentation skill](.agents/skills/sdk-integration-docs/SKILL.md) for this work. Agent profiles in [.agents/agents/](.agents/agents/) include documentation responsibilities; they are guidance for the host, not automatic delegation or permission grants.
 
+## Multi-Agent Flow Creation
+- When creating or changing a reusable multi-agent flow, follow [multi-agent-flow-creation](.agents/skills/multi-agent-flow-creation/SKILL.md) and use the [Flow Architect](.agents/agents/flow-architect.md) profile.
+- Before calling a flow ready for reuse, apply [multi-agent-flow-review](.agents/skills/multi-agent-flow-review/SKILL.md) with the [Flow Auditor](.agents/agents/flow-auditor.md) profile against its actual artifacts and callbacks.
+- These project profiles and skills guide the host; they do not launch agents, browse the web, grant tools, or authorize merging. Keep research, writing, verification, and approval responsibilities explicit in every flow.
+
 ## Configuration archive maintenance
 - When adding, removing or changing settings, API keys, environment variables,
   persistence paths or configuration schemas, use

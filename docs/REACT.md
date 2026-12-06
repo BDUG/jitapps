@@ -14,22 +14,22 @@ This document explains how the **Sense → Plan → Act → Observe → Reflect 
 
 | Layer | ReAct Loop | Runtime / Tool Execution | Decision Model (`off`/`assist`/`gate`) |
 | --- | --- | --- | --- |
-| **Python SDK** | [`ReactAgent`](file:///development/singlepageapps/codingagentlib/python/react.py) + [`Agent`](file:///development/singlepageapps/codingagentlib/python/agent.py) | [`Runtime`](file:///development/singlepageapps/codingagentlib/python/agent_runtime.py) | [`decision_model.py`](file:///development/singlepageapps/codingagentlib/python/decision_model.py) |
-| **JavaScript SDK** | [`loop.js`](file:///development/singlepageapps/codingagentlib/javascript/loop.js) | [`LocalRuntime`](file:///development/singlepageapps/codingagentlib/javascript/local.js) (spawns Python worker) | Built into [`loop.js`](file:///development/singlepageapps/codingagentlib/javascript/loop.js) |
-| **Native Rust SDK** | [`CoreAgent`](file:///development/singlepageapps/codingagentlib/rust/src/core.rs) + [`Agent`](file:///development/singlepageapps/codingagentlib/rust/src/runtime.rs) | [`tools.rs`](file:///development/singlepageapps/codingagentlib/rust/src/tools.rs) | [`decision.rs`](file:///development/singlepageapps/codingagentlib/rust/src/decision.rs) |
-| **VS Code Extension** | [`Controller`](file:///development/singlepageapps/codingagentlib/vscode/src/controller.cjs) | Native Rust `codingagent-worker` via stdio | [`decision-model.cjs`](file:///development/singlepageapps/codingagentlib/vscode/src/decision-model.cjs) |
-| **Browser Coding Agent** | [`shared-agent/ui.js`](file:///development/singlepageapps/shared-agent/ui.js) + `loop.js` | Python relay (`/api/agent/*`) + `projectBridge` | Configured via `#ag-decision-mode` in [`ui.js`](file:///development/singlepageapps/shared-agent/ui.js) |
+| **Python SDK** | [`ReactAgent`](../codingagentlib/python/react.py) + [`Agent`](../codingagentlib/python/agent.py) | [`Runtime`](../codingagentlib/python/agent_runtime.py) | [`decision_model.py`](../codingagentlib/python/decision_model.py) |
+| **JavaScript SDK** | [`loop.js`](../codingagentlib/javascript/loop.js) | [`LocalRuntime`](../codingagentlib/javascript/local.js) (spawns Python worker) | Built into [`loop.js`](../codingagentlib/javascript/loop.js) |
+| **Native Rust SDK** | [`CoreAgent`](../codingagentlib/rust/src/core.rs) + [`Agent`](../codingagentlib/rust/src/runtime.rs) | [`tools.rs`](../codingagentlib/rust/src/tools.rs) | [`decision.rs`](../codingagentlib/rust/src/decision.rs) |
+| **VS Code Extension** | [`Controller`](../codingagentlib/vscode/src/controller.cjs) | Native Rust `codingagent-worker` via stdio | [`decision-model.cjs`](../codingagentlib/vscode/src/decision-model.cjs) |
+| **Browser Coding Agent** | [`../shared-agent/ui.js`](../shared-agent/ui.js) + `loop.js` | Python relay (`/api/agent/*`) + `projectBridge` | Configured via `#ag-decision-mode` in [`ui.js`](../shared-agent/ui.js) |
 
 ---
 
 ## 3. How the LLM Participates
 
-The runtime never gives the LLM direct OS or filesystem access; it communicates strictly through a JSON request/response contract ([protocol.json](file:///development/singlepageapps/codingagentlib/protocol.json)):
+The runtime never gives the LLM direct OS or filesystem access; it communicates strictly through a JSON request/response contract ([protocol.json](../codingagentlib/protocol.json)):
 
 1. **Model Request (`ModelRequest`)**
    - Contains `sessionId`, `step`, `goal`, `permissions` (`allowEdits`, `allowCommands`, `applyProject`), `tools` (advertised JSON schemas), `events` (or compacted `events` + `compactedHistory` summary), `tasks`, and `responseSchema`.
    - **Context helpers** built deterministically before the LLM call:
-     - `workingBrief` & `decisionGuidance` ([react.py](file:///development/singlepageapps/codingagentlib/python/react.py)): summarizes edited files, failed calls, and latest command results.
+     - `workingBrief` & `decisionGuidance` ([react.py](../codingagentlib/python/react.py)): summarizes edited files, failed calls, and latest command results.
      - `loopWarning` / `loopReview`: detects repeated unchanged actions or consecutive failures.
      - `repairHint`: injected when the previous LLM reply failed JSON/schema validation or was vetoed by the decision gate.
      - `decision` (when `decision_mode` is `assist` or `gate`): advisory `strategy`, `focus`, `rationale`, and `risks` from the decision model.
@@ -56,13 +56,13 @@ The runtime never gives the LLM direct OS or filesystem access; it communicates 
 When the LLM proposes `status: "act"`, the runtime enforces multiple layers before executing any tool:
 
 1. **Execution Mode (`build` vs `plan`)**
-   - In **Plan mode** ([execution-mode.cjs](file:///development/singlepageapps/codingagentlib/vscode/src/execution-mode.cjs), `#ag-execution-mode` in [ui.js](file:///development/singlepageapps/shared-agent/ui.js)), `allowEdits` and `allowCommands` are forced `false`, and only read-only tools are advertised and permitted.
+   - In **Plan mode** ([execution-mode.cjs](../codingagentlib/vscode/src/execution-mode.cjs), `#ag-execution-mode` in [ui.js](../shared-agent/ui.js)), `allowEdits` and `allowCommands` are forced `false`, and only read-only tools are advertised and permitted.
 2. **Permission & Allowlist Checks**
    - **Read tools** (`read_file`, `find_files`, `grep_search`, `parallel_read`, `code_symbols`, `code_definition`, `code_references`, `code_diagnostics`, `read_image`, `git_status`, `git_diff`, `git_log`, `web_fetch`, `web_search`, `discover_tools`): allowed in both Build and Plan modes; paths are bounded to workspace root (no `..` or symlinks); `web_fetch`/`web_search` enforce HTTPS-only + SSRF private/loopback IP blocking.
    - **Edit tools** (`write_file`, `replace_text`, `apply_edits`, `apply_patch`, `delete_file`, `restore_file`): require `allowEdits: true`, optimistic concurrency via `expectedHash` (SHA-256 or `"missing"`), and record session recovery backups before mutating disk.
    - **Command tools** (`run_command`, `run_script`, `start_process`, `write_stdin`, `stop_process`): require `allowCommands: true`, an executable present in the configured command allowlist, literal `argv` (no shell interpolation unless an allowed shell is explicitly invoked), and optional per-action user review (`commandReview: "per-action"`).
-   - **Sub-agent delegation** (`spawn_agent` in [react.py](file:///development/singlepageapps/codingagentlib/python/react.py)): spawns a bounded child `ReactAgent` (`maxSteps` 1–15, max recursion depth 2) with permissions capped at the parent session's permissions.
-   - **Browser-bridge tools** (`read_current_project`, `apply_project` in [ui.js](file:///development/singlepageapps/shared-agent/ui.js)): inspect and update the live browser app document through its native validator and Undo stack.
+   - **Sub-agent delegation** (`spawn_agent` in [react.py](../codingagentlib/python/react.py)): spawns a bounded child `ReactAgent` (`maxSteps` 1–15, max recursion depth 2) with permissions capped at the parent session's permissions.
+   - **Browser-bridge tools** (`read_current_project`, `apply_project` in [ui.js](../shared-agent/ui.js)): inspect and update the live browser app document through its native validator and Undo stack.
 
 ---
 
@@ -83,7 +83,7 @@ Below is a representative single-edit-and-verify cycle showing the exact JSON pa
 ### Step 1a — Decision Model Advisory Request (`assist` / `gate`, before LLM)
 ```json
 {
-  "format": "codingagentlib/decision-request-v1",
+  "format": "../codingagentlib/decision-request-v1",
   "sessionId": "8f3c2b1a9d4e7012c5f8a3b6d1e0492a",
   "step": 2,
   "goal": "Fix off-by-one bug in src/calc.py and run pytest",
@@ -187,7 +187,7 @@ Below is a representative single-edit-and-verify cycle showing the exact JSON pa
 ### Step 3 — Optional Decision Gate (`gate` mode, before tool execution)
 ```json
 {
-  "format": "codingagentlib/decision-request-v1",
+  "format": "../codingagentlib/decision-request-v1",
   "sessionId": "8f3c2b1a9d4e7012c5f8a3b6d1e0492a",
   "step": 2,
   "goal": "Fix off-by-one bug in src/calc.py and run pytest",
@@ -300,7 +300,7 @@ This binds the passing `pytest` receipt (`exitCode: 0`) to the post-edit hash `f
 
 ## 7. How `"find"` → `"replacement"` (`apply_edits`) Is Performed
 
-When the runtime executes the `apply_edits` action from Step 2 (`"find": "return sum(range(n))"` → `"replacement": "return sum(range(n + 1))"`), both Python ([agent_runtime.py](file:///development/singlepageapps/codingagentlib/python/agent_runtime.py#L658-L676), [agent_edits.py](file:///development/singlepageapps/codingagentlib/python/agent_edits.py)) and Rust ([tools.rs](file:///development/singlepageapps/codingagentlib/rust/src/tools.rs), [edits.rs](file:///development/singlepageapps/codingagentlib/rust/src/edits.rs)) perform the following steps in order:
+When the runtime executes the `apply_edits` action from Step 2 (`"find": "return sum(range(n))"` → `"replacement": "return sum(range(n + 1))"`), both Python ([agent_runtime.py](../codingagentlib/python/agent_runtime.py#L658-L676), [agent_edits.py](../codingagentlib/python/agent_edits.py)) and Rust ([tools.rs](../codingagentlib/rust/src/tools.rs), [edits.rs](../codingagentlib/rust/src/edits.rs)) perform the following steps in order:
 
 1. **Permission & Path Boundary Check**
    - Verifies `allowEdits: true` on the session (and acquires `_file_edit_lock` in Python).

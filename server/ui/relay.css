@@ -16,3 +16,7 @@ aside>label{margin-top:20px}
 #model-hosting [data-routes]{margin-top:16px}
 #model-hosting form>button[type=submit]{margin-top:4px}
 .local-provider-fields{grid-template-columns:1fr}
+
+/* Keep config file actions visible beside the relay title. */
+.relay-config-actions{display:flex;align-items:flex-start;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:260px;padding-top:8px}.relay-config-actions button{white-space:nowrap}.relay-config-actions label{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;padding:7px 8px;font-size:12px;white-space:nowrap}.relay-config-actions input[type=checkbox]{width:auto;margin:0}.relay-config-file{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:700px){.relay-config-actions{justify-content:flex-start;min-width:0;padding-top:0;margin-top:12px}.relay-config-actions label{white-space:normal}}

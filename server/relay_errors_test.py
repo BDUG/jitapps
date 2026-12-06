@@ -16,6 +16,26 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from server import relay, relay_config
 
 class ProviderErrors(unittest.TestCase):
+    def test_openai_compatible_local_provider_presets(self):
+        expected = {
+            'vllm': 'http://127.0.0.1:8000/v1/chat/completions',
+            'llama.cpp': 'http://127.0.0.1:8080/v1/chat/completions',
+            'ollama': 'http://127.0.0.1:11434/v1/chat/completions',
+            'openllm': 'https://www.openllm.sh/v1/chat/completions',
+            'openllm-local': 'http://127.0.0.1:8787/v1/chat/completions',
+        }
+        for provider, url in expected.items():
+            with self.subTest(provider=provider):
+                profile = relay_config.preset(provider)
+                profile['model'] = 'test-model'
+                if provider == 'openllm': profile['apiKey'] = 'test-key'
+                request = relay_config.build(profile, [{'role': 'user', 'content': 'hello'}])
+                self.assertEqual(request['url'], url)
+                self.assertEqual(request['body']['model'], 'test-model')
+                self.assertEqual(request['body']['stream'], False)
+                self.assertEqual('Authorization' in request['headers'], provider == 'openllm')
+                self.assertEqual(relay_config.response_text(profile, {'choices':[{'message':{'content':'hello'}}]}), 'hello')
+
     def test_response_adapters(self):
         cases = [
             ('openai', {'choices':[{'finish_reason':'length','message':{'content':'partial JSON'}}]}, 'provider_output_limit'),
@@ -53,6 +73,8 @@ class ProviderErrors(unittest.TestCase):
             with client.open(f'http://127.0.0.1:{http.server_port}/api/health') as response:
                 health=json.load(response)
             self.assertEqual(health['providerDiagnosticsVersion'],1)
+            self.assertEqual(health['activeProfileId'],'openai')
+            self.assertEqual(health['modelProfiles'][0]['profileId'],'openai')
             self.assertTrue(health['providerConfigured'])
             self.assertNotIn('secret-test-key',json.dumps(health))
             class FakeOpener:

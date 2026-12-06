@@ -48,6 +48,40 @@
   else if (kanbanActiveView) kanbanActiveView = '';
   let graphConfigRequestCounter = 0;
   const post = (command, extra = {}) => vscode.postMessage({ command, ...extra });
+  const tabBar = document.createElement('nav'); tabBar.className = 'multiplexer-tabs'; tabBar.setAttribute('role', 'tablist'); tabBar.setAttribute('aria-label', 'Agent Multiplexer views');
+  const tabDefinitions = [
+    { id: 'tab-board', label: 'Board', panel: 'board' },
+    { id: 'guided-setup', label: 'Quick task', panel: 'quick-task' },
+    { id: 'open-team-planner', label: 'Plan a team', panel: 'team-planner' },
+    { id: 'review-diffs', label: 'Review task hunks', panel: 'review' },
+  ];
+  const tabButtons = new Map();
+  const mainPanel = document.querySelector('main');
+  const boardTab = document.createElement('button'); boardTab.id = 'tab-board'; boardTab.type = 'button'; boardTab.textContent = 'Board'; boardTab.setAttribute('role', 'tab'); boardTab.setAttribute('aria-controls', 'fleet');
+  tabBar.append(boardTab); tabButtons.set('board', boardTab);
+  for (const definition of tabDefinitions.slice(1)) {
+    const button = $(definition.id); button.textContent = definition.label; button.classList.remove('primary'); button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', definition.panel === 'quick-task' ? 'setup-wizard' : definition.panel === 'team-planner' ? 'team-planner' : 'diff-review');
+    tabBar.append(button); tabButtons.set(definition.panel, button);
+  }
+  document.querySelector('header').after(tabBar);
+  function selectMultiplexerTab(name) {
+    const active = tabButtons.get(name) ? name : 'board';
+    for (const [panel, button] of tabButtons) { const selected = panel === active; button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1; }
+    const boardVisible = active === 'board';
+    $('fleet').hidden = !boardVisible; mainPanel.hidden = active === 'team-planner';
+    $('quick-task-tab').hidden = false;
+    document.querySelector('.board').hidden = !boardVisible;
+    $('setup-wizard').hidden = active !== 'quick-task';
+    $('team-planner').hidden = active !== 'team-planner';
+    $('diff-review').hidden = active !== 'review';
+    document.querySelector('.editor').hidden = !boardVisible;
+    mainPanel.dataset.activeTab = active;
+    if (active === 'team-planner') $('team-goal').focus({ preventScroll: true });
+    if (active === 'quick-task') $('quick-goal').focus({ preventScroll: true });
+  }
+  boardTab.onclick = () => selectMultiplexerTab('board');
+  tabBar.addEventListener('keydown', (event) => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const buttons = [...tabBar.querySelectorAll('[role="tab"]')]; const index = buttons.indexOf(document.activeElement); const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length; buttons[next].focus(); buttons[next].click(); });
+  selectMultiplexerTab('board');
   const statusText = (text, error = false) => { $('status').textContent = text || ''; $('status').classList.toggle('error', error); };
   const runShortcutModifier = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || '') ? 'Meta' : 'Control';
   const runShortcutLabel = runShortcutModifier === 'Meta' ? '⌘+Enter' : 'Ctrl+Enter';
@@ -3151,9 +3185,9 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     $('setup-wizard').scrollIntoView({ block: 'start', behavior: 'smooth' });
     $('quick-goal').focus({ preventScroll: true });
   };
-  $('guided-setup').onclick = createQuickTask;
-  $('open-team-planner').onclick = () => { $('team-planner').hidden = false; $('team-planner').scrollIntoView({ block: 'start', behavior: 'smooth' }); $('team-goal').focus({ preventScroll: true }); };
-  $('close-team-planner').onclick = () => { if (state.teamPlanBusy) return; $('team-planner').hidden = true; };
+  $('guided-setup').onclick = () => { createQuickTask(); selectMultiplexerTab('quick-task'); };
+  $('open-team-planner').onclick = () => { selectMultiplexerTab('team-planner'); $('team-planner').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  $('close-team-planner').onclick = () => { if (state.teamPlanBusy) return; selectMultiplexerTab('board'); };
   $('create-team-plan').onclick = () => {
     const goal = $('team-goal').value.trim();
     if (!goal) { $('team-plan-status').textContent = 'Describe the outcome before drafting a plan.'; $('team-goal').focus(); return; }
@@ -3238,9 +3272,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   const taskShortcut = document.createElement('kbd'); taskShortcut.className = 'keyboard-hint'; taskShortcut.textContent = 'N';
   taskShortcut.setAttribute('aria-hidden', 'true');
   $('new-task').append(document.createTextNode(' '), taskShortcut);
-  $('switch-task-worktree').title = 'Switch between open projects and prepared task worktrees · Ctrl+Tab';
-  const worktreeShortcut = document.createElement('kbd'); worktreeShortcut.className = 'keyboard-hint'; worktreeShortcut.textContent = 'Ctrl+Tab'; worktreeShortcut.setAttribute('aria-hidden', 'true');
-  $('switch-task-worktree').append(document.createTextNode(' '), worktreeShortcut);
+  $('switch-task-worktree').title = 'Switch between open projects and prepared task worktrees';
   $('kanban-search').addEventListener('input', () => { kanbanSearch = $('kanban-search').value.slice(0, 160); kanbanActiveView = ''; saveKanbanView(); renderKanban(); });
   $('kanban-search').addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && $('kanban-search').value) {
@@ -3394,16 +3426,17 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       else $('fleet-action-status').textContent = 'That task is no longer available in the current Fleet results. Refresh Fleet to check again.';
     });
   };
-  $('review-diffs').onclick = () => post('reviewTaskDiffs');
+  $('review-diffs').onclick = () => { selectMultiplexerTab('review'); post('reviewTaskDiffs'); };
   $('close-task-files').onclick = () => { state.taskFilesTaskId = ''; state.taskFiles = []; state.taskFilesPage = 0; state.taskSearchResult = null; state.taskSearchPage = 0; $('task-files').hidden = true; $('task-file-list').replaceChildren(); $('task-file-search-results').replaceChildren(); $('task-file-search-status').textContent = ''; $('task-file-search-query').value = ''; for (const id of ['task-file-list-pagination', 'task-file-search-pagination']) { const nav = $(id); if (nav) { nav.replaceChildren(); nav.hidden = true; } } };
   $('search-task-files').onclick = () => { const query = $('task-file-search-query').value; if (!query.trim() || !state.taskFilesTaskId) { $('task-file-search-status').textContent = 'Enter text and open a task file browser first.'; return; } state.taskSearchResult = null; state.taskSearchPage = 0; $('task-file-search-results').replaceChildren(); taskFilePager('task-file-search-pagination', $('task-file-search-results'), 0, 0, () => {}); $('task-file-search-status').textContent = 'Searching bounded task files…'; post('searchTaskFiles', { id: state.taskFilesTaskId, query }); };
   $('task-file-search-query').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); $('search-task-files').click(); } });
-  $('close-diff-review').onclick = () => { $('diff-review').hidden = true; $('diff-files').replaceChildren(); };
+  $('close-diff-review').onclick = () => { $('diff-files').replaceChildren(); selectMultiplexerTab('board'); };
   $('select-all-hunks').onclick = () => $('diff-files').querySelectorAll('input[type=checkbox]').forEach((input) => { input.checked = true; });
   $('clear-hunks').onclick = () => $('diff-files').querySelectorAll('input[type=checkbox]').forEach((input) => { input.checked = false; });
   $('adopt-hunks').onclick = () => { const selection = [...$('diff-files').querySelectorAll('input[type=checkbox]:checked')].map((input) => input.dataset.hunkId); if (selection.length) post('adoptDiffHunks', { selection }); };
   $('diff-files').addEventListener('change', (event) => { if (event.target.matches('input[type=checkbox]')) $('adopt-hunks').disabled = !$('diff-files').querySelector('input[type=checkbox]:checked'); });
   $('import-flow').onclick = () => post('importFlowBoard');
+  $('migrate-relay-profiles').onclick = () => post('migrateRelayProfiles');
   $('export-flow').onclick = () => post('exportFlowBoard');
   $('import-muxix').onclick = () => post('importMuxixBoard');
   $('export-muxix').onclick = () => post('exportMuxixBoard');
@@ -3623,7 +3656,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       else $('title').focus();
       return;
     }
-    if (data.kind === 'quickTaskSaved') { state.quickCreateBusy = false; $('wizard-close').disabled = false; $('wizard-save').disabled = false; state.selectedId = data.id; $('setup-wizard').hidden = true; quickTaskReturnFocus = null; const task = state.tasks.find(item => item.id === data.id); if (task) { render(); setForm(task); } focusCreatedTask(data.id); statusText(`“${data.title}” saved as a draft. It has not been queued or started.`); return; }
+    if (data.kind === 'quickTaskSaved') { state.quickCreateBusy = false; $('wizard-close').disabled = false; $('wizard-save').disabled = false; state.selectedId = data.id; selectMultiplexerTab('board'); $('setup-wizard').hidden = true; quickTaskReturnFocus = null; const task = state.tasks.find(item => item.id === data.id); if (task) { render(); setForm(task); } focusCreatedTask(data.id); statusText(`“${data.title}” saved as a draft. It has not been queued or started.`); return; }
     if (data.kind === 'selectTasks' && Array.isArray(data.ids)) { clearEditorDraft(); clearGraphDraft(); state.selectedTaskIds = data.ids.filter((id) => typeof id === 'string'); const id = state.selectedTaskIds[0] || ''; resetFollowupPreviewForTask(id); state.selectedId = id; render(); const task = state.tasks.find((item) => item.id === state.selectedId); if (task) setForm(task); return; }
     if (data.kind === 'diffReview') { renderDiffReview(data.entries); return; }
     if (data.kind === 'taskFiles') { renderTaskFiles(data); return; }

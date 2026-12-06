@@ -216,7 +216,31 @@ changes apply to subsequent requests without an editor refresh step.
 Remote provider credentials remain in the existing relay settings, accessible at
 `/relay/`; the sidebar does not receive keys.
 
-The `/relay/` provider editor accepts optional extra request headers, one `Name: value` per line. This supports gateway credentials such as Cloudflare Access service tokens and a custom `User-Agent`. Values stay in the relay provider file, are not returned to the browser editor, and are redacted in opt-in provider traces. Transport-owned and hop-by-hop headers are rejected.
+The `/relay/` provider editor accepts extra request headers, one `Name: value` per line, and an extra JSON object merged into provider calls. Header values stay in the relay provider file, are not returned to the browser editor, and are redacted in opt-in provider traces. Header edits add or replace named values while preserving other saved headers; a separate control clears all headers. Transport-owned and hop-by-hop headers, invalid JSON, and JSON keys that would override relay-managed fields are rejected.
+
+## Hosted inference providers
+
+The relay includes OpenAI-compatible profile templates for Baseten, Anyscale private deployments, Together AI, Fireworks AI, and Groq. Choose a provider under `/relay`, enter its API key and a model available to your account, and adjust the endpoint when using a custom deployment. Anyscale’s former shared Endpoints URL is no longer a usable default; configure the URL of your own Anyscale endpoint. Requests use non-streaming Chat Completions. Account model access, rate limits, and endpoint availability are controlled by each provider.
+
+AWS Bedrock uses the Converse API with AWS Signature Version 4. Set the model ID and region, then provide an access key ID and secret access key in the relay profile, optionally with a session token. The relay also reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` from its environment when profile keys are empty. These credentials stay in relay configuration and are excluded from ordinary browser reads; explicit secret-bearing exports include them. The relay signs the exact request body and supports text conversations. Configure IAM permissions for `bedrock:InvokeModel` on the selected model.
+
+## OpenAI-compatible inference servers
+
+The relay can connect to vLLM, llama.cpp, Ollama, and OpenLLM through their
+OpenAI-compatible Chat Completions APIs. Add the provider from `/relay`, select
+the served model name, and adjust the endpoint if the server uses another host
+or port. Defaults use loopback HTTP: vLLM `127.0.0.1:8000`, llama.cpp
+`127.0.0.1:8080`, and Ollama `127.0.0.1:11434`. OpenLLM defaults to its hosted
+`www.openllm.sh` gateway; use an account API key there, or change the endpoint
+to the local daemon at `127.0.0.1:8787/v1/chat/completions` using the
+OpenLLM local daemon profile. API keys are
+optional for local server profiles. Only declare input modalities the selected
+model/server supports.
+The relay sends non-streaming chat requests. See the upstream docs for
+[vLLM](https://docs.vllm.ai/en/stable/serving/openai_compatible_server/),
+[llama.cpp](https://github.com/ggml-org/llama.cpp/tree/master/tools/server),
+[Ollama](https://docs.ollama.com/openai), and
+[OpenLLM](https://docs.openllm.sh/).
 
 The managed Lighter path accepts text only. Other local input architectures can
 use a separately running compatible service saved as a provider profile, with

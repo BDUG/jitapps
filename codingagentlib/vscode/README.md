@@ -44,6 +44,10 @@ Revision-pinned codeiX skills imported from an automatextiX Agent workflow stay 
 
 The extension checks Workspace Trust and uses the native executable allowlist and per-session permissions. Commands execute with the extension host account's OS permissions; the allowlist is not an OS sandbox. File tools reject traversal, symlink paths and private runtime directories. Unsaved edits in open workspace documents pause model actions so they can be saved before retrying; external processes can still modify files. Use Git/backups for recovery, especially for command side effects.
 
+## Multiplexer relay profiles
+
+Built-in Multiplexer tasks use enabled profiles reported by the local Suite relay (`/api/health`); each request pins the chosen `profileId` and current profile revision so the relay owns the upstream model and credentials. Team planning uses the relay active profile for all three planning rounds. External CLI tasks keep their own provider behavior. Use **Migrate models to relay profiles…** in Multiplexer More tools to map existing built-in tasks; the wizard previews the task count and clears per-task model overrides after confirmation. This does not change RabbitHole's Coding Agent provider settings.
+
 ## Settings and storage
 
 ### Shared database for RabbitHole and the Agent Multiplexer
@@ -230,7 +234,7 @@ serialization.
 | `codingagent.model` | `gpt-4.1` | Model/deployment for OpenAI-compatible transport. |
 | `codingagent.transport` | `openai` | `openai` or `relay`. No provider SDK or suite server is required for direct mode. |
 | `codingagent.headers` | `{}` | Up to 20 extra single-line headers for direct and relay requests, including API gateway credentials. Reserved transport headers are rejected. Values are plaintext in VS Code settings; per-role overrides accept the same map. |
-| `codingagent.allowedCommands` | `[]` | Trusted executable names/paths, separate from per-run command approval. |
+| `codingagent.allowedCommands` | `["npm", "bash", "sh", "python", "python3"]` | Trusted executable names/paths, separate from per-run command approval. |
 | `codingagent.skillsCatalogUrl` | `http://127.0.0.1:8000` | Loopback suite server used to retrieve live skills from the codeiX profile; bundled defaults remain available offline. |
 | `codingagent.sharedStore.enabled` | `false` | Enable shared board, session, project memory, follow-up, workspace-file, managed-script, skill, workflow, reusable-tool and task-worktree storage (implementation preview; see qualification limits below). |
 | `codingagent.sharedStore.provider` | `qdrant` | Qdrant, Weaviate, OpenSearch or Elasticsearch shared document store. |

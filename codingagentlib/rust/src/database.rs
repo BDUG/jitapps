@@ -86,7 +86,7 @@ pub fn local_http(address: &str, command: Value) -> Result<Value, String> {
     const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
     stream.take(MAX_RESPONSE + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_RESPONSE { return Err("Database response exceeds 64 MiB".into()); }
-    let boundary = bytes.windows(4).position(|w| w == b"\r\n\r\n").ok_or("Invalid HTTP response")?;
+    let boundary = bytes.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| format!("Invalid HTTP response ({} bytes; prefix {:?})", bytes.len(), String::from_utf8_lossy(&bytes[..bytes.len().min(160)])))?;
     let header = std::str::from_utf8(&bytes[..boundary]).map_err(|_| "Invalid HTTP headers")?;
     let status = header.lines().next().and_then(|l| l.split_whitespace().nth(1)).ok_or("Missing HTTP status")?;
     let value: Value = serde_json::from_slice(&bytes[boundary+4..]).map_err(|e| e.to_string())?;

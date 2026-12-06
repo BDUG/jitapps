@@ -24,6 +24,13 @@ test('routed relay requests use current server routes and preserve video as nati
   });
 });
 
+test('relay provider request pins the selected profile and revision',async()=>{
+ await complete({endpoint:'http://127.0.0.1:8000/api/chat',transport:'relay',profileId:'provider-a',profileRevision:'provider-a@revision'},'',{instructions:['Use profile'],events:[]},null,async(url,options)=>{
+  const body=JSON.parse(options.body);assert.equal(body.profileId,'provider-a');assert.equal(body.profileRevision,'provider-a@revision');assert.equal(body.app,'codingagentlib-vscode');
+  return Response.json({text:'{\"status\":\"ask\"}'});
+ });
+});
+
 test('default loopback transport bypasses global fetch and preserves cancellation',async()=>{
  const http=require('node:http');let calls=0;
  const server=http.createServer((req,res)=>{calls++;assert.equal(req.headers['x-architex-request'],'1');let body='';req.on('data',b=>body+=b);req.on('end',()=>{assert.ok(JSON.parse(body).messages);res.setHeader('Content-Type','application/json');res.end(JSON.stringify({text:'{"status":"ask"}'}));});});

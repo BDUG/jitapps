@@ -47,7 +47,8 @@ test('multiplexer task persists a worktree-bound native session and reopens it f
   assert.equal(completed.sessionId, 'native-worktree-session');
   assert.equal(runRoots[0], prepared.path);
   assert.equal(completed.sessionWorkspaceRoot, prepared.path);
-  assert.equal(storage.get(provider.storageKey(repo))[0].sessionWorkspaceRoot, prepared.path);
+  const persisted = JSON.parse(await fs.readFile(provider.storageKey(repo), 'utf8'));
+  assert.equal(persisted[0].sessionWorkspaceRoot, prepared.path);
   await provider.receive({ command: 'inspectTask', id: draft.id });
   assert.deepEqual(opens, [{ sessionId: 'native-worktree-session', root: prepared.path }]);
   const restored = new MultiplexerViewProvider({ vscode, context, getWorkspaceRoot: () => repo, runTask: async () => { throw Error('must not launch on reopen'); } });

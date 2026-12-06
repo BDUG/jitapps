@@ -771,11 +771,22 @@ conflict handling. A read-only reviewer needs its own bounded tool set and conte
 For working examples see [model collaboration](README.md#model-collaboration),
 [model handoff](README.md#model-handoff) and [coding guide](README.md#coding-guide).
 
+Game-project flow examples apply these patterns to larger design briefs:
+[Neuland](examples/neuland-multi-agent/README.md) and
+[Corsair HD](examples/corsair-hd-multi-agent/README.md). Shared reusable
+[agent personas](examples/agents/) and [skills](examples/skills/) define
+research, spec triage, implementation, testing, review, and future flow authoring.
+Each flow uses a research ledger plus the Python `MultiAgentOrchestrator`
+isolated-copy coder/tester/reviewer lifecycle. The included harnesses only
+compose inert prompts and use deterministic stubs that deliberately block
+merging; connect host-approved research and model callbacks for real work. The
+ledgers are empty templates, not evidence that external research has been done.
+
 <a id="howto-k-vs-code"></a>
 
 ### K. VS Code
 
-For direct OpenAI-compatible and relay transports, the host may configure `codingagent.headers` as a map of extra request header names to string values. The extension validates names and values, rejects transport-owned fields, and applies the map after its protocol authentication header. Per-role model overrides can inherit or replace the map. These values remain plaintext in VS Code settings; use the [extension setup guide](../../VSCODEGETSTARTED.md#direct-api-automatic-requests) for examples and the full credential boundary.
+For direct OpenAI-compatible and relay transports, the host may configure `codingagent.headers` as a map of extra request header names to string values. The extension validates names and values, rejects transport-owned fields, and applies the map after its protocol authentication header. Per-role model overrides can inherit or replace the map. These values remain plaintext in VS Code settings; use the [extension setup guide](../VSCODEGETSTARTED.md#direct-api-automatic-requests) for examples and the full credential boundary.
 
 Before the first request for each chat session/provider, a login-only window opens without entering or submitting a prompt. Sign in if needed, then close that tab/window within the request timeout; the pending request proceeds in a new page using the same temporary login cookies. Later turns reuse that login. Cancellation during login sends no prompt.
 
@@ -809,7 +820,7 @@ credentials and session history remain managed by that CLI; interchange does
 not include its executable path or argument vector.
 Each multiplexer task can use the native read-only Plan mode or approved Build mode; Plan is unavailable for external CLI processes.
 Completed prerequisites pass a bounded, redacted result summary to dependent tasks as explicitly untrusted context with task/session provenance. This does not change run permissions.
-The VS Code Agent Multiplexer board renders task prerequisites as an SVG DAG and lets each task keep its own persona, provider/model, skills, runtime and permission settings. Its **[d] Design a team** action starts a planning wizard. The configured Planning model runs three bounded rounds over the objective and repository facts: task decomposition, a completeness/risk/ownership/dependency audit, then plan refinement. The audit and editable task titles/goals/agent assignments/prerequisites are shown for human review. Saving adds only validated local drafts; it does not start agents, prepare worktrees or grant permissions. Queue runs follow dependency order and stop before tasks whose prerequisites did not complete.
+The VS Code Agent Multiplexer board renders task prerequisites as an SVG DAG and lets each task keep its own persona, provider/model, skills, runtime and permission settings. Its **[d] Design a team** action starts a planning wizard. The wizard uses the Coding Agent's currently selected provider configuration, including its Plan-mode model override when configured, for three bounded rounds over the objective and repository facts: task decomposition, a completeness/risk/ownership/dependency audit, then plan refinement. The audit and editable task titles/goals/agent assignments/prerequisites are shown for human review. Saving adds only validated local drafts; it does not start agents, prepare worktrees or grant permissions. Queue runs follow dependency order and stop before tasks whose prerequisites did not complete.
 Saved per-task tool allowlists remain visible and survive edits or runs after editor reload when the live tool catalog has not been rediscovered; those saved entries stay locked until discovery refreshes the available choices.
 Typed graph contracts are checked on task edits, queueing, scheduling and launch: input fields must name selected prerequisite IDs, and required fields and data types must be guaranteed by producer output schemas. Legacy boards still open for review; incompatible dataflow cannot launch. Prepared worktrees can pair explicit setup and teardown commands: both use bounded literal arguments and reviewed execution, teardown receipts gate cleanup, and a task must be set up again after teardown.
 The VS Code multiplexer Kanban groups work into six concise lifecycle lanes and adds board search, quick attention/review filters and stable agent identity avatars, with a human reviewer marker for gated work. The VS Code multiplexer supports bounded handoffs and status requests between tasks in open workspaces, plus attributed discussion comments on task cards. Messages enter a persisted recipient inbox and require explicit human acceptance before the next explicit run; host interruption marks delivery uncertain for user-confirmed retry. Handoffs, status requests and comments are untrusted context, not permission grants, and do not start or interrupt recipient tasks. `request_task_status` asks a queued, paused or failed task for an update on its next accepted run; it never changes task status or runs the recipient. Built-in multiplexer tasks can opt into receipt-backed `task_board_list`, `task_board_read`, `task_board_draft`, `task_board_update`, `task_board_handoff` and `task_board_comment` native tools. List/read expose bounded current-workspace context; draft requires a current board revision, validates its optional agent and dependencies, rejects stale board revisions, redacts secrets and saves only a human-reviewable draft. Update can revise only that same task agent’s still-draft proposals, with another revision check and no execution/permission fields. A handoff targets only a queued, paused built-in or failed task on the current workspace board; it remains pending for human acceptance and a later explicit run. Comments are attributed, stored separately from the acceptance-based inbox, and visible in task discussion/read responses; they do not consume handoff capacity or get injected into task runs. None of these tools queues or runs work, changes permissions or reads another workspace. Agent-authored board text remains untrusted context.
@@ -1076,6 +1087,27 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 ```
 
 ### Complete source-file index
+- [examples/skills/project-discovery/SKILL.md](examples/skills/project-discovery/SKILL.md) — Reusable read-only codebase discovery procedure.
+- [examples/flow_support.py](examples/flow_support.py) — Prompt asset loading and model callback instruction composition for examples.
+- [examples/agents/workspace-analyst.md](examples/agents/workspace-analyst.md) — Reusable read-only workspace discovery persona.
+
+- [examples/agents/flow-author.md](examples/agents/flow-author.md) — Reusable agent persona instructions; inert guidance, not automatic delegation.
+- [examples/agents/implementer.md](examples/agents/implementer.md) — Reusable agent persona instructions; inert guidance, not automatic delegation.
+- [examples/agents/researcher.md](examples/agents/researcher.md) — Reusable agent persona instructions; inert guidance, not automatic delegation.
+- [examples/agents/reviewer.md](examples/agents/reviewer.md) — Reusable agent persona instructions; inert guidance, not automatic delegation.
+- [examples/agents/spec-analyst.md](examples/agents/spec-analyst.md) — Reusable agent persona instructions; inert guidance, not automatic delegation.
+- [examples/agents/tester.md](examples/agents/tester.md) — Reusable agent persona instructions; inert guidance, not automatic delegation.
+- [examples/corsair-hd-multi-agent/README.md](examples/corsair-hd-multi-agent/README.md) — Reusable flow guidance or example documentation; not executable.
+- [examples/corsair-hd-multi-agent/research_sources.json](examples/corsair-hd-multi-agent/research_sources.json) — Research evidence ledger template; empty until populated by a host.
+- [examples/corsair-hd-multi-agent/run.py](examples/corsair-hd-multi-agent/run.py) — Offline deterministic host stub for a game multi-agent flow.
+- [examples/neuland-multi-agent/README.md](examples/neuland-multi-agent/README.md) — Reusable flow guidance or example documentation; not executable.
+- [examples/neuland-multi-agent/research_sources.json](examples/neuland-multi-agent/research_sources.json) — Research evidence ledger template; empty until populated by a host.
+- [examples/neuland-multi-agent/run.py](examples/neuland-multi-agent/run.py) — Offline deterministic host stub for a game multi-agent flow.
+- [examples/skills/deep-internet-research/SKILL.md](examples/skills/deep-internet-research/SKILL.md) — Reusable multi-agent skill procedure; inert guidance, not automatically executed.
+- [examples/skills/game-spec-triage/SKILL.md](examples/skills/game-spec-triage/SKILL.md) — Reusable multi-agent skill procedure; inert guidance, not automatically executed.
+- [examples/skills/game-verification/SKILL.md](examples/skills/game-verification/SKILL.md) — Reusable multi-agent skill procedure; inert guidance, not automatically executed.
+- [examples/skills/isolated-game-implementation/SKILL.md](examples/skills/isolated-game-implementation/SKILL.md) — Reusable multi-agent skill procedure; inert guidance, not automatically executed.
+- [examples/skills/multi-agent-flow-authoring/SKILL.md](examples/skills/multi-agent-flow-authoring/SKILL.md) — Reusable multi-agent skill procedure; inert guidance, not automatically executed.
 
 - [vscode/test/web-response-editor-host.cjs](vscode/test/web-response-editor-host.cjs) — Actual Electron browser-response flow for unchecked automatic capture and enabled review selection, including no-editor-preview behavior.
 
@@ -1143,7 +1175,7 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 - [vscode/test/task-worktree-run.test.cjs](vscode/test/task-worktree-run.test.cjs) — Task board worktree-bound session persistence, inspection and reload coverage.
 
 
-Inventory: **476 existing nonignored SDK files**, including examples, documentation,
+Inventory: **506 existing nonignored SDK files**, including examples, documentation,
 fixtures and tests; build/cache/session artifacts are excluded. Each is listed
 below. Counts include the optional extension pack; importing the core does not
 load all these files.
@@ -1202,6 +1234,12 @@ packaging support. No integration requires you to load this whole index.
 | [LICENSE](LICENSE) | License / source or distribution housekeeping |
 | [README.md](README.md) | Usage or design documentation; not executable |
 | [apps.md](apps.md) | Per-app native views, editor tools, scripts, services and integration requirements |
+| [CODING_GUIDE.md](CODING_GUIDE.md) | SDK coding and project-knowledge guide |
+| [FEATURES.md](FEATURES.md) | Feature assessment, runtime review integration or acceptance tests |
+| [INTEGRATION.md](INTEGRATION.md) | SDK host integration framework and lifecycle |
+| [MODEL_COLLABORATION.md](MODEL_COLLABORATION.md) | Optional multi-model collaboration guide |
+| [MODEL_HANDOFF.md](MODEL_HANDOFF.md) | Evidence-driven model handoff guide |
+| [SDK.md](SDK.md) | Portable SDK contracts and public API reference |
 | [__init__.py](__init__.py) | Public Python API exports |
 | [__main__.py](__main__.py) | Python JSON-lines worker entry point |
 | [cli.py](cli.py) | Python command-line utility |
@@ -1273,6 +1311,7 @@ packaging support. No integration requires you to load this whole index.
 
 | File | Responsibility |
 | --- | --- |
+| [javascript/sphinx-rst.js](javascript/sphinx-rst.js) | Optional Sphinx RST host adapter |
 | [javascript/LICENSE](javascript/LICENSE) | License / source or distribution housekeeping |
 | [javascript/a2a.d.ts](javascript/a2a.d.ts) | TypeScript declarations; corresponding API type support |
 | [javascript/a2a.js](javascript/a2a.js) | Runtime module; A2A server, client, AgentCard, and delegation tool |
@@ -1530,10 +1569,11 @@ portable browser, JavaScript SDK, Python SDK or Rust SDK.
 | [vscode/scripts/vscode-cli.cjs](vscode/scripts/vscode-cli.cjs) | Platform-aware VS Code CLI launcher for native binaries and Windows command shims |
 | [vscode/src/action-review.cjs](vscode/src/action-review.cjs) | Extension host component: action review |
 | [vscode/src/agent-library.cjs](vscode/src/agent-library.cjs) | Extension host component: automatic skill/agent discovery, matching, destructive command guardrails, and secret redaction |
+| [vscode/src/shared-command-tools.cjs](vscode/src/shared-command-tools.cjs) | VS Code command tool integration |
+| [vscode/src/shared-migration-journal.cjs](vscode/src/shared-migration-journal.cjs) | VS Code shared workspace migration journal |
+| [vscode/src/shared-runtime-tools.cjs](vscode/src/shared-runtime-tools.cjs) | VS Code runtime tool integration |
 | [vscode/src/shared-skill-catalog.cjs](vscode/src/shared-skill-catalog.cjs) | Loopback codeiX profile search plus hash-pinned skill-page reads, strict UTF-8 context budgeting, relevant offline snapshot selection and duplicate filtering |
 | [vscode/src/codeix-default-skills.json](vscode/src/codeix-default-skills.json) | Bundled reference text, hashes and attribution for all server-seeded codeiX skills; parity-tested against the server seed |
-| [vscode/test/shared-skill-catalog.test.cjs](vscode/test/shared-skill-catalog.test.cjs) | Live/offline skill selection, hash pinning, source snapshot parity and context-budget regression coverage |
-| [vscode/test/vscode-cli.test.cjs](vscode/test/vscode-cli.test.cjs) | Native and Windows command-shim invocation regression coverage |
 | [vscode/src/telegram.cjs](vscode/src/telegram.cjs) | Paired private Telegram bot polling, mobile commands and bounded agent/multiplexer notifications |
 | [vscode/src/worktree-setup.cjs](vscode/src/worktree-setup.cjs) | Explicit bounded setup and teardown command execution for prepared task worktrees |
 | [vscode/src/worktree-setup.cjs](vscode/src/worktree-setup.cjs) | Explicit bounded setup command execution for prepared task worktrees |
@@ -1563,17 +1603,13 @@ portable browser, JavaScript SDK, Python SDK or Rust SDK.
 | [vscode/test/apply-edits.test.cjs](vscode/test/apply-edits.test.cjs) | Test / fixture: apply edits.test |
 | [vscode/test/attachments.test.cjs](vscode/test/attachments.test.cjs) | Test / fixture: attachments.test |
 | [vscode/test/chat-commands-and-library.test.cjs](vscode/test/chat-commands-and-library.test.cjs) | Test / fixture: slash commands, @ mentions, skills/agents discovery, and guardrails |
-| [vscode/test/controller-fork.test.cjs](vscode/test/controller-fork.test.cjs) | Controller task-context isolation and lifecycle regression tests |
-| [vscode/test/shared-skill-catalog.test.cjs](vscode/test/shared-skill-catalog.test.cjs) | Live/offline codeiX profile behavior, seed parity and context-bound tests |
 | [vscode/test/check-source-binding.test.cjs](vscode/test/check-source-binding.test.cjs) | Test / fixture: check source binding.test |
 | [vscode/test/conflict-browser.cjs](vscode/test/conflict-browser.cjs) | Test / fixture: conflict browser |
 | [vscode/test/editor-context.test.cjs](vscode/test/editor-context.test.cjs) | Test / fixture: editor context.test |
-| [vscode/test/followup-context.test.cjs](vscode/test/followup-context.test.cjs) | Bounded transcript, redaction and local Git context tests for task follow-ups |
 | [vscode/test/execution-mode.test.cjs](vscode/test/execution-mode.test.cjs) | Test / fixture: execution mode.test |
 | [vscode/test/extension.test.cjs](vscode/test/extension.test.cjs) | Test / fixture: extension.test |
 | [vscode/test/history-context.test.cjs](vscode/test/history-context.test.cjs) | Test / fixture: history context.test |
 | [vscode/test/history-performance.test.cjs](vscode/test/history-performance.test.cjs) | Test / fixture: history performance.test |
-| [vscode/test/installed-flow-config.cjs](vscode/test/installed-flow-config.cjs) | Installed extension UI flow configuration and fixture data |
 | [vscode/test/loop-guard.test.cjs](vscode/test/loop-guard.test.cjs) | Test / fixture: loop guard.test |
 | [vscode/test/model-handoff.test.cjs](vscode/test/model-handoff.test.cjs) | Test / fixture: model handoff.test |
 | [vscode/test/multimodal-continuity.test.cjs](vscode/test/multimodal-continuity.test.cjs) | Test / fixture: multimodal continuity.test |
@@ -1600,8 +1636,7 @@ portable browser, JavaScript SDK, Python SDK or Rust SDK.
 | [vscode/test/verification-binding.test.cjs](vscode/test/verification-binding.test.cjs) | Test / fixture: verification binding.test |
 | [vscode/test/verification.test.cjs](vscode/test/verification.test.cjs) | Test / fixture: verification.test |
 | [vscode/test/worker-lifecycle.test.cjs](vscode/test/worker-lifecycle.test.cjs) | Test / fixture: worker lifecycle.test |
-| [vscode/test/worktree-setup.test.cjs](vscode/test/worktree-setup.test.cjs) | Explicit setup command validation and worktree setup execution tests |
-| [vscode/test/worktree-setup-compose.integration.test.cjs](vscode/test/worktree-setup-compose.integration.test.cjs) | Opt-in real Docker Compose isolation check for two prepared worktrees |
+| [vscode/test/project-memory-host.test.cjs](vscode/test/project-memory-host.test.cjs) | Project memory host integration tests |
 | [vscode/test/editor-host.cjs](vscode/test/editor-host.cjs) | Actual VS Code activation, editor context, attachment commands, native verification and ZIP qualification |
 | [vscode/examples/worktree-setup-template.cjs](vscode/examples/worktree-setup-template.cjs) | Example bounded setup template for a prepared worktree |
 

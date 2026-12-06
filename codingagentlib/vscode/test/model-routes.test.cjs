@@ -18,3 +18,7 @@ test('explicit routes resolve without changing the configured default',()=>{
  assert.deepEqual(Routes.resolve('web:gemini',base),{transport:'web',endpoint:'https://gemini.google.com',model:'gemini',inputModalities:['text'],webProviderId:'gemini'});
  assert.throws(()=>Routes.resolve('web:unknown',base),/provider/i);
 });
+
+test('relay profile route resolves to explicit relay profile metadata',()=>{
+ assert.deepEqual(Routes.resolve('relay-profile:team-planner',{relayEndpoint:'http://127.0.0.1:8000/api/chat'}),{transport:'relay',endpoint:'http://127.0.0.1:8000/api/chat',model:'',profileId:'team-planner'});
+});

@@ -351,7 +351,7 @@
             "type": "string"
           },
           "default": [
-            "node",
+            "npm",
             "bash",
             "sh",
             "python",
@@ -982,7 +982,7 @@
   },
   "scripts": {
     "build:native": "node scripts/build-native.cjs",
-    "test": "node --test test/*.test.cjs",
+    "test": "node --test --test-concurrency=4 test/*.test.cjs --test-skip-pattern=multiplexer-browser.test.cjs",
     "verify": "npm run build:native && npm test",
     "package": "npm run build:native && vsce package",
     "test:installed-flow": "node scripts/test-installed-flow.cjs",

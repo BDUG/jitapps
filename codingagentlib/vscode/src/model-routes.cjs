@@ -17,7 +17,8 @@ function choices(base = {}) {
 }
 
 function resolve(id, base = {}) {
-  if (typeof id !== 'string' || !choices(base).some((choice) => choice.id === id)) throw Error('Choose a supported model provider.');
+  if (typeof id === 'string' && id.startsWith('relay-profile:')) { const profileId=id.slice('relay-profile:'.length); if(!profileId)throw Error('Choose an enabled relay profile.'); return {transport:'relay',endpoint:base.relayEndpoint||DEFAULT_RELAY_ENDPOINT,model:'',profileId}; }
+  if (typeof id !== 'string' || !choices(base).some((choice) => choice.id === id)) throw Error('Choose a supported model provider.')
   if (id === 'default') return null;
   if (id === 'openai') return {
     transport: 'openai',

@@ -123,7 +123,6 @@ class Handler(relay.Handler):
             self.send_json(200,agent_card(url=f'http://{host}/api/a2a'));return
         if self.path.startswith('/api/agent/otel'):
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Agent telemetry requires its same localhost origin'});return
-            import urllib.parse
             from codingagentlib.python.otel_genai import GenAITracer, ReactOtelObserver
             qs=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             sid=(qs.get('session') or [''])[0]
@@ -225,7 +224,6 @@ class Handler(relay.Handler):
             if admin:
                 allowed=self.local_admin() and self.headers.get('X-Architex-Admin')=='1'
             else:
-                import urllib.parse
                 allowed=urllib.parse.urlsplit('http://'+host).hostname in {'localhost','127.0.0.1','::1'} and self.headers.get('X-Architex-Request')=='1' and (not origin or origin=='http://'+host or self.cors_origin()) and (self.headers.get('Sec-Fetch-Site')!='cross-site' or self.cors_origin())
             if not allowed:self.send_json(403,{'error':'Use the local relay or its configured allowed origin'});return
             try:

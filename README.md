@@ -7,10 +7,10 @@
 A local-first coding-agent platform and app suite. This repository brings together:
 
 1. **[RabbitHole VS Code Extension (`codingagentlib/vscode/`)](#vscode-extension--rabbithole)** — A standalone native coding agent for VS Code powered by a bundled Rust worker (`codingagent-worker`), requiring neither Python nor an external server.
-2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Feature-parity **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents with guarded workspace execution, layered memory, research/RAG pipelines, and MCP/A2A/OTel interoperability.
+2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Related **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents. Capabilities and host integrations differ by language and runtime.
 3. **[22 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-22-local-first-apps)** — Twenty-two local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
 
-[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-22-local-first-apps) · [Build & Verify](#build-and-verification) · [SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Specs](specs/README.md)
+[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-22-local-first-apps) · [Build & Verify](#build-and-verification) · [Documentation index](docs/README.md) · [Specs](specs/README.md)
 
 ## Repository map
 
@@ -21,7 +21,7 @@ A local-first coding-agent platform and app suite. This repository brings togeth
 | `server/` | Local Python server and relay used by the browser suite and optional integrations. |
 | `*iX/` app directories | The 22 standalone suite applications. Each app has its own README. |
 | `desktop-tauri/` | Optional Tauri 2 shell and packaged server sidecar. |
-| `docs/`, `specs/` | Build/configuration guides, SDK handbook, specifications and observed status reports. |
+| `docs/`, `specs/` | [Documentation index](docs/README.md), build/configuration guides, SDK handbook, specifications and observed status reports. |
 
 The browser apps can run from the local server without installing the desktop shell. RabbitHole is also distributed as a separate VS Code extension with its own native worker.
 
@@ -75,13 +75,13 @@ See [codingagentlib/vscode/README.md](codingagentlib/vscode/README.md) for all c
 
 ## Coding Agent SDKs · Python, JavaScript/TypeScript, Rust
 
-[`codingagentlib/`](codingagentlib/README.md) provides a unified, protocol-driven coding agent runtime across three languages:
+[`codingagentlib/`](codingagentlib/README.md) provides related, protocol-driven coding-agent runtimes in three languages. Shared concepts and selected protocols are documented across the SDKs; optional features and host integrations differ by language and runtime:
 
 | SDK | Package / Crate | Runtime & Highlights | Guide |
 | --- | --- | --- | --- |
-| **Python** | `codingagentlib` (`python3 -m pip install ./codingagentlib`) | Full `Runtime`, `Agent`, `ReactAgent`, beyond-ReAct orchestrators, `uv` `PythonEnvironments`, `ScriptLibrary`, 5 memory architectures, `internet_research`, MCP/A2A/SSE/OTel | [Python & HOWTO](codingagentlib/README.md#howto) |
-| **JavaScript / TypeScript** | `codingagentlib` (`npm test` / CommonJS & browser ESM) | Portable `core.js` loop, `LocalRuntime` adapter (`coreTools`, `programTools`, `scriptTools`), `internet-research.js` + `.d.ts`, `handoff.js`, `decision-model.js`, browser/Node parity | [JS/TS Reference](codingagentlib/README.md#howto) |
-| **Native Rust** | `codingagentlib` (`codingagentlib/rust/Cargo.toml`) | Standalone native `Runtime`, `Agent`, AST/symbol navigation, `research` & RAG adapters, `beyond_react` (`StateGraph`, `TreeSearch`, `Agentless`), zero Python/Node dependency | [Rust Crate](codingagentlib/rust/README.md) |
+| **Python** | `codingagentlib` (`python3 -m pip install ./codingagentlib`) | Workspace `Runtime`, `Agent`, `ReactAgent`, beyond-ReAct orchestrators, managed Python environments/scripts, memory architectures, research and optional protocols | [Python & HOWTO](codingagentlib/README.md#howto) |
+| **JavaScript / TypeScript** | `codingagentlib` (CommonJS and browser scripts) | Portable agent core, optional `LocalRuntime` adapter and integrations; browser scripts and Node modules have distinct entry points | [JS/TS Reference](codingagentlib/README.md#howto) |
+| **Native Rust** | `codingagentlib` (`codingagentlib/rust/Cargo.toml`) | Independent native runtime, portable core, and selected research, orchestration and protocol integrations without Python/Node dependency | [Rust Crate](codingagentlib/rust/README.md) |
 
 ### Core SDK Capabilities
 
@@ -92,6 +92,10 @@ See [codingagentlib/vscode/README.md](codingagentlib/vscode/README.md) for all c
 - **Layered & Graph Memory**: `MemoryManager`, `StructMemStore`, `EggentEpisodicGraph`, `AMemNetwork`, `MagmaMultiGraph`, `GamMemoryEngine`, and `ProjectKnowledge` ontology/dependency graphs.
 - **Model Routing & Supervision**: `decisionMode` (`auto` / `assist` / `gate`), `ModelHandoff`, `create_model_mosaic`, and `independentReview`.
 - **Interoperability & Telemetry**: MCP stdio/HTTP clients and servers, A2A delegation, ACP / SSE / AG-UI streaming, and OpenTelemetry GenAI tracing.
+
+### Project-Level Multi-Agent Flow Guidance
+
+Future multi-agent flow work is guided by the repository [Flow Architect](.agents/agents/flow-architect.md) and [Flow Auditor](.agents/agents/flow-auditor.md) profiles, with the [flow creation skill](.agents/skills/multi-agent-flow-creation/SKILL.md) and [flow review skill](.agents/skills/multi-agent-flow-review/SKILL.md). Root `AGENTS.md` points flow authors to these assets; they guide host-launched agents and do not start agents or grant permissions. Game-oriented reusable personas and skill examples live under [`codingagentlib/examples/agents/`](codingagentlib/examples/agents/) and [`codingagentlib/examples/skills/`](codingagentlib/examples/skills/).
 
 ### Quickstart
 
@@ -231,7 +235,7 @@ For the repository's focused verification gates and complete commands, see
 themselves establish live provider compatibility, desktop rendering or
 installed-extension behavior.
 
-Further documentation: [Coding Agent & SDK Handbook](docs/coding-agent-book/HANDBOOK.md) · [Coding Agent How-to Book](docs/coding-agent-book/README.md) · [Server Guide](server/README.md) · [Shared Suite Guide](shared-suite/README.md) · [Building Guide](docs/BUILDING.md) · [Specs](specs/README.md)
+For task-based links to the maintained guides, see the [documentation index](docs/README.md).
 
 ## Configuration backup and restore
 

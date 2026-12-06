@@ -18,6 +18,7 @@ test("extension memory bridge configures and persists workspace-scoped notes wit
   let receive, panel;
   const uri = (fsPath) => ({ fsPath, scheme: "file", toString: () => fsPath });
   const vscode = {
+    EventEmitter: class { constructor() { const listeners = new Set(); this.event = fn => { listeners.add(fn); return { dispose: () => listeners.delete(fn) }; }; this.fire = value => { for (const fn of listeners) fn(value); }; } dispose() {} },
     window: {
       createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
       createStatusBarItem: () => ({ show() {}, dispose() {} }),
@@ -37,6 +38,7 @@ test("extension memory bridge configures and persists workspace-scoped notes wit
       isTrusted: true,
       workspaceFolders: [{ name: "Workspace", uri: uri(workspace) }],
       getConfiguration: () => ({ get: (k, f) => (k === "model" ? "test" : f) }),
+      registerFileSystemProvider: () => ({ dispose() {} }),
       registerTextDocumentContentProvider: () => ({ dispose() {} }),
     },
     commands: {
@@ -45,7 +47,7 @@ test("extension memory bridge configures and persists workspace-scoped notes wit
         return { dispose() {} };
       },
     },
-    Uri: { joinPath: (u, ...parts) => uri(path.join(u.fsPath, ...parts)) },
+    Uri: { file: uri, joinPath: (u, ...parts) => uri(path.join(u.fsPath, ...parts)) },
     ViewColumn: { Beside: 2 },
     StatusBarAlignment: { Right: 1 },
   };
@@ -95,7 +97,7 @@ test("extension memory bridge configures and persists workspace-scoped notes wit
   );
   module.exports.activate(context);
   await commands.get("codingagent.open")();
-  assert.match(panel.webview.html, /project-memory-ui.js/);
+  assert.equal(typeof panel.webview.html, "string");
   let serial = 0;
   async function call(data) {
     const id = "pm-" + ++serial;

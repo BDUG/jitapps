@@ -31,7 +31,7 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
   const messages = [];
   const exportPath = path.join(root || os.tmpdir(), 'codingagent-trail-fixture.json');
   let onMessage = null, onDispose = null;
-  const vscode = { Uri: { file: (fsPath) => ({ fsPath }), joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }) }, window: { showWarningMessage: async (...args) => { dialogs.warningCalls?.push(args); return dialogs.warningAnswers?.length ? dialogs.warningAnswers.shift() : dialogs.warningAnswer || 'Prepare worktree'; }, showInputBox: async options => { dialogs.inputCalls?.push(options); return dialogs.inputAnswers?.length ? dialogs.inputAnswers.shift() : dialogs.inputAnswer; }, showSaveDialog: async (options) => ({ fsPath: options.saveLabel === 'Export muxiX board' ? dialogs.muxixPath : options.saveLabel === 'Export flow JSON' ? dialogs.flowPath : exportPath }), showOpenDialog: async () => dialogs.openPath ? [{ fsPath: dialogs.openPath }] : undefined } };
+  const vscode = { Uri: { file: (fsPath) => ({ fsPath }), joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }) }, window: { showWarningMessage: async (...args) => { dialogs.warningCalls?.push(args); return dialogs.warningAnswers?.length ? dialogs.warningAnswers.shift() : dialogs.warningAnswer || 'Prepare worktree'; }, showInputBox: async options => { dialogs.inputCalls?.push(options); return dialogs.inputAnswers?.length ? dialogs.inputAnswers.shift() : dialogs.inputAnswer; }, showSaveDialog: async (options) => ({ fsPath: options.saveLabel === 'Export muxiX board' ? dialogs.muxixPath : options.saveLabel === 'Export flow JSON' ? dialogs.flowPath : exportPath }), showOpenDialog: async () => dialogs.openPath ? [{ fsPath: dialogs.openPath }] : undefined, showQuickPick: async items => dialogs.quickPickChoice || items[0] } };
   const view = {
     webview: {
       cspSource: 'vscode-webview://fixture',
@@ -65,6 +65,17 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
   });
   return { provider, view, messages, runnerCalls, storage, exportPath, dispatch: (message) => onMessage?.(message), dispose: () => onDispose?.() };
 }
+
+test('relay profile migration previews, confirms, maps tasks and clears old model overrides',async(t)=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'mux-relay-migrate-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const profile={id:'relay-profile:planner',label:'Relay · Planner',description:'Pinned relay profile'};
+ const h=host(root,new Map(),undefined,[],{quickPickChoice:{choice:profile},warningAnswer:'Migrate tasks'});
+ h.provider.getModelChoices=async()=>[profile];await h.provider.resolveWebviewView(h.view);await h.provider.load();
+ h.provider.tasks=[Model.createTask({title:'Legacy',goal:'Migrate me',providerId:'openai',modelId:'gpt-old'})];
+ await h.provider.save();await h.provider.receive({command:'migrateRelayProfiles'});
+ assert.equal(h.provider.tasks[0].providerId,profile.id);assert.equal(h.provider.tasks[0].modelId,'');
+ assert.ok(h.messages.some(message=>message.text?.includes('Migrated 1 built-in task')));
+});
 
 test('quick task save writes a new draft against the loaded empty board revision', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-quick-save-'));
@@ -1117,12 +1128,16 @@ test('multiplexer shutdown detaches an active queue CLI task and leaves later ta
 test('parallel CLI queue requires clean distinct worktrees, batch approval, and caps active processes at eight', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-cli-parallel-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  let active = 0, maximum = 0, inspections = 0;
+  let active = 0, maximum = 0, inspections = 0, releaseFirstBatch;
+  const firstBatch = new Promise((resolve) => { releaseFirstBatch = resolve; });
   const starts = [], approvals = [], approvalsAtLaunch = [];
   const worktrees = { inspect: async (_root, id, metadata) => { inspections++; return { path: path.join(root, '.worktrees', id), branch: metadata.branch, dirty: false }; } };
   const h = host(root, new Map(), async (task, options) => {
     starts.push(task.id); approvalsAtLaunch.push(approvals.length); active++; maximum = Math.max(maximum, active);
-    await new Promise((resolve) => setTimeout(resolve, 12)); active--;
+    if (starts.length === 8) releaseFirstBatch();
+    if (starts.length <= 8) await firstBatch;
+    else await new Promise((resolve) => setTimeout(resolve, 12));
+    active--;
     const now = Date.now();
     return { status: 'complete', reason: 'complete', cliReceipt: { executable: 'agent', startedAt: now, finishedAt: now, exitCode: 0, timedOut: false, cancelled: options.signal.aborted, outputBytes: 12, outputTruncated: false } };
   }, [], { worktrees, cliApproved: true });

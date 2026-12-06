@@ -18,7 +18,7 @@ Use `--port`, `--bind` or `--config` to select a port, bind address or existing 
 python3 server/server.py --port 8010 --config /path/to/providers.json --search-config /path/to/reportix-search.json
 ```
 
-Keep provider configuration outside the served repository. The server's default configuration location is the same as the suite's, so an existing relay setup can be reused. See [suite relay documentation](../suite/README.md). In **AI relay**, set the relay origin, save and test it; **Provider settings** opens the relay's own configuration UI. A health test checks the relay service, not a paid model call. Provider credentials stay on the server.
+Keep provider configuration outside the served repository. The server's default configuration location is the same as the suite's, so an existing relay setup can be reused. See [suite relay documentation](../server/README.md). In **AI relay**, set the relay origin, save and test it; **Provider settings** opens the relay's own configuration UI. A health test checks the relay service, not a paid model call. Provider credentials stay on the server.
 
 The crawler API is intentionally same-origin and local-host only. Serve the UI from the reportiX server; do not call it from a separate static origin. You can select a separate suite-compatible AI relay; that relay must allow the app's exact origin. Use HTTPS for a remote AI relay, or HTTP on loopback.
 

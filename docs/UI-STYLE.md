@@ -1,6 +1,6 @@
 # TLAL OS interface
 
-The desktop, all **14 apps**, both additional sketchiX editors and relay settings follow [the supplied style guide](TLAL-OS-STYLE-GUIDE.md). The shared implementation is [theme.css](../shared-suite/theme.css), loaded after app styles. The optional Tauri startup screen uses the same palette and bundled font.
+The desktop, all **22 registered apps**, additional sketchiX editors and relay settings follow [the supplied style guide](TLAL-OS-STYLE-GUIDE.md). The shared implementation is [theme.css](../shared-suite/theme.css), loaded after app styles. The optional Tauri startup screen uses the same palette and bundled font.
 
 ## Palette and typography
 

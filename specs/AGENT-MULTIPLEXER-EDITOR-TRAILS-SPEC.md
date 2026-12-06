@@ -140,6 +140,14 @@ as complete from the Tab or Flow designer qualification.
 
 The companion [Agent Multiplexer UX and capability roadmap](AGENT-MULTIPLEXER-UX-ROADMAP.md) defines the prioritized human/agent experience, reference patterns, missing capabilities and product acceptance gates. This specification and its implementation ledger remain the source of truth for detailed contracts and observed evidence.
 
+Built-in VS Code Multiplexer model choices are sourced from enabled local relay
+profiles. Requests pin the profile ID and revision; team planning uses the
+relay active profile for all three rounds. Existing task routes can be mapped
+through an explicit migration wizard that previews the number of affected tasks,
+requires confirmation, and clears task model overrides owned by the relay
+profile. The migration does not rewrite Coding Agent settings or external CLI
+tasks.
+
 The VS Code extension and the standalone muxiX app are separate Agent
 Multiplexer product surfaces. The extension stores its durable per-project task
 board at
@@ -791,7 +799,9 @@ Cards also expose the safe next action for their current state: queue a draft, r
 qualification for this slice.
 
 Team planning slice — 2026-12-05: the top-bar **[d] Design a team** button opens
-a planning wizard. The configured Planning model completes three sequential
+a planning wizard. It resolves the currently selected Coding Agent provider
+configuration, including the Plan-mode model override when configured, before
+completing three sequential
 rounds using the objective, bounded repository facts and available agent
 metadata: initial task decomposition; a structured completeness, risk, ownership,
 acceptance and dependency audit; and a final plan revision informed by that audit.
@@ -801,9 +811,10 @@ The host validates agent IDs, dependencies and board capacity before persisting
 local drafts. Planning never starts agents, prepares worktrees, grants tools or
 permissions, or bypasses normal queue/run approval. Plans are ephemeral until
 saved; provider output is untrusted. Source-file contents are not included in
-the planning request. Round progress is shown in the wizard. This JitApps
-checkout has source-level changes only for the feature; browser, provider and
-installed-editor behavior remain unqualified.
+the planning request. Round progress is shown in the wizard. A deterministic
+extension-host test verifies that all three rounds use a session-pinned Coding
+Agent web-provider route. Live provider and installed-editor behavior remain
+unqualified.
 
 
 Quick task composer slice — 2026-12-05: the primary task-creation entry point is a

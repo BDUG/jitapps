@@ -106,30 +106,30 @@ This document summarizes the TLAL OS local-first application suite and the agent
 | `skill_save`, `skill_read`, `skill_list`, `skill_search`, `skill_history`, `skill_reset` | `edits`/`read` | Creates, searches, reads, and manages versioned workspace/session `SKILL.md` procedures guarded by `expectedRevision` and session evidence. | Python, JS (`LocalRuntime`), Rust (core set) |
 | `workflow_save`, `workflow_read`, `workflow_list`, `workflow_run`, `workflow_history`, `workflow_compare`, `workflow_preflight`, `workflow_continue`, `workflow_status`, `workflow_abandon` | `edits`/`read`/`commands` | Defines, validates (`preflight`), diffs (`compare`), runs, pauses/continues, and inspects reusable multi-step tool workflows (`suite-tool-workflow/v1` and `v2`). | Python, JS (`LocalRuntime`), Rust (core set) |
 | `read_history`, `read_context`, `read_project_memory`, `package_results` | `read` | Recovers full session events omitted during compaction (`read_history`), original browser context snapshots (`read_context`), approved project-memory notes (`read_project_memory`), and builds a session audit ZIP (`package_results`). | Python, JS (`LocalRuntime`), Rust |
-| `read_current_project`, `apply_project` | browser | Browser-bridge tools in `shared-agent/ui.js`: `read_current_project` reads the live app document and SHA-256 snapshot; `apply_project` applies validated `changes` (`codeiX`) or full native documents with Undo support. | Browser host (`shared-agent/`) |
+| `read_current_project`, `apply_project` | browser | Browser-bridge tools in `../shared-agent/ui.js`: `read_current_project` reads the live app document and SHA-256 snapshot; `apply_project` applies validated `changes` (`codeiX`) or full native documents with Undo support. | Browser host (`../shared-agent/`) |
 
 ---
 
-## 3. Browser App AI Modes (`shared-ai/` vs. `shared-agent/`)
+## 3. Browser App AI Modes (`../shared-ai/` vs. `../shared-agent/`)
 
 Browser apps separate lightweight **AI chat** from the full **Coding agent**:
 
-1. **App AI Chat (`shared-ai/chat.js`) — No workspace tools**
-   - Uses a single-turn structured JSON proposal contract (`shared-ai/protocol.js`) over `POST /api/chat`.
+1. **App AI Chat (`../shared-ai/chat.js`) — No workspace tools**
+   - Uses a single-turn structured JSON proposal contract (`../shared-ai/protocol.js`) over `POST /api/chat`.
    - Sends the app's `document`, `selection`, `attachments`, `contextSchema`, `proposalSchema`, and `responseSchema` via `window.SuiteAgentAdapter`.
    - Receives `{ answer, summary, proposal, questions?, comments? }`, validates `proposal` through `SuiteAgentAdapter.validate(...)`, and requires user confirmation in the **Review proposed edit** dialog (`#sai-review`) with Undo support before mutating the live document.
 
-2. **In-App Coding Agent (`shared-agent/ui.js`) — Browser bridge + Python relay tools**
-   - Connects to the Python relay (`codingagentlib/python/agent_runtime.py`) for all workspace, git, script, memory, skill, workflow, and web tools listed in Section 2.
+2. **In-App Coding Agent (`../shared-agent/ui.js`) — Browser bridge + Python relay tools**
+   - Connects to the Python relay (`../codingagentlib/python/agent_runtime.py`) for all workspace, git, script, memory, skill, workflow, and web tools listed in Section 2.
    - Adds 2 in-page browser-bridge tools handled by `projectBridge.act`:
      - `read_current_project` *(requires `allowProjectContext`)*: Reads the live open app document/context and its SHA-256 snapshot hash.
      - `apply_project` *(requires `allowProjectContext` + `allowProjectEdits` + `allowEdits`)*: Applies validated `changes` (`codeiX`) or a full native `document` (other apps) with Undo support.
 
 ---
 
-## 4. VS Code Extension (`codingagentlib/vscode/`, RabbitHole)
-- Uses the native Rust `codingagent-worker` binary (`codingagentlib/rust/`) over JSON-lines stdio.
-- **Execution Modes** ([execution-mode.cjs](file:///development/singlepageapps/codingagentlib/vscode/src/execution-mode.cjs)):
+## 4. VS Code Extension (`../codingagentlib/vscode/`, RabbitHole)
+- Uses the native Rust `codingagent-worker` binary (`../codingagentlib/rust/`) over JSON-lines stdio.
+- **Execution Modes** ([execution-mode.cjs](../codingagentlib/vscode/src/execution-mode.cjs)):
   - **Build mode**: Full toolset subject to `allowEdits`, `allowCommands`, and per-action review policies.
   - **Plan mode**: Restricts execution to the read-only `reads` allowlist (`list_files`, `find_files`, `read_file`, `read_files`, `parallel_read`, `search_text`, `grep_search`, `code_symbols`, `code_definition`, `code_references`, `code_diagnostics`, `read_image`, `web_fetch`, `web_search`, `git_status`, `git_diff`, `git_log`, `discover_tools`, and read-only memory/skill/workflow/history tools).
 
@@ -137,28 +137,28 @@ Browser apps separate lightweight **AI chat** from the full **Coding agent**:
 
 ## 5. Per-App Document & Data Structures
 
-Each browser app exposes its native document structure via `SuiteAgentAdapter.snapshot()` / `SuiteAgentAdapter.schema` (used by `shared-ai/chat.js` proposals and `read_current_project` / `apply_project` in `shared-agent/ui.js`):
+Each browser app exposes its native document structure via `SuiteAgentAdapter.snapshot()` / `SuiteAgentAdapter.schema` (used by `../shared-ai/chat.js` proposals and `read_current_project` / `apply_project` in `../shared-agent/ui.js`):
 
 | App | Schema / Snapshot Source | Top-Level Data Structure |
 | --- | --- | --- |
-| `markiX` | [markiX/model.js](file:///development/singlepageapps/markiX/model.js) | `{ format: "markix-project", version: 1, name, syntax, source }` |
-| `formiX` | [formiX/model.js](file:///development/singlepageapps/formiX/model.js) | `{ format: "formix-project", version: 1, name, activeId, formulas: [...], settings }` |
-| `trackiX` | [trackiX/model.js](file:///development/singlepageapps/trackiX/model.js) | `{ kind, version, name, projectKey, sprints: [{ id, name, state, ... }], issues: [{ id, key, type, summary, status, priority, comments?, ... }] }` |
-| `cncfiX` | [cncfiX/model.js](file:///development/singlepageapps/cncfiX/model.js) | `{ format, version, name, categories: [{ id, name, color }], subcategories: [{ id, categoryId, name }], items: [{ id, name, categoryId, subcategoryId, maturity, oss?, homepage?, repo?, description?, notes? }], settings }` |
-| `schematiX` | [schematiX/ai-adapter.js](file:///development/singlepageapps/schematiX/ai-adapter.js) | `{ format: "schematix-project", version: 1, name, sources: [...], schemas: [...], ontology, nodes: [...], edges: [...] }` |
-| `mergiX` | [mergiX/ai-adapter.js](file:///development/singlepageapps/mergiX/ai-adapter.js) | `{ format: "mergix-...", version, name, mode, labels, sides, results }` with file entries `{ path, sourcePath?, kind: "text"\|"binary"\|"deleted", content?, data?, resolved?, accepted?, origin?, choices? }` |
-| `shelliX` | [shelliX/app.js](file:///development/singlepageapps/shelliX/app.js) | Command-driven agent loop over relay session state (`environment: { commands, commandPolicy, cwd, timeout, shell, interactive }`), no document schema |
-| `colabriX` | [colabriX/model.js](file:///development/singlepageapps/colabriX/model.js) | `{ version: 1, id, name, background, ...collections (notes/cards/frames/connectors/comments), voting, timer }` |
-| `designiX` | [designiX/model.js](file:///development/singlepageapps/designiX/model.js) | `{ version: 1, name, width, height, pages: [...], assets: [...], brand }` |
-| `photiX` | [photiX/app.js](file:///development/singlepageapps/photiX/app.js) | `{ version: 1, name, width, height, image, operations: [...] }` |
-| `vidiX` | [vidiX/model.js](file:///development/singlepageapps/vidiX/model.js) | `{ name, width, height, fps, duration, background, clips: [...] }` |
-| `graphiX` | [graphiX/ai-adapter.js](file:///development/singlepageapps/graphiX/ai-adapter.js) | `{ name, svg }` (static sanitized SVG document) |
-| `textiX` | [textiX/ai-adapter.js](file:///development/singlepageapps/textiX/ai-adapter.js) | `{ name, html, embeds? / embeddedReferences? }` (sanitized rich-text HTML body) |
-| `sheetiX` | [sheetiX/ai-adapter.js](file:///development/singlepageapps/sheetiX/ai-adapter.js) | `{ name, sheets: [{ id, name, rows, cols, cells: { [ref]: { value, formula?, style?, ... } } }] }` |
-| `codeiX` | [codeiX/app.js](file:///development/singlepageapps/codeiX/app.js) | `{ project: { files: [{ path, content, ... }], ... }, active, tabs: [...] }`; `apply_project` accepts `{ changes: [{ path, action: "write"\|"delete", content? }] }` |
-| `automatextiX` | [automatextiX/engine.js](file:///development/singlepageapps/automatextiX/engine.js) | `{ version: 1, name, nodes: [{ id, type, name, x, y, config }], edges: [{ id, source, target, port: "out"\|"true"\|"false" }] }` |
-| `reportiX` | [reportiX/ai-adapter.js](file:///development/singlepageapps/reportiX/ai-adapter.js) | `{ report: { title, subtitle, executiveSummary, sections, visuals, limitations, conclusion } }` (plus snapshot context `{ query, researchQuestion, brief, sources, ... }`) |
-| `presentiX` | [presentiX/project.js](file:///development/singlepageapps/presentiX/project.js) | `{ name, width, height, slides: [...], appearanceImport? }` |
-| `sketchiX` | [sketchiX/model.js](file:///development/singlepageapps/sketchiX/model.js) | `{ name, width, height, nodes: [...], edges: [...] }` |
-| `mindiX` | [mindiX/model.js](file:///development/singlepageapps/mindiX/model.js) | `{ name, layout, nodes: [...], relationships?: [{ id, source, target, label, ... }] }` |
-| `projectiX` | [projectiX/model.js](file:///development/singlepageapps/projectiX/model.js) | `{ name, start, tasks: [...] }` |
+| `markiX` | [markiX/model.js](../markiX/model.js) | `{ format: "markix-project", version: 1, name, syntax, source }` |
+| `formiX` | [formiX/model.js](../formiX/model.js) | `{ format: "formix-project", version: 1, name, activeId, formulas: [...], settings }` |
+| `trackiX` | [trackiX/model.js](../trackiX/model.js) | `{ kind, version, name, projectKey, sprints: [{ id, name, state, ... }], issues: [{ id, key, type, summary, status, priority, comments?, ... }] }` |
+| `cncfiX` | [cncfiX/model.js](../cncfiX/model.js) | `{ format, version, name, categories: [{ id, name, color }], subcategories: [{ id, categoryId, name }], items: [{ id, name, categoryId, subcategoryId, maturity, oss?, homepage?, repo?, description?, notes? }], settings }` |
+| `schematiX` | [schematiX/ai-adapter.js](../schematiX/ai-adapter.js) | `{ format: "schematix-project", version: 1, name, sources: [...], schemas: [...], ontology, nodes: [...], edges: [...] }` |
+| `mergiX` | [mergiX/ai-adapter.js](../mergiX/ai-adapter.js) | `{ format: "mergix-...", version, name, mode, labels, sides, results }` with file entries `{ path, sourcePath?, kind: "text"\|"binary"\|"deleted", content?, data?, resolved?, accepted?, origin?, choices? }` |
+| `shelliX` | [shelliX/app.js](../shelliX/app.js) | Command-driven agent loop over relay session state (`environment: { commands, commandPolicy, cwd, timeout, shell, interactive }`), no document schema |
+| `colabriX` | [colabriX/model.js](../colabriX/model.js) | `{ version: 1, id, name, background, ...collections (notes/cards/frames/connectors/comments), voting, timer }` |
+| `designiX` | [designiX/model.js](../designiX/model.js) | `{ version: 1, name, width, height, pages: [...], assets: [...], brand }` |
+| `photiX` | [photiX/app.js](../photiX/app.js) | `{ version: 1, name, width, height, image, operations: [...] }` |
+| `vidiX` | [vidiX/model.js](../vidiX/model.js) | `{ name, width, height, fps, duration, background, clips: [...] }` |
+| `graphiX` | [graphiX/ai-adapter.js](../graphiX/ai-adapter.js) | `{ name, svg }` (static sanitized SVG document) |
+| `textiX` | [textiX/ai-adapter.js](../textiX/ai-adapter.js) | `{ name, html, embeds? / embeddedReferences? }` (sanitized rich-text HTML body) |
+| `sheetiX` | [sheetiX/ai-adapter.js](../sheetiX/ai-adapter.js) | `{ name, sheets: [{ id, name, rows, cols, cells: { [ref]: { value, formula?, style?, ... } } }] }` |
+| `codeiX` | [codeiX/app.js](../codeiX/app.js) | `{ project: { files: [{ path, content, ... }], ... }, active, tabs: [...] }`; `apply_project` accepts `{ changes: [{ path, action: "write"\|"delete", content? }] }` |
+| `automatextiX` | [automatextiX/engine.js](../automatextiX/engine.js) | `{ version: 1, name, nodes: [{ id, type, name, x, y, config }], edges: [{ id, source, target, port: "out"\|"true"\|"false" }] }` |
+| `reportiX` | [reportiX/ai-adapter.js](../reportiX/ai-adapter.js) | `{ report: { title, subtitle, executiveSummary, sections, visuals, limitations, conclusion } }` (plus snapshot context `{ query, researchQuestion, brief, sources, ... }`) |
+| `presentiX` | [presentiX/project.js](../presentiX/project.js) | `{ name, width, height, slides: [...], appearanceImport? }` |
+| `sketchiX` | [sketchiX/model.js](../sketchiX/model.js) | `{ name, width, height, nodes: [...], edges: [...] }` |
+| `mindiX` | [mindiX/model.js](../mindiX/model.js) | `{ name, layout, nodes: [...], relationships?: [{ id, source, target, label, ... }] }` |
+| `projectiX` | [projectiX/model.js](../projectiX/model.js) | `{ name, start, tasks: [...] }` |

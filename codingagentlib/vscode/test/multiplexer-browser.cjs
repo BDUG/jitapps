@@ -40,6 +40,19 @@ const { MultiplexerViewProvider } = require('../src/multiplexer-view.cjs');
     });
     await page.addScriptTag({ path: path.join(__dirname, '../media/multiplexer.js') });
     assert.equal((await page.evaluate(() => window.__posted[0]?.command)), 'ready');
+    assert.deepEqual(await page.locator('.multiplexer-tabs [role="tab"]').allTextContents(), ['Board', 'Quick task', 'Plan a team', 'Review task hunks']);
+    assert.equal(await page.locator('#fleet').isVisible(), true);
+    assert.equal(await page.locator('#setup-wizard').isVisible(), false);
+    await page.locator('#open-team-planner').click();
+    assert.equal(await page.locator('#team-planner').isVisible(), true);
+    assert.equal(await page.locator('#fleet').isVisible(), false);
+    assert.equal(await page.locator('main').isVisible(), false);
+    await page.locator('#guided-setup').click();
+    assert.equal(await page.locator('#setup-wizard').isVisible(), true, JSON.stringify(await page.evaluate(() => ({ hidden: document.querySelector('#setup-wizard').hidden, mainHidden: document.querySelector('main').hidden, parent: document.querySelector('#setup-wizard').parentElement?.tagName }))));
+    assert.equal(await page.locator('#team-planner').isVisible(), false);
+    await page.locator('#tab-board').click();
+    assert.equal(await page.locator('#fleet').isVisible(), true);
+    assert.equal(await page.locator('#setup-wizard').isVisible(), false);
     await page.locator('.header-more-tools > summary').click();
     await page.locator('#import-flow').click();
     assert.equal((await page.evaluate(() => window.__posted.at(-1)?.command)), 'importFlowBoard');
@@ -53,11 +66,16 @@ const { MultiplexerViewProvider } = require('../src/multiplexer-view.cjs');
     await page.locator('#review-diffs').click();
     assert.equal((await page.evaluate(() => window.__posted.at(-1)?.command)), 'reviewTaskDiffs');
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { kind: 'diffReview', entries: [{ taskTitle: 'Task A', files: [{ path: 'src/a.js', hunks: [{ id: 'mux_a:0:0', header: '@@ -1 +1 @@', lines: ['@@ -1 +1 @@', '-old', '+new'] }] }] }] } })));
+    assert.equal(await page.locator('#diff-review').isVisible(), true);
+    assert.equal(await page.locator('#fleet').isVisible(), false);
     assert.equal(await page.locator('.diff-hunk').count(), 1);
     await page.locator('.diff-hunk input').check();
     assert.equal(await page.locator('#adopt-hunks').isEnabled(), true);
     await page.locator('#adopt-hunks').click();
     assert.deepEqual(await page.evaluate(() => window.__posted.at(-1)), { command: 'adoptDiffHunks', selection: ['mux_a:0:0'] });
+    await page.locator('#tab-board').click();
+    assert.equal(await page.locator('#diff-review').isVisible(), false);
+    assert.equal(await page.locator('#fleet').isVisible(), true);
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: {
       kind: 'multiplexerState', workspace: 'Project A', workspaceRoot: '/project-a', hasWorkspace: true,
       workspaces: [{ name: 'Project A', root: '/project-a' }, { name: 'Project B', root: '/project-b' }],
