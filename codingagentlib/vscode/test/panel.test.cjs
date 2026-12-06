@@ -71,6 +71,13 @@ test('top bar plus button is wired to start a fresh session',()=>{
  assert.match(panelSource,/querySelectorAll\('\[data-command\]'\)/);
 });
 
+test('chat panel omits the linked Multiplexer task configuration button',()=>{
+ const host=fs.readFileSync(path.resolve(__dirname,'../src/extension.cjs'),'utf8');
+ const panelSource=fs.readFileSync(path.resolve(__dirname,'../media/panel.js'),'utf8');
+ assert.doesNotMatch(host,/Configure in Multiplexer|edit-conversation-task|editConversationTask/);
+ assert.doesNotMatch(panelSource,/edit-conversation-task|editConversationTask/);
+});
+
 test('compact actions menu opens drawers and settings without launching a run',()=>{
  const p=panel();p.state();
  p.q('more-actions').onclick();p.q('actions-menu').hidden=false;assert.equal(p.q('actions-menu').hidden,false);
@@ -343,6 +350,7 @@ test('parallel reviewer drawer and status strip pills update from state and trig
  p.state({
   sessionMode:'plan',
   provider:'gpt-4.1',
+  activeModel:{model:'gpt-4.1'},
   contextBudget:{events:4,totalEvents:10,characters:4000,originalCharacters:12000},
   tasks:[{id:'t1',status:'done'},{id:'t2',status:'in_progress'}],
   parallelReview:{
@@ -459,5 +467,5 @@ test('session provider switch renders route choices and applies selection to new
  p.q('goal').value='Use Gemini for this task';p.q('form').onsubmit({preventDefault(){}});
  assert.equal(p.posted.at(-1).providerId,'web:gemini');
  p.state({session:'saved-id',modelProviderChoices:[{id:'web:gemini',label:'Gemini · Web'}],selectedModelProviderId:'web:gemini',providerDisplay:'Gemini · Web',running:true});
- assert.equal(p.q('provider-select').disabled,true);assert.equal(p.q('model-pill').textContent,'Model · Gemini · Web');
+ assert.equal(p.q('provider-select').disabled,true);assert.equal(p.q('model-pill').hidden,true,'provider label is not repeated as if it were the active model');
 });

@@ -10,7 +10,11 @@ body{display:flex;flex-direction:column;overflow:hidden;font-family:var(--vscode
 .execution-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:5px 10px;border-bottom:1px solid var(--vscode-panel-border);font-size:11px;color:var(--vscode-descriptionForeground)}
 .execution-controls label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
 .execution-controls input{margin:0;accent-color:var(--vscode-focusBorder)}
-#open-settings{padding:2px 7px;font-size:11px}
+.run-options{position:relative}
+.run-options>summary{cursor:pointer;list-style:none;padding:1px 5px;border:1px solid var(--vscode-panel-border);border-radius:4px}
+.run-options>summary::-webkit-details-marker{display:none}
+.run-options-content{position:absolute;z-index:20;top:calc(100% + 4px);left:0;display:flex;gap:12px;padding:7px 9px;white-space:nowrap;background:var(--vscode-menu-background,var(--vscode-editor-background));border:1px solid var(--vscode-menu-border,var(--vscode-panel-border));border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.run-options:not([open]) .run-options-content{display:none}
 .topbar-left{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto;flex-wrap:wrap}
 #workspace{font-size:12px;color:var(--vscode-descriptionForeground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .topbar-actions{display:flex;align-items:center;gap:4px;flex:0 0 auto}

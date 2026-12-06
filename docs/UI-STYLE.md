@@ -22,7 +22,7 @@ Variable **Inter** is bundled locally under [assets/fonts](../assets/fonts/Inter
 
 Use the shared 4/8/12/16/24/32/48/64/96px spacing tokens, predictable grids, modest radii and restrained shadows. Chrome styles are separate from user diagrams, photographs, slides, SVG content and preview frames. Brand colors are not forced onto user artwork or imported documents. Semantic validation colors remain available. Reduced-motion preferences disable decorative interface transitions.
 
-The desktop wordmark is **TLAL OS**. No master logo was supplied, so the UI does not reconstruct a circular brand mark. Launcher icons are a consistent family of blue outline drawings on neutral circles, including photiX. The README’s connected-workspace illustration accompanies the wordmark and is explicitly not master logo artwork. It uses solid brand/neutral colors, without gradients or logo effects.
+The desktop wordmark is **TLAL OS**. No master logo was supplied, so the UI does not reconstruct a circular brand mark. Launcher icons are a consistent family of blue outline drawings on neutral circles, including photiX. The README header pairs the supplied robot mascot with the wordmark and slogan; it is not master logo artwork.
 
 ## Previews and verification
 

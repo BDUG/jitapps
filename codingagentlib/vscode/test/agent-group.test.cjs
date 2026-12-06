@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const Group=require('../src/agent-group.cjs'),{Controller}=require('../src/controller.cjs'),{Worker}=require('../src/worker.cjs');
-const binary=process.env.GROUP_TEST_WORKER||path.resolve(__dirname,'../../rust/target/debug/codingagent-worker'+(process.platform==='win32'?'.exe':''));
+const binary=process.env.GROUP_TEST_WORKER||path.resolve(__dirname,'../bin/codingagent-worker'+(process.platform==='win32'?'.exe':''));
 const config={enabled:true,maxConcurrency:2,maxModelCalls:100,maxChildSteps:30,roles:[
  {id:'a',title:'A',enabled:true,model:'model-a',instructions:'Role A',allowEdits:true,allowCommands:true},
  {id:'b',title:'B',enabled:true,model:'model-b',instructions:'Role B',allowEdits:true,allowCommands:true}]};

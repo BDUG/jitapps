@@ -1344,6 +1344,10 @@ class Runtime:
                 if 'rememberSessions' in data:
                     if not isinstance(data['rememberSessions'],bool):raise ValueError('rememberSessions must be boolean')
                     s['rememberSessions']=data['rememberSessions']
+                for permission in ('allowEdits','allowCommands'):
+                    if permission in data:
+                        if not isinstance(data[permission],bool):raise ValueError(permission+' must be boolean')
+                        s[permission]=data[permission]
                 if 'sessionSkills' in data and isinstance(data['sessionSkills'],dict):
                     s['sessionSkills']=data['sessionSkills']
                 self.persist(s)

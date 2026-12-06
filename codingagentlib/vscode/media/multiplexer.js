@@ -6,7 +6,7 @@
   let fleetDeferredTimer = null;
   const savedWebviewState = vscode.getState?.();
   let deferredAttention = Object.fromEntries(Object.entries(savedWebviewState?.deferredAttention || {}).filter(([key, until]) => typeof key === 'string' && key.length <= 2048 && Number.isFinite(until) && until > Date.now() && until <= Date.now() + 24 * 60 * 60 * 1000).slice(-500));
-  let taskView = savedWebviewState && typeof savedWebviewState === 'object' && savedWebviewState.taskView === 'flow' ? 'flow' : 'kanban';
+  let taskView = savedWebviewState && typeof savedWebviewState === 'object' && ['flow','queue'].includes(savedWebviewState.taskView) ? savedWebviewState.taskView : 'kanban';
   let kanbanFilter = savedWebviewState && typeof savedWebviewState.kanbanFilter === 'string' ? savedWebviewState.kanbanFilter : 'all';
   let kanbanPriorityFilter = savedWebviewState && typeof savedWebviewState.kanbanPriorityFilter === 'string' ? savedWebviewState.kanbanPriorityFilter : 'all';
   let kanbanDueFilter = savedWebviewState && typeof savedWebviewState.kanbanDueFilter === 'string' ? savedWebviewState.kanbanDueFilter : 'all';
@@ -15,8 +15,12 @@
   let kanbanRoleFilter = typeof savedWebviewState?.kanbanRoleFilter === 'string' && savedWebviewState.kanbanRoleFilter.length <= 180 ? savedWebviewState.kanbanRoleFilter : '';
   let kanbanGroupBy = savedWebviewState?.kanbanGroupBy === 'agent' ? 'agent' : 'status';
   let kanbanSearch = savedWebviewState && typeof savedWebviewState.kanbanSearch === 'string' ? savedWebviewState.kanbanSearch.slice(0, 160) : '';
-  const KANBAN_LANES = ['backlog', 'ready', 'in-progress', 'review', 'done', 'attention'];
+  let kanbanWorkspaceRoot = typeof savedWebviewState?.kanbanWorkspaceRoot === 'string' ? savedWebviewState.kanbanWorkspaceRoot : '';
+  let kanbanTaskOrderByWorkspace = savedWebviewState?.kanbanTaskOrderByWorkspace && typeof savedWebviewState.kanbanTaskOrderByWorkspace === 'object' && !Array.isArray(savedWebviewState.kanbanTaskOrderByWorkspace) ? Object.fromEntries(Object.entries(savedWebviewState.kanbanTaskOrderByWorkspace).slice(-20).map(([root, lanes]) => [root, Object.fromEntries(Object.entries(lanes || {}).slice(0, 20).map(([lane, ids]) => [lane, Array.isArray(ids) ? ids.filter(id => typeof id === 'string' && id.length <= 180).slice(0, 100) : []]))])) : {};
+  const KANBAN_LANES = ['backlog', 'ready', 'in-progress', 'review', 'done', 'attention', 'lost'];
+  let kanbanCollapsedTasks = new Set(Array.isArray(savedWebviewState?.kanbanCollapsedTasks) ? savedWebviewState.kanbanCollapsedTasks.filter((id) => typeof id === 'string' && id.length <= 180).slice(0, 100) : []);
   let kanbanCollapsedLanes = Array.isArray(savedWebviewState?.kanbanCollapsedLanes) ? [...new Set(savedWebviewState.kanbanCollapsedLanes.filter((key) => typeof key === 'string' && (KANBAN_LANES.includes(key) || /^agent:.{1,180}$/u.test(key))))].slice(0, 200) : [];
+  let draggingKanbanTaskId = '';
   let kanbanSavedViews = Array.isArray(savedWebviewState?.kanbanSavedViews) ? savedWebviewState.kanbanSavedViews.filter((view) => view && typeof view === 'object' && typeof view.name === 'string' && view.name.trim().length <= 40 && view.name.trim() && typeof view.search === 'string' && ['all', 'attention', 'active', 'review', 'ready', 'draft', 'queued', 'done'].includes(view.filter) && ['all', 'urgent', 'high', 'normal', 'low'].includes(view.priority) && (view.due === undefined || ['all', 'overdue', 'today', 'next7', 'none'].includes(view.due)) && typeof view.label === 'string' && (view.agent === undefined || (typeof view.agent === 'string' && view.agent.length <= 180)) && (view.role === undefined || (typeof view.role === 'string' && view.role.length <= 180)) && (view.groupBy === undefined || ['status', 'agent'].includes(view.groupBy))).slice(0, 12).map((view) => ({ name: view.name.trim(), search: view.search.slice(0, 160), filter: view.filter, priority: view.priority, due: view.due || 'all', label: view.label.slice(0, 32), agent: view.agent || '', role: view.role || '', groupBy: view.groupBy || 'status' })) : [];
   const FLEET_VIEW_FILTERS = ['all', 'attention', 'review', 'running', 'ready', 'draft', 'queued', 'overdue', 'dueSoon', 'deferred'];
   const FLEET_MORE_FILTERS = ['draft', 'queued', 'overdue', 'dueSoon', 'deferred'];
@@ -38,6 +42,7 @@
   kanbanFilter = ['all', 'attention', 'active', 'review', 'ready', 'draft', 'queued', 'done'].includes(kanbanFilter) ? kanbanFilter : 'all';
   kanbanPriorityFilter = ['all', 'urgent', 'high', 'normal', 'low'].includes(kanbanPriorityFilter) ? kanbanPriorityFilter : 'all';
   kanbanDueFilter = ['all', 'overdue', 'today', 'next7', 'none'].includes(kanbanDueFilter) ? kanbanDueFilter : 'all';
+  $('toggle-fullscreen').onclick = () => { multiplexerFullscreen = !multiplexerFullscreen; $('toggle-fullscreen').textContent = multiplexerFullscreen ? 'Exit full screen' : 'Full screen'; post('toggleFullscreen', { enabled: multiplexerFullscreen }); };
   $('kanban-filter').value = kanbanFilter;
   $('kanban-priority-filter').value = kanbanPriorityFilter;
   $('kanban-due-filter').value = kanbanDueFilter;
@@ -47,37 +52,101 @@
   if (restoredKanbanView) $('kanban-view-name').value = restoredKanbanView.name;
   else if (kanbanActiveView) kanbanActiveView = '';
   let graphConfigRequestCounter = 0;
+  let multiplexerFullscreen = false;
+  let activeMultiplexerTab = 'board';
   const post = (command, extra = {}) => vscode.postMessage({ command, ...extra });
   const tabBar = document.createElement('nav'); tabBar.className = 'multiplexer-tabs'; tabBar.setAttribute('role', 'tablist'); tabBar.setAttribute('aria-label', 'Agent Multiplexer views');
   const tabDefinitions = [
     { id: 'tab-board', label: 'Board', panel: 'board' },
+    { id: 'tab-fleet', label: 'Fleet', panel: 'fleet' },
+    { id: 'tab-attention', label: 'Attention needed', panel: 'attention' },
+    { id: 'tab-info', label: 'Info', panel: 'info' },
+    { id: 'workspace-projects', label: 'Projects', panel: 'projects' },
+    { id: 'global-task-config', label: 'Global task config', panel: 'global-config' },
     { id: 'guided-setup', label: 'Quick task', panel: 'quick-task' },
     { id: 'open-team-planner', label: 'Plan a team', panel: 'team-planner' },
     { id: 'review-diffs', label: 'Review task hunks', panel: 'review' },
   ];
   const tabButtons = new Map();
   const mainPanel = document.querySelector('main');
-  const boardTab = document.createElement('button'); boardTab.id = 'tab-board'; boardTab.type = 'button'; boardTab.textContent = 'Board'; boardTab.setAttribute('role', 'tab'); boardTab.setAttribute('aria-controls', 'fleet');
+  const taskConfigDialog = document.createElement('dialog'); taskConfigDialog.id = 'task-config-dialog'; taskConfigDialog.className = 'task-config-dialog';
+  const taskDialogHeader = document.createElement('div'); taskDialogHeader.className = 'task-dialog-header';
+  const taskDialogTitle = document.createElement('h2'); taskDialogTitle.textContent = 'Task configuration';
+  const closeTaskDialog = document.createElement('button'); closeTaskDialog.type = 'button'; closeTaskDialog.textContent = 'Close'; closeTaskDialog.setAttribute('aria-label', 'Close task configuration');
+  closeTaskDialog.onclick = () => taskConfigDialog.close(); taskDialogHeader.append(taskDialogTitle, closeTaskDialog); taskConfigDialog.append(taskDialogHeader);
+  const taskEditor = document.querySelector('.editor');
+  let editingGlobalTemplate = null;
+  const templateEditBanner = document.createElement('section'); templateEditBanner.className = 'global-template-editor-banner'; templateEditBanner.hidden = true;
+  templateEditBanner.append(Object.assign(document.createElement('h3'), { textContent: 'Edit global task template' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Edit the same detailed task settings used for project tasks. Saving updates this reusable template only; it does not change existing tasks or start work.' }));
+  const templateEditNameLabel = document.createElement('label'); templateEditNameLabel.textContent = 'Template name'; const templateEditName = document.createElement('input'); templateEditName.id = 'template-edit-name'; templateEditName.maxLength = 80; templateEditName.required = true; templateEditNameLabel.append(templateEditName); templateEditBanner.append(templateEditNameLabel);
+  if (taskEditor) { taskConfigDialog.append(templateEditBanner, taskEditor); } document.body.append(taskConfigDialog);
+  taskConfigDialog.addEventListener('close', () => { if (!editingGlobalTemplate) return; editingGlobalTemplate = null; templateEditBanner.hidden = true; taskConfigDialog.removeAttribute('data-editing-template'); taskDialogTitle.textContent = 'Task configuration'; $('save-task').textContent = 'Save task'; });
+  const graphConfigDialog = $('graph-config-dialog');
+  const graphConfigPanel = graphConfigDialog?.querySelector('.graph-config');
+  const graphConfigHeader = graphConfigDialog?.querySelector('.graph-config-dialog-header');
+  const graphConfigClose = $('close-graph-config');
+  if (graphConfigDialog && graphConfigPanel && graphConfigHeader) {
+    document.body.append(graphConfigDialog);
+    graphConfigClose.onclick = () => graphConfigDialog.close();
+    graphConfigDialog.addEventListener('click', (event) => { if (event.target === graphConfigDialog) graphConfigDialog.close(); });
+    const toolbar = document.querySelector('.graph-toolbar');
+    if (toolbar) {
+      const openGraphConfig = document.createElement('button'); openGraphConfig.type = 'button'; openGraphConfig.id = 'graph-config-open'; openGraphConfig.textContent = 'Configure selected'; openGraphConfig.disabled = true;
+      openGraphConfig.onclick = () => { if (!openGraphConfig.disabled && !graphConfigDialog.open) graphConfigDialog.showModal(); };
+      toolbar.insertBefore(openGraphConfig, $('graph-queue-selected'));
+    }
+  }
+  const taskQueueView = document.createElement('section'); taskQueueView.id = 'task-queue-view'; taskQueueView.className = 'task-queue-view'; taskQueueView.hidden = true; taskQueueView.setAttribute('aria-label','Tasks in queue from top to bottom'); document.querySelector('.board').append(taskQueueView);
+  function renderTaskQueue() { if (!taskQueueView) return; taskQueueView.replaceChildren(); const tasks = (state.tasks || []).filter(task => !task.archived); if (!tasks.length) { taskQueueView.textContent = 'No tasks yet. Create a task to start the queue.'; return; } for (const [index, task] of tasks.entries()) { const row = document.createElement('article'); row.className = 'task-queue-row'; row.dataset.status = task.status; const number = document.createElement('span'); number.className = 'task-queue-number'; number.textContent = String(index + 1).padStart(2,'0'); const content = document.createElement('div'); content.className = 'task-queue-content'; const title = document.createElement('strong'); title.textContent = task.title; const detail = document.createElement('small'); detail.textContent = `${task.status} · ${task.agentId || 'Unassigned'}`; const goal = document.createElement('p'); goal.textContent = task.goal; content.append(title, detail, goal); const actions = document.createElement('div'); actions.className = 'task-queue-actions'; const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'task-icon-button'; edit.textContent = '✎'; edit.title = `Edit ${task.title}`; edit.setAttribute('aria-label', `Edit ${task.title}`); edit.onclick = () => post('editTask',{id:task.id}); actions.append(edit); const hasDependents = state.tasks.some(item => item.dependsOn?.includes(task.id)); const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'task-icon-button danger'; remove.textContent = '×'; remove.title = `Delete ${task.title}`; remove.setAttribute('aria-label', `Delete ${task.title}`); remove.disabled = task.status === 'running' || state.queueActive || hasDependents; if (hasDependents) remove.title = 'Remove this task as a prerequisite from dependent tasks before deleting it.'; remove.onclick = () => { if (remove.disabled || !confirm(`Delete “${task.title}” from this task board?`)) return; post('deleteTask', {id:task.id}); }; actions.append(remove); row.append(number,content,actions); taskQueueView.append(row); } }
+  function showTaskConfiguration() { if (!taskConfigDialog.open) taskConfigDialog.showModal(); }
+  taskConfigDialog.addEventListener('click', (event) => { if (event.target === taskConfigDialog) taskConfigDialog.close(); });
+  const kanbanToolbar = document.querySelector('.kanban-toolbar');
+  if (kanbanToolbar) { const openNewConfig = document.createElement('button'); openNewConfig.type = 'button'; openNewConfig.id = 'open-task-config'; openNewConfig.textContent = 'New task configuration'; openNewConfig.onclick = () => { clearEditorDraft(); clearGraphDraft(); state.selectedId = ''; setForm(null); renderSkills([]); showTaskConfiguration(); $('title').focus({ preventScroll: true }); }; kanbanToolbar.prepend(openNewConfig); }
+  const infoPanel = document.createElement('section'); infoPanel.id = 'workspace-info-panel'; infoPanel.className = 'workspace-info tool-tab-panel'; infoPanel.hidden = true; infoPanel.setAttribute('role', 'tabpanel'); infoPanel.setAttribute('aria-labelledby', 'tab-info');
+  infoPanel.append(Object.assign(document.createElement('h2'), { textContent: 'Workspace overview' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Projects, task queues, prepared worktrees and their current status across open project folders.' }));
+  const infoSummary = document.createElement('div'); infoSummary.id = 'workspace-info-summary'; infoSummary.className = 'workspace-info-summary'; infoPanel.append(infoSummary); mainPanel.append(infoPanel);
+  const projectsPanel = document.createElement('section'); projectsPanel.id = 'workspace-projects-panel'; projectsPanel.className = 'workspace-projects tool-tab-panel'; projectsPanel.hidden = true; projectsPanel.setAttribute('role', 'tabpanel'); projectsPanel.setAttribute('aria-labelledby', 'workspace-projects');
+  const projectsHeader = document.createElement('div'); projectsHeader.className = 'section-head'; const projectsHeading = document.createElement('div'); projectsHeading.append(Object.assign(document.createElement('h2'), { textContent: 'Projects in this workspace' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Manage the project folders currently open in this VS Code workspace. Removing a folder only removes it from the workspace; files on disk are kept.' }));
+  const addWorkspaceProject = document.createElement('button'); addWorkspaceProject.id = 'add-workspace-project'; addWorkspaceProject.type = 'button'; addWorkspaceProject.textContent = 'Add project folder'; projectsHeader.append(projectsHeading, addWorkspaceProject);
+  const projectList = document.createElement('div'); projectList.id = 'workspace-project-list'; projectList.className = 'workspace-project-list'; projectsPanel.append(projectsHeader, projectList); mainPanel.append(projectsPanel);
+  const globalConfigPanel = document.createElement('section'); globalConfigPanel.id = 'global-task-config-panel'; globalConfigPanel.className = 'global-task-config tool-tab-panel'; globalConfigPanel.hidden = true; globalConfigPanel.setAttribute('role', 'tabpanel'); globalConfigPanel.setAttribute('aria-labelledby', 'global-task-config');
+  globalConfigPanel.append(Object.assign(document.createElement('h2'), { textContent: 'Global task configuration' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Manage reusable task configurations and queue-wide concurrency settings. Templates are shared across workspaces; editing one never starts a task.' }));
+  const globalTemplateLibrary = document.querySelector('.task-template-library');
+  if (globalTemplateLibrary) {
+    globalConfigPanel.append(globalTemplateLibrary);
+    const actions = globalTemplateLibrary.querySelector('.actions');
+    if (actions) { const edit = document.createElement('button'); edit.id = 'edit-task-template'; edit.type = 'button'; edit.textContent = 'Edit template details'; edit.disabled = true; actions.append(edit); }
+  }
+  const globalExecution = document.createElement('fieldset'); globalExecution.className = 'global-task-execution'; globalExecution.append(Object.assign(document.createElement('legend'), { textContent: 'Queue execution defaults' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Parallel execution is opt-in. The queue still checks dependencies, prepared worktrees and each task’s run approval.' }));
+  for (const selector of ['.parallel-cli-toggle', '.parallel-cli-limit-label']) { const control = document.querySelector(selector); if (control) globalExecution.append(control); }
+  globalConfigPanel.append(globalExecution); mainPanel.append(globalConfigPanel);
+  const boardTab = document.createElement('button'); boardTab.id = 'tab-board'; boardTab.type = 'button'; boardTab.textContent = 'Board'; boardTab.setAttribute('role', 'tab'); boardTab.setAttribute('aria-controls', 'quick-task-tab');
   tabBar.append(boardTab); tabButtons.set('board', boardTab);
   for (const definition of tabDefinitions.slice(1)) {
-    const button = $(definition.id); button.textContent = definition.label; button.classList.remove('primary'); button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', definition.panel === 'quick-task' ? 'setup-wizard' : definition.panel === 'team-planner' ? 'team-planner' : 'diff-review');
+    const button = ['fleet', 'attention', 'global-config', 'projects', 'info'].includes(definition.panel) ? document.createElement('button') : $(definition.id); button.id = definition.id; button.type = 'button'; button.textContent = definition.label; button.classList.remove('primary'); button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', ['fleet', 'attention'].includes(definition.panel) ? 'fleet' : definition.panel === 'quick-task' ? 'setup-wizard' : definition.panel === 'team-planner' ? 'team-planner' : definition.panel === 'global-config' ? globalConfigPanel.id : definition.panel === 'projects' ? projectsPanel.id : definition.panel === 'info' ? infoPanel.id : 'diff-review'); button.onclick = () => selectMultiplexerTab(definition.panel);
     tabBar.append(button); tabButtons.set(definition.panel, button);
   }
   document.querySelector('header').after(tabBar);
   function selectMultiplexerTab(name) {
     const active = tabButtons.get(name) ? name : 'board';
+    activeMultiplexerTab = active;
     for (const [panel, button] of tabButtons) { const selected = panel === active; button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1; }
     const boardVisible = active === 'board';
-    $('fleet').hidden = !boardVisible; mainPanel.hidden = active === 'team-planner';
+    const fleetVisible = active === 'fleet' || active === 'attention';
+    $('fleet').hidden = !fleetVisible; $('fleet').setAttribute('aria-labelledby', active === 'attention' ? 'tab-attention' : 'tab-fleet'); mainPanel.hidden = active === 'team-planner' || fleetVisible;
     $('quick-task-tab').hidden = false;
     document.querySelector('.board').hidden = !boardVisible;
     $('setup-wizard').hidden = active !== 'quick-task';
     $('team-planner').hidden = active !== 'team-planner';
+    infoPanel.hidden = active !== 'info';
     $('diff-review').hidden = active !== 'review';
-    document.querySelector('.editor').hidden = !boardVisible;
+    globalConfigPanel.hidden = active !== 'global-config';
+    projectsPanel.hidden = active !== 'projects';
     mainPanel.dataset.activeTab = active;
     if (active === 'team-planner') $('team-goal').focus({ preventScroll: true });
     if (active === 'quick-task') $('quick-goal').focus({ preventScroll: true });
+    if (active === 'global-config') tabButtons.get('global-config').focus({ preventScroll: true });
+    if (fleetVisible) renderFleet();
   }
   boardTab.onclick = () => selectMultiplexerTab('board');
   tabBar.addEventListener('keydown', (event) => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const buttons = [...tabBar.querySelectorAll('[role="tab"]')]; const index = buttons.indexOf(document.activeElement); const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length; buttons[next].focus(); buttons[next].click(); });
@@ -212,6 +281,9 @@
     if ((state.taskTemplates || []).some((template) => template.id === quickPrevious)) quickSelect.value = quickPrevious;
     $('quick-template-use').disabled = !state.hasWorkspace || !quickSelect.value || state.queueActive || state.tasks.length >= 100;
     $('quick-template-hint').textContent = state.taskTemplates?.length ? 'Creates an editable draft with the saved setup.' : 'Save a reusable setup from Advanced settings to use it here.';
+    const planSelect = $('team-plan-template'), planPrevious = planSelect?.value;
+    if (planSelect) { planSelect.replaceChildren(new Option('No template defaults', '')); for (const template of state.taskTemplates || []) planSelect.append(new Option(`${template.name} · ${template.title}`, template.id)); if ((state.taskTemplates || []).some(template => template.id === planPrevious)) planSelect.value = planPrevious; }
+    updateTeamPlanGlobalSummary();
     const select = $('task-template'), previous = select.value;
     select.replaceChildren(); option(select, '', 'Choose a saved template');
     for (const template of state.taskTemplates || []) option(select, template.id, `${template.name} · ${template.title}`);
@@ -222,6 +294,7 @@
     $('task-template-status').classList.toggle('error', !!state.taskTemplateError);
     $('use-task-template').disabled = !state.hasWorkspace || !select.value || state.queueActive || state.tasks.length >= 100;
     $('delete-task-template').disabled = !select.value;
+    $('edit-task-template').disabled = !state.hasWorkspace || !select.value || state.queueActive || !!state.activeTaskId;
     $('save-task-template').disabled = !state.hasWorkspace || state.queueActive || !!state.activeTaskId || !state.selectedId || $('executor').value === 'cli';
   }
   function renderToolChoices(preserveSelections = false) {
@@ -263,7 +336,7 @@
       toolNames: $('executor').value === 'cli' || !$('tool-restrict').checked ? null : [...$('tool-names').selectedOptions].map((item) => item.value),
       ...( $('executor').value === 'cli' ? { cli: { executable: $('cli-executable').value, args: JSON.parse($('cli-args').value || '[]') } } : {}),
       skillNames: [...$('skills').querySelectorAll('input:checked')].map((input) => input.value),
-      sharedSkillRefs: (() => { const task = state.tasks.find((item) => item.id === id); return [...$('shared-skill-pins').querySelectorAll('input:checked')].map(input => task?.sharedSkillRefs?.[Number(input.value)]).filter(Boolean); })(),
+      sharedSkillRefs: (() => { const task = editingGlobalTemplate || state.tasks.find((item) => item.id === id); return [...$('shared-skill-pins').querySelectorAll('input:checked')].map(input => task?.sharedSkillRefs?.[Number(input.value)]).filter(Boolean); })(),
       edits: $('edits').checked, commands: $('commands').checked, multiAgent: $('multi-agent').checked,
       multiAgentRoles: [...$('multi-agent-roles').selectedOptions].map((item) => item.value),
       resumeOnRateLimit: $('executor').value !== 'cli' && $('resume-on-rate-limit').checked,
@@ -279,6 +352,7 @@
     };
   }
   function setForm(task) {
+    $('save-task').textContent = task ? 'Save task' : 'Save draft';
     $('task-id').value = task?.id || ''; $('title').value = task?.title || '';
     $('goal').value = task?.goal || ''; $('agent').value = task?.agentId || '';
     $('quick-title').value = task?.title || ''; $('quick-goal').value = task?.goal || ''; $('quick-agent').value = task?.agentId || '';
@@ -370,7 +444,17 @@
   }
   function button(label, command, id, disabled = false, payload = {}) {
     const item = document.createElement('button'); item.type = 'button'; item.textContent = label; item.disabled = disabled;
-    item.onclick = () => post(command, { id, ...payload }); return item;
+    item.onclick = () => {
+      if (command === 'suggestTaskResolution') { item.disabled = true; item.textContent = 'Asking AI…'; statusText('Asking the configured model for a recovery suggestion…'); }
+      post(command, { id, ...payload });
+    }; return item;
+  }
+  function resetResolutionButtons() {
+    for (const item of document.querySelectorAll('button')) {
+      if (item.textContent !== 'Asking AI…') continue;
+      item.textContent = 'Ask AI to suggest a resolution';
+      item.disabled = taskWorkBusy();
+    }
   }
   function resultApprovalDescription(task) {
     const dependents = state.tasks.filter((item) => item.id !== task.id && (item.dependsOn || []).includes(task.id));
@@ -388,7 +472,7 @@
       if (incremental && !updatedIds.has(task.id)) continue;
       const card = document.createElement('article'); card.className = 'task-card'; card.setAttribute('role', 'listitem'); card.dataset.taskId = task.id; card.dataset.status = task.status;
       const header = document.createElement('div'); header.className = 'task-header';
-      const title = document.createElement('button'); title.type = 'button'; title.className = 'task-title'; title.textContent = task.title; title.setAttribute('aria-label', 'Edit ' + task.title); title.onclick = () => { clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedId = task.id; setForm(task); renderSkills(task.skillNames); fillTaskTemplates(); };
+      const title = document.createElement('button'); title.type = 'button'; title.className = 'task-title'; title.textContent = task.title; title.setAttribute('aria-label', 'Edit ' + task.title); title.onclick = () => { clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedId = task.id; setForm(task); renderSkills(task.skillNames); fillTaskTemplates(); showTaskConfiguration(); };
       const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = task.status; const priority = document.createElement('span'); priority.className = 'priority-badge'; priority.dataset.priority = task.priority || 'normal'; priority.textContent = ({ urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' })[task.priority] || 'Normal'; header.append(title, badge, priority);
       const summary = document.createElement('p'); summary.className = 'task-goal'; summary.textContent = task.goal || 'Task goal not written yet.';
       if (task.status === 'review') {
@@ -404,12 +488,12 @@
       actions.append(button('Edit', 'editTask', task.id, state.queueActive));
       if (task.sessionId) actions.append(button('Inspect session', 'inspectTask', task.id));
       if (task.executor === 'builtin' && task.sessionId && !task.archived && task.status !== 'running') { const pending = (state.taskFollowupPendingIds || []).includes(task.id); const suggest = button(pending ? 'Suggesting next steps…' : 'Suggest next steps', 'suggestTaskFollowups', task.id, state.queueActive || pending); suggest.title = pending ? 'A next-step request is already in progress.' : 'Use this task session and its repository facts to create editable follow-up prompt suggestions.'; suggest.onclick = () => { clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedId = task.id; setForm(task); renderSkills(task.skillNames); post('suggestTaskFollowups', { id: task.id }); }; actions.append(suggest); }
-      if (task.pendingQuestion && task.status === 'paused') actions.append(button('Answer question', 'answerTask', task.id, taskWorkBusy()));
-      else if (task.status === 'paused') actions.append(button('Resume', 'runTask', task.id, taskWorkBusy()));
-      else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) actions.append(button('Resume saved session', 'runTask', task.id, taskWorkBusy()));
+      if (task.pendingQuestion && task.status === 'paused') { actions.append(button('Configure run', 'editTask', task.id, taskWorkBusy())); actions.append(button('Answer question', 'answerTask', task.id, taskWorkBusy())); }
+      else if (task.status === 'paused') { actions.append(taskRunButton('Resume', task)); if (task.executor === 'builtin' && task.sessionId) { actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Just define done', 'completeTaskManually', task.id, taskWorkBusy())); } }
+      else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) { actions.append(taskRunButton('Resume saved session', task)); actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Just define done', 'completeTaskManually', task.id, taskWorkBusy())); }
       else if (task.status === 'interrupted') actions.append(button('Queue fresh retry', 'queueTask', task.id, taskWorkBusy()));
-      else if (task.status === 'failed' && task.executor === 'builtin' && task.sessionId) actions.append(button('Resume saved session', 'runTask', task.id, taskWorkBusy()));
-      else if (['queued', 'failed'].includes(task.status)) actions.append(button(task.status === 'failed' ? 'Retry' : 'Run', 'runTask', task.id, taskWorkBusy()));
+      else if (task.status === 'failed' && task.executor === 'builtin' && task.sessionId) { actions.append(taskRunButton('Resume saved session', task)); actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Just define done', 'completeTaskManually', task.id, taskWorkBusy())); }
+      else if (['queued', 'failed'].includes(task.status)) actions.append(taskRunButton(task.status === 'failed' ? 'Retry' : 'Run', task));
       if (task.status === 'review') {
         const reviewActionBusy = taskWorkBusy();
         if (task.executor === 'builtin' && task.sessionId) {
@@ -462,7 +546,7 @@
         if (hasDependents) archive.title = 'Remove this task as a prerequisite from dependent tasks before archiving it.';
         actions.append(archive);
       }
-      if (task.status !== 'running') actions.append(button('Delete', 'deleteTask', task.id, state.queueActive));
+      if (task.status !== 'running') { const remove = button('Delete', 'deleteTask', task.id, state.queueActive || state.tasks.some((item) => item.dependsOn?.includes(task.id))); remove.onclick = () => { if (!remove.disabled && confirm(`Delete “${task.title}” from this task board?`)) post('deleteTask', { id: task.id }); }; actions.append(remove); }
       card.append(header, summary, meta);
       for (const [index, prompt] of (state.taskFollowups?.[task.id] || []).entries()) { const suggestion = document.createElement('div'); suggestion.className = 'task-meta task-followup'; const text = document.createElement('span'); text.textContent = prompt; const draft = button('Create follow-up draft', 'createSuggestedTask', task.id, state.queueActive); draft.dataset.suggestionIndex = String(index); draft.title = `Create a draft attributed to ${taskAgentName(task)} and dependent on “${task.title}”. It will not run automatically.`; draft.setAttribute('aria-label', `Create follow-up draft from ${taskAgentName(task)} for ${task.title}`); draft.onclick = () => post('createSuggestedTask', { id: task.id, index }); suggestion.append(text, draft); card.append(suggestion); }
       if (task.pendingQuestion) { const question = document.createElement('p'); question.className = 'task-question'; question.textContent = 'Agent asks: ' + task.pendingQuestion; card.append(question); }
@@ -690,21 +774,25 @@
   }
   function syncTaskView() {
     const showKanban = taskView === 'kanban';
+    const showQueue = taskView === 'queue';
     const grouping = kanbanGroupBy === 'agent' ? 'agent' : 'status';
     document.querySelector('main').dataset.taskView = taskView;
     $('kanban-board').hidden = !showKanban;
+    $('task-queue-view').hidden = !showQueue;
     document.querySelector('.kanban-toolbar').hidden = !showKanban;
     $('agent-roster').hidden = !showKanban;
     $('local-board-note').hidden = !showKanban;
     $('kanban-first-run').hidden = !showKanban || state.tasks.some((task) => !task.archived && !['draft'].includes(task.status));
-    $('board-title').textContent = showKanban ? `Kanban · grouped by ${grouping}` : 'Task flow';
+    $('board-title').textContent = showKanban ? `Kanban · grouped by ${grouping}` : showQueue ? 'Task queue' : 'Task flow';
     $('kanban-board').setAttribute('aria-label', `Kanban task board grouped by ${grouping}`);
     $('local-board-note').textContent = grouping === 'agent'
       ? 'Local task Kanban · grouped by owner.'
       : 'Local task Kanban · grouped by lifecycle status.';
-    $('flow-view').hidden = showKanban;
+    $('flow-view').hidden = showKanban || showQueue;
+    $('queue-view-button').setAttribute('aria-pressed', String(showQueue));
     $('kanban-view-button').setAttribute('aria-pressed', String(showKanban));
-    $('flow-view-button').setAttribute('aria-pressed', String(!showKanban));
+    renderTaskQueue();
+    $('flow-view-button').setAttribute('aria-pressed', String(taskView === 'flow'));
   }
   function saveTaskView() {
     const saved = vscode.getState?.();
@@ -712,7 +800,7 @@
   }
   function saveKanbanView() {
     const saved = vscode.getState?.();
-    vscode.setState?.({ ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}), kanbanFilter, kanbanPriorityFilter, kanbanDueFilter, kanbanLabelFilter, kanbanAgentFilter, kanbanRoleFilter, kanbanGroupBy, kanbanSearch, kanbanSavedViews, kanbanActiveView, kanbanCollapsedLanes, agentRosterOpen, agentRosterMode, agentRosterStateFiltersOpen });
+    vscode.setState?.({ ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}), kanbanWorkspaceRoot: state.workspaceRoot || kanbanWorkspaceRoot, kanbanTaskOrderByWorkspace, kanbanFilter, kanbanPriorityFilter, kanbanDueFilter, kanbanLabelFilter, kanbanAgentFilter, kanbanRoleFilter, kanbanGroupBy, kanbanSearch, kanbanSavedViews, kanbanActiveView, kanbanCollapsedLanes, kanbanCollapsedTasks: [...kanbanCollapsedTasks].slice(0, 100), agentRosterOpen, agentRosterMode, agentRosterStateFiltersOpen });
   }
   function clearKanbanNarrowing() {
     kanbanFilter = 'all'; $('kanban-filter').value = 'all';
@@ -761,7 +849,7 @@
       return;
     }
     let card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === taskId);
-    if (!card) {
+    if (!card || card.closest('.kanban-column')?.dataset.laneKey === 'lost') {
       clearKanbanNarrowing(); saveKanbanView(); renderKanban();
       card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === taskId);
     }
@@ -953,8 +1041,10 @@
     if (filter === 'today') return task.dueDate === localDateKey();
     return filter === 'next7' && task.dueDate >= localDateKey() && task.dueDate <= localDateKeyOffset(7);
   }
+  function updateTeamPlanGlobalSummary() { const target = $('team-plan-global-summary'); if (!target) return; const template = (state.taskTemplates || []).find(item => item.id === $('team-plan-template')?.value); const parallel = [state.parallelBuiltin ? 'parallel built-in tasks on' : 'parallel built-in tasks off', state.parallelCli ? 'parallel CLI tasks on' : 'parallel CLI tasks off', `${state.parallelCliLimit || 2} CLI slots`].join(' · '); target.textContent = `${template && $('team-plan-apply-template')?.checked ? `Every planned task will inherit “${template.name}” settings (agent, model, skills, tools, permissions and verification).` : 'Planned tasks will use workspace defaults.'} Global queue execution: ${parallel}.`; }
   function updateTeamPlanControls() {
     $('create-team-plan').disabled = !state.hasWorkspace || state.teamPlanBusy || state.queueActive;
+    $('load-team-specification').disabled = state.teamPlanBusy || state.queueActive;
     $('save-team-plan').hidden = !state.teamPlan;
     $('save-team-plan').disabled = !state.teamPlan || state.teamPlanBusy || state.queueActive || (state.activeTaskIds || []).length > 0;
   }
@@ -1085,8 +1175,9 @@
     } else host.append(heading);
     const ownershipStrip = document.createElement('div'); ownershipStrip.className = 'team-plan-ownership-summary'; ownershipStrip.setAttribute('role', 'list'); ownershipStrip.setAttribute('aria-label', 'Agent assignments and human review gates');
     const stageStrip = document.createElement('div'); stageStrip.className = 'team-plan-stage-summary'; stageStrip.setAttribute('role', 'list'); stageStrip.setAttribute('aria-label', 'Dependency stages');
-    const executionNote = document.createElement('p'); executionNote.className = 'hint team-plan-execution-note'; executionNote.textContent = 'Review each task rationale, instruction, assignment and prerequisite before saving. Saving adds drafts only; actual parallel runs depend on queue settings and ready worktrees.';
+    const executionNote = document.createElement('p'); executionNote.className = 'hint team-plan-execution-note'; const defaults = state.teamPlan.defaults; executionNote.textContent = `Review each task rationale, instruction, assignment and prerequisite before saving. ${state.teamPlan.templateName ? `Global template “${state.teamPlan.templateName}” settings apply to all drafts.` : 'Workspace settings apply by default.'} Global queue: ${state.parallelBuiltin ? 'parallel built-in' : 'sequential built-in'}, ${state.parallelCli ? `parallel CLI (${state.parallelCliLimit || 2} slots)` : 'sequential CLI'}. Saving adds drafts only; actual runs still require task approval and ready worktrees.`;
     host.append(note, ownershipStrip, stageStrip, executionNote);
+    if (state.teamPlan.templateName && state.teamPlan.defaults) { const details = document.createElement('details'); details.className = 'team-plan-inherited-settings'; const summary = document.createElement('summary'); summary.textContent = `Global defaults · ${state.teamPlan.templateName}`; details.append(summary); const settings = state.teamPlan.defaults; const list = document.createElement('ul'); const entries = [['Agent default', settings.agentId || 'Workspace default'], ['Priority', settings.priority], ['Provider and model', `${settings.providerId || 'default'}${settings.modelId ? ` · ${settings.modelId}` : ''}`], ['Mode', settings.mode], ['Workspace edits', settings.edits ? 'allowed' : 'off'], ['Approved commands', settings.commands ? 'allowed' : 'off'], ['Skills', [...(settings.skillNames || []), ...(settings.sharedSkillRefs || []).map(item => item.name)].join(', ') || 'none'], ['Native tools', settings.toolNames === null ? 'all host-available' : (settings.toolNames || []).join(', ') || 'none'], ['Verification checks', String((settings.verificationCommands || []).length)], ['Timeout', settings.maxRunSeconds ? `${settings.maxRunSeconds}s` : 'global default'], ['Rate-limit resume', settings.resumeOnRateLimit ? 'on' : 'off'], ['Human review gate', settings.reviewRequired ? 'on' : 'off']]; for (const [label, value] of entries) { const item = document.createElement('li'); item.textContent = `${label}: ${value}`; list.append(item); } details.append(list); host.append(details); }
     const names = new Map(state.teamPlanAgents.map(agent => [agent.id, agent.name]));
     state.teamPlan.tasks.forEach((task, index) => {
       const card = document.createElement('article'); card.className = 'team-plan-card'; card.dataset.stage = '0'; card.dataset.sourceIndex = String(task.sourceIndex ?? index);
@@ -1241,6 +1332,21 @@
   }
   function taskWorkBusy() {
     return !!(state.queueActive || state.activeTaskId || state.launchingTaskId || (state.activeTaskIds || []).length);
+  }
+  function taskRunBlockedReason(task) {
+    const byId = new Map((state.tasks || []).map((item) => [item.id, item]));
+    for (const id of task.dependsOn || []) {
+      const prerequisite = byId.get(id);
+      if (!prerequisite) return 'Refresh the board: a prerequisite task is missing.';
+      if (prerequisite.status !== 'completed') return `Waiting for “${prerequisite.title}” to complete; current state is ${prerequisite.status}.`;
+    }
+    if ((state.queueInputSchemaBlockedIds || []).includes(task.id)) return 'Completed prerequisite outputs do not satisfy this task’s input schema.';
+    return '';
+  }
+  function taskRunButton(label, task) {
+    const blocked = taskRunBlockedReason(task), action = button(label, 'runTask', task.id, taskWorkBusy() || !!blocked);
+    if (blocked) { action.title = blocked; action.setAttribute('aria-description', blocked); }
+    return action;
   }
   function taskNavigationBusy(taskOrWorkspaceRoot) {
     const workspaceRoot = typeof taskOrWorkspaceRoot === 'string' ? taskOrWorkspaceRoot : taskOrWorkspaceRoot?.workspaceRoot;
@@ -1807,13 +1913,14 @@
       const assignedAgents = new Set(allTasks.map(taskAgentKey));
       lanes = [...agentOptions].filter(([id]) => assignedAgents.has(id)).map(([id, title]) => ({ key: `agent:${id}`, title, matches: (task) => taskAgentKey(task) === id }));
     }
+    lanes.push({ key: 'lost', title: 'Lost tasks', matches: (task) => !tasks.includes(task) || (kanbanGroupBy === 'status' && !['draft', 'queued', 'scheduled', 'running', 'paused', 'review', 'completed', 'failed', 'cancelled', 'interrupted'].includes(task.status)) });
     if (kanbanAgentFilter && !agentOptions.has(kanbanAgentFilter)) agentOptions.set(kanbanAgentFilter, `Unavailable · ${kanbanAgentFilter}`);
     agentSelect.replaceChildren(new Option('Any agent', ''), ...[...agentOptions].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => new Option(name, id)));
     agentSelect.value = kanbanAgentFilter;
     $('kanban-priority-filter').value = kanbanPriorityFilter;
     $('kanban-due-filter').value = kanbanDueFilter;
     $('kanban-group-by').value = kanbanGroupBy;
-    if (taskView === 'kanban') syncTaskView();
+    if (taskView === 'kanban') syncTaskView(); else renderTaskQueue();
     const labelSelect = $('kanban-label-filter');
     const matchingLabel = kanbanLabelFilter && labels.find((label) => label.toLowerCase() === kanbanLabelFilter.toLowerCase());
     if (kanbanLabelFilter && !matchingLabel) {
@@ -1826,6 +1933,7 @@
     syncSavedKanbanViews();
     const taskById = new Map(state.tasks.map((task) => [task.id, task]));
     const tasks = allTasks.filter((task) => matchesKanbanFilter(task, filter) && (kanbanPriorityFilter === 'all' || (task.priority || 'normal') === kanbanPriorityFilter) && matchesDueFilter(task, kanbanDueFilter) && (!kanbanLabelFilter || (task.labels || []).some((label) => label.toLowerCase() === kanbanLabelFilter.toLowerCase())) && (!kanbanAgentFilter || taskAgentKey(task) === kanbanAgentFilter) && (!kanbanRoleFilter || taskDelegationRoles(task).some((role) => role.id === kanbanRoleFilter)) && (!query || kanbanSearchText(task, taskById).includes(query)));
+    const lostTasks = allTasks.filter((task) => !tasks.includes(task) || (kanbanGroupBy === 'status' && !['draft', 'queued', 'scheduled', 'running', 'paused', 'review', 'completed', 'failed', 'cancelled', 'interrupted'].includes(task.status)));
     const resultCount = $('kanban-result-count');
     const activeFilterCount = [!!query, filter !== 'all', kanbanPriorityFilter !== 'all', kanbanDueFilter !== 'all', !!kanbanLabelFilter, !!kanbanAgentFilter, !!kanbanRoleFilter].filter(Boolean).length;
     const filtersActive = activeFilterCount > 0 || kanbanGroupBy === 'agent' || !!kanbanActiveView;
@@ -1837,7 +1945,7 @@
       advancedSummary.title = activeSavedView ? `Saved view “${activeSavedView.name}” is active. Open to change grouping, filters or views.` : 'Priority, due date, agent, label, grouping and saved-view controls.';
       advancedSummary.setAttribute('aria-label', `More filters and saved views. ${activeLabel}.`);
     }
-    if (resultCount) { resultCount.textContent = filtersActive ? `${tasks.length} shown · ${allTasks.length} total` : `${allTasks.length} tasks`; resultCount.setAttribute('aria-label', filtersActive ? `${tasks.length} tasks shown out of ${allTasks.length} after filters` : `${allTasks.length} tasks on this board`); }
+    if (resultCount) { resultCount.textContent = filtersActive || lostTasks.length ? `${tasks.length} match filters · ${allTasks.length} total · ${lostTasks.length} in Lost tasks` : `${allTasks.length} tasks`; resultCount.setAttribute('aria-label', filtersActive || lostTasks.length ? `${tasks.length} tasks match filters, ${lostTasks.length} are in Lost tasks, ${allTasks.length} tasks total` : `${allTasks.length} tasks on this board`); }
     const toolbar = document.querySelector('.kanban-toolbar');
     let activeFilterSummary = document.getElementById('kanban-active-filters');
     if (!activeFilterSummary) {
@@ -1872,9 +1980,9 @@
       grouping.onclick = () => { kanbanGroupBy = 'status'; kanbanActiveView = ''; $('kanban-group-by').value = 'status'; saveKanbanView(); renderKanban(); $('kanban-group-by').focus(); };
       activeFilterSummary.append(grouping);
     }
-    if (toolbar) { toolbar.dataset.filtered = String(filtersActive); toolbar.setAttribute('aria-label', filtersActive ? `Task filters active: ${tasks.length} of ${allTasks.length} tasks shown` : 'Find and filter tasks'); }
+    if (toolbar) { toolbar.dataset.filtered = String(filtersActive); toolbar.setAttribute('aria-label', filtersActive ? `Task filters active: ${tasks.length} match, ${lostTasks.length} in Lost tasks, ${allTasks.length} total` : 'Find and filter tasks'); }
     $('kanban-reset').hidden = !filtersActive;
-    if (!tasks.length) {
+    if (!tasks.length && !allTasks.length) {
       const empty = document.createElement('section'); empty.className = 'kanban-board-empty'; empty.setAttribute('role', 'status');
       const title = document.createElement('strong');
       const message = document.createElement('p');
@@ -1898,6 +2006,7 @@
       const column = document.createElement('section');
       const collapsed = kanbanCollapsedLanes.includes(lane.key);
       column.className = `kanban-column${collapsed ? ' is-collapsed' : ''}`;
+      column.dataset.laneKey = lane.key;
       column.setAttribute('role', 'group');
       column.setAttribute('aria-label', `${lane.title} lane`);
       const laneGuidance = kanbanGroupBy === 'agent'
@@ -1909,6 +2018,7 @@
           review: 'Completed agent results waiting for your review decision.',
           done: 'Agent run completed. Check the worktree integration state separately.',
           attention: 'Failed, cancelled or interrupted tasks that need inspection. Questions and handoffs may need attention in other lanes.',
+          lost: 'Tasks hidden by the current filters, plus tasks with an unrecognized lifecycle state. Clear filters to return hidden tasks to their normal lanes.',
         })[lane.key] || 'Tasks grouped by saved task state.';
       column.setAttribute('aria-description', laneGuidance);
       column.title = laneGuidance;
@@ -1925,8 +2035,11 @@
         [...host.querySelectorAll('.kanban-lane-toggle')].find((item) => item.dataset.laneKey === lane.key)?.focus();
       };
       const count = document.createElement('span'); count.className = 'badge';
-      const entries = tasks.filter((task) => lane.matches ? lane.matches(task) : lane.statuses.includes(task.status)).sort((a, b) => ({ urgent: 0, high: 1, normal: 2, low: 3 }[a.priority] ?? 2) - ({ urgent: 0, high: 1, normal: 2, low: 3 }[b.priority] ?? 2) || (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') || b.updatedAt - a.updatedAt);
-      const total = allTasks.filter((task) => lane.matches ? lane.matches(task) : lane.statuses.includes(task.status)).length;
+      const laneTasks = lane.key === 'lost' ? allTasks.filter(lane.matches) : tasks.filter((task) => lane.matches ? lane.matches(task) : lane.statuses.includes(task.status));
+      const laneOrder = kanbanTaskOrderByWorkspace[state.workspaceRoot || '']?.[lane.key] || [];
+      const orderRank = new Map(laneOrder.map((id, index) => [id, index]));
+      const entries = laneTasks.sort((a, b) => (orderRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderRank.get(b.id) ?? Number.MAX_SAFE_INTEGER) || ({ urgent: 0, high: 1, normal: 2, low: 3 }[a.priority] ?? 2) - ({ urgent: 0, high: 1, normal: 2, low: 3 }[b.priority] ?? 2) || (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') || b.updatedAt - a.updatedAt);
+      const total = lane.key === 'lost' ? allTasks.filter(lane.matches).length : allTasks.filter((task) => lane.matches ? lane.matches(task) : lane.statuses.includes(task.status)).length;
       count.textContent = filtersActive ? `${entries.length}/${total}` : String(total);
       count.setAttribute('aria-label', filtersActive ? `${entries.length} shown of ${total} total` : `${total} tasks`);
       heading.append(title);
@@ -1944,6 +2057,15 @@
       if (!entries.length) { const empty = document.createElement('p'); empty.className = 'kanban-empty'; empty.textContent = 'No tasks'; column.append(empty); }
       for (const task of entries) {
         const card = document.createElement('article'); card.className = 'kanban-task'; card.dataset.taskId = task.id; card.dataset.status = task.status;
+        card.draggable = false;
+        card.title = '';
+        card.addEventListener('dragstart', (event) => {
+          if (event.target !== name) { event.preventDefault(); return; }
+          draggingKanbanTaskId = task.id;
+          event.dataTransfer?.setData('text/plain', task.id);
+          if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+          card.classList.add('is-dragging');
+        });
         card.tabIndex = host.querySelector('.kanban-task') ? -1 : 0;
         card.setAttribute('role', 'group');
         card.setAttribute('aria-labelledby', `kanban-task-title-${task.id}`);
@@ -1978,7 +2100,11 @@
           }
         });
         const cardHead = document.createElement('div'); cardHead.className = 'kanban-task-head';
+        const compact = kanbanCollapsedTasks.has(task.id); if (compact) card.classList.add('is-compact');
         const name = document.createElement('strong'); name.id = `kanban-task-title-${task.id}`; name.textContent = task.title;
+        name.draggable = !state.queueActive;
+        name.title = state.queueActive ? '' : 'Drag the task title to reorder within this lane';
+        name.addEventListener('dragend', () => { draggingKanbanTaskId = ''; card.classList.remove('is-dragging'); for (const laneNode of host.querySelectorAll('.kanban-column')) laneNode.classList.remove('is-drop-target'); });
         const status = document.createElement('span'); status.className = 'badge kanban-task-status'; status.dataset.status = task.status;
         status.textContent = task.status === 'paused' && task.pendingQuestion ? 'Waiting on you' : ({ draft: 'Draft', queued: 'Queued', scheduled: 'Scheduled', running: 'Running', paused: 'Paused', review: 'Ready for review', completed: 'Run complete', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' })[task.status] || task.status;
         status.title = task.status === 'completed' ? 'Agent run completed; check the integration note below.' : task.status === 'paused' && task.pendingQuestion ? 'The agent is waiting for your answer.' : `Task state: ${task.status}`;
@@ -2035,7 +2161,14 @@
         }
         if (pendingHandoffs.length) { const handoffBadge = document.createElement('span'); handoffBadge.className = 'kanban-handoff-badge'; handoffBadge.textContent = `${pendingHandoffs.length} handoff${pendingHandoffs.length === 1 ? '' : 's'}`; statePills.append(handoffBadge); }
         if (pendingStatusRequests.length) { const statusBadge = document.createElement('span'); statusBadge.className = 'kanban-handoff-badge'; statusBadge.textContent = `${pendingStatusRequests.length} status request${pendingStatusRequests.length === 1 ? '' : 's'}`; statePills.append(statusBadge); }
-        cardHead.append(name, statePills); card.append(cardHead);
+        const cardControls = document.createElement('div'); cardControls.className = 'kanban-task-head-controls';
+        const editConfig = document.createElement('button'); editConfig.type = 'button'; editConfig.className = 'kanban-task-config task-icon-button'; editConfig.textContent = '✎'; editConfig.title = `Edit task configuration for ${task.title}`; editConfig.setAttribute('aria-label', `Edit task configuration for ${task.title}`); editConfig.onclick = () => post('editTask', { id: task.id });
+        const hasDependents = state.tasks.some((item) => item.dependsOn?.includes(task.id));
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'kanban-task-delete task-icon-button danger'; remove.textContent = '×'; remove.title = hasDependents ? 'Remove this task as a prerequisite from dependent tasks before deleting it.' : `Delete ${task.title}`; remove.setAttribute('aria-label', `Delete ${task.title}`); remove.disabled = task.status === 'running' || state.queueActive || hasDependents; remove.onclick = () => { if (!remove.disabled && confirm(`Delete “${task.title}” from this task board?`)) post('deleteTask', { id: task.id }); };
+        const compactToggle = document.createElement('button'); compactToggle.type = 'button'; compactToggle.className = 'kanban-task-compact-toggle'; compactToggle.textContent = compact ? 'Expand' : 'Compact'; compactToggle.setAttribute('aria-expanded', String(!compact)); compactToggle.setAttribute('aria-label', `${compact ? 'Expand' : 'Collapse'} task ${task.title}`);
+        compactToggle.onclick = () => { if (kanbanCollapsedTasks.has(task.id)) kanbanCollapsedTasks.delete(task.id); else kanbanCollapsedTasks.add(task.id); saveKanbanView(); renderKanban(); };
+        cardControls.append(editConfig, remove, compactToggle); cardHead.append(name, statePills, cardControls); card.append(cardHead);
+        const compactText = document.createElement('p'); compactText.className = 'kanban-compact-text'; compactText.textContent = `${(task.goal || 'No outcome provided').replace(/\s+/gu, ' ').trim().slice(0, 96)}${(task.goal || '').length > 96 ? '…' : ''}`;
         const owner = document.createElement('div'); owner.className = 'kanban-task-owner';
         const ownerFilter = document.createElement('button'); ownerFilter.type = 'button'; ownerFilter.className = 'kanban-owner-filter';
         const ownerLabel = task.executor === 'cli' ? taskAgentName(task) : task.agentId ? `Agent · ${taskAgentName(task)}` : taskAgentName(task);
@@ -2055,7 +2188,7 @@
           owner.append(reviewer);
         }
         owner.setAttribute('aria-label', `Task party: ${ownerLabel}${delegatedParties ? ', delegated agents' : ''}${awaitingHumanReview ? ', awaiting your review' : hasUpcomingReviewGate ? ', human review gate' : ''}`);
-        card.append(owner);
+        card.append(owner, compactText);
         if (task.labels?.length) {
           const labels = document.createElement('div'); labels.className = 'kanban-labels';
           for (const value of task.labels) { const label = document.createElement('span'); label.className = 'kanban-label'; label.textContent = value; labels.append(label); }
@@ -2246,6 +2379,13 @@
         if (open.disabled) { open.title = activeWorkWaitLabel(); open.setAttribute('aria-description', open.title); }
         open.onclick = () => post('editTask', { id: task.id });
         actions.append(open);
+        if (lane.key === 'lost' && lostTasks.includes(task)) {
+          const reactivate = document.createElement('button'); reactivate.type = 'button'; reactivate.className = 'primary'; reactivate.textContent = 'Reactivate';
+          reactivate.setAttribute('aria-label', `Reactivate ${task.title}`);
+          reactivate.title = 'Clear the active Kanban filters and return this task to its normal lifecycle lane. Its saved task status will not change.';
+          reactivate.onclick = () => { clearKanbanNarrowing(); saveKanbanView(); renderKanban(); focusCreatedTask(task.id); };
+          actions.append(reactivate);
+        }
         if (task.worktree?.status === 'ready') {
           const reviewDiff = document.createElement('button'); reviewDiff.type = 'button'; reviewDiff.textContent = 'Review diff';
           reviewDiff.setAttribute('aria-label', `Review worktree diff for ${task.title}`);
@@ -2261,7 +2401,13 @@
           button.setAttribute('aria-label', `${label} · ${task.title}`); button.disabled = disabled;
           if (disabled) { button.title = title ? `${activeWorkWaitLabel()} ${title}` : activeWorkWaitLabel(); button.setAttribute('aria-description', button.title); }
           else if (title) { button.title = title; button.setAttribute('aria-description', title); }
-          button.onclick = () => post(command, { id: task.id }); actions.append(button);
+          button.onclick = () => {
+            if (command === 'suggestTaskResolution') {
+              button.disabled = true; button.textContent = 'Asking AI…';
+              statusText(`Asking the configured model for a recovery suggestion for “${task.title}”…`);
+            }
+            post(command, { id: task.id });
+          }; actions.append(button);
         };
         const collaborate = document.createElement('details'); collaborate.className = 'kanban-card-collaborate';
         const collaborateSummary = document.createElement('summary'); collaborateSummary.textContent = 'Collaborate'; collaborate.append(collaborateSummary);
@@ -2295,8 +2441,8 @@
         if (task.status === 'draft') addAction('Queue', 'queueTask', { title: 'Add to the queue. The task runs only after you start the queue and approve its run.' });
         else if (task.status === 'queued') addAction('Run', 'runTask', { title: 'Start this task after the normal run approval.' });
         else if (task.status === 'paused' && task.pendingQuestion) addAction('Answer', 'answerTask', { title: 'Answer the agent question and resume after the normal run approval.' });
-        else if (['paused', 'failed'].includes(task.status) && task.executor === 'builtin' && task.sessionId) addAction('Resume', 'runTask', { title: 'Continue the saved session after the normal run approval.' });
-        else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) addAction('Resume', 'runTask', { title: 'Resume the saved session after the normal run approval.' });
+        else if (['paused', 'failed'].includes(task.status) && task.executor === 'builtin' && task.sessionId) { addAction('Resume', 'runTask', { title: 'Continue the saved session after the normal run approval.' }); addAction('Ask AI to suggest a resolution', 'suggestTaskResolution', { title: 'Draft a recovery follow-up for review; the task resumes only after you accept it and approve the run.' }); addAction('Just define done', 'completeTaskManually', { title: 'Enter a completion note and mark this task done manually. Dependent tasks may become eligible.' }); }
+        else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) { addAction('Resume', 'runTask', { title: 'Resume the saved session after the normal run approval.' }); addAction('Ask AI to suggest a resolution', 'suggestTaskResolution', { title: 'Draft a recovery follow-up for review; the task resumes only after you accept it and approve the run.' }); addAction('Just define done', 'completeTaskManually', { title: 'Enter a completion note and mark this task done manually. Dependent tasks may become eligible.' }); }
         else if (task.status === 'interrupted' || task.status === 'failed') addAction('Queue fresh retry', 'queueTask', { title: 'Review the task and add a fresh run to the queue. It will start only when you run the queue and approve the task.' });
         else if (task.status === 'review') {
           addAction('Approve result', 'approveTaskResult', { title: resultApprovalDescription(task) });
@@ -2304,6 +2450,31 @@
         }
         card.append(actions); column.append(card);
       }
+      column.addEventListener('dragover', (event) => {
+        const draggedId = draggingKanbanTaskId || event.dataTransfer?.getData('text/plain');
+        const source = draggedId && host.querySelector(`.kanban-task[data-task-id="${CSS.escape(draggedId)}"]`)?.closest('.kanban-column');
+        if (!draggedId || source !== column || state.queueActive) { column.classList.remove('is-drop-target'); return; }
+        event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'; column.classList.add('is-drop-target');
+      });
+      column.addEventListener('dragleave', (event) => { if (!column.contains(event.relatedTarget)) column.classList.remove('is-drop-target'); });
+      column.addEventListener('drop', (event) => {
+        const draggedId = draggingKanbanTaskId || event.dataTransfer?.getData('text/plain');
+        const dragged = draggedId && [...column.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === draggedId);
+        const source = draggedId && host.querySelector(`.kanban-task[data-task-id="${CSS.escape(draggedId)}"]`)?.closest('.kanban-column');
+        if (!draggedId || !dragged || source !== column || state.queueActive) return;
+        event.preventDefault(); column.classList.remove('is-drop-target');
+        const target = event.target.closest?.('.kanban-task');
+        if (target && target !== dragged) {
+          const rect = target.getBoundingClientRect();
+          if (event.clientY < rect.top + rect.height / 2) column.insertBefore(dragged, target);
+          else column.insertBefore(dragged, target.nextSibling);
+        } else column.append(dragged);
+        const root = state.workspaceRoot || '';
+        kanbanTaskOrderByWorkspace[root] ||= {};
+        kanbanTaskOrderByWorkspace[root][lane.key] = [...column.querySelectorAll('.kanban-task')].map((item) => item.dataset.taskId);
+        for (const oldRoot of Object.keys(kanbanTaskOrderByWorkspace).slice(0, Math.max(0, Object.keys(kanbanTaskOrderByWorkspace).length - 20))) delete kanbanTaskOrderByWorkspace[oldRoot];
+        saveKanbanView(); renderKanban();
+      });
       host.append(column);
     }
   }
@@ -2311,7 +2482,6 @@
     const host = $('task-graph'); host.replaceChildren();
     state.graphResizeObserver?.disconnect(); state.graphResizeObserver = null;
     state.graphNodes = new Map();
-    const minimap = $('graph-minimap'); minimap.replaceChildren(); minimap.hidden = !tasks.length;
     if (!tasks.length) { host.hidden = true; state.graphPositions = {}; updateGraphControls(); return; }
     host.hidden = false;
     let connectingFrom = '', drag = null, dragFrame = 0, marquee = null, suppressClick = '';
@@ -2332,7 +2502,6 @@
     const svg = document.createElementNS(svgNS, 'svg');
     const sizeCanvas = () => { svg.setAttribute('viewBox', `0 0 ${width} ${height}`); svg.setAttribute('width', String(Math.round(width * zoom))); svg.setAttribute('height', String(Math.round(height * zoom))); };
     sizeCanvas(); svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', 'Task dependency flow editor');
-    minimap.setAttribute('viewBox', `0 0 ${width} ${height}`); minimap.setAttribute('width', '180'); minimap.setAttribute('height', '110'); minimap.setAttribute('preserveAspectRatio', 'none');
     const connect = (sourceId, targetId) => {
       if (!sourceId || !targetId || sourceId === targetId) { statusText('Choose two different tasks for a dependency.', true); return; }
       const target = state.tasks.find((item) => item.id === targetId);
@@ -2360,28 +2529,11 @@
       const target = input?.closest?.('.task-node')?.dataset.taskId;
       if (target) finishConnection(target);
     }, true);
-    const edges = [], edgesByTask = new Map(), miniNodes = new Map(), nodeGroups = new Map();
+    const edges = [], edgesByTask = new Map(), nodeGroups = new Map();
     const addIncidentEdge = (id, edge) => { if (!edgesByTask.has(id)) edgesByTask.set(id, new Set()); edgesByTask.get(id).add(edge); };
-    const updateMinimapViewport = () => {
-      const viewport = minimap.querySelector('.graph-minimap-viewport'); if (!viewport) return;
-      const viewWidth = Math.min(width, host.clientWidth / zoom), viewHeight = Math.min(height, host.clientHeight / zoom);
-      viewport.setAttribute('x', String(Math.max(0, Math.min(width - viewWidth, host.scrollLeft / zoom))));
-      viewport.setAttribute('y', String(Math.max(0, Math.min(height - viewHeight, host.scrollTop / zoom))));
-      viewport.setAttribute('width', String(viewWidth)); viewport.setAttribute('height', String(viewHeight));
-    };
-    const syncMinimap = (changedIds = null) => {
-      minimap.setAttribute('viewBox', `0 0 ${width} ${height}`);
-      const changed = changedIds ? new Set(changedIds) : null;
-      const nodeIds = changed || miniNodes.keys();
-      for (const id of nodeIds) { const rect = miniNodes.get(id), point = positions.get(id); if (rect && point) { rect.setAttribute('x', String(point.x)); rect.setAttribute('y', String(point.y)); } }
-      const affectedEdges = changed ? new Set([...changed].flatMap((id) => [...(edgesByTask.get(id) || [])])) : edges;
-      for (const edge of affectedEdges) { const a = positions.get(edge.from), b = positions.get(edge.to); edge.line.setAttribute('x1', String(a.x + 190)); edge.line.setAttribute('y1', String(a.y + 32)); edge.line.setAttribute('x2', String(b.x)); edge.line.setAttribute('y2', String(b.y + 32)); }
-      updateMinimapViewport();
-    };
     const syncEdges = (changedIds = null) => {
       const affectedEdges = changedIds ? new Set([...new Set(changedIds)].flatMap((id) => [...(edgesByTask.get(id) || [])])) : edges;
       for (const edge of affectedEdges) { const a = positions.get(edge.from), b = positions.get(edge.to); edge.path.setAttribute('d', `M ${a.x + 190} ${a.y + 32} C ${a.x + 225} ${a.y + 32}, ${b.x - 25} ${b.y + 32}, ${b.x} ${b.y + 32}`); }
-      syncMinimap(changedIds);
     };
     const flushDragFrame = () => {
       dragFrame = 0; if (!drag) return;
@@ -2397,15 +2549,13 @@
       path.onclick = (event) => { event.stopPropagation(); disconnect(from.id, to.id); };
       path.onpointerdown = (event) => event.stopPropagation();
       path.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ' || event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); disconnect(from.id, to.id); } };
-      const miniLine = document.createElementNS(svgNS, 'line'); miniLine.setAttribute('class', 'graph-minimap-edge'); minimap.append(miniLine);
-      const edge = { from: from.id, to: to.id, path, line: miniLine };
+      const edge = { from: from.id, to: to.id, path };
       edges.push(edge); addIncidentEdge(from.id, edge); addIncidentEdge(to.id, edge); svg.append(path);
     }
     const defs = document.createElementNS(svgNS, 'defs'), marker = document.createElementNS(svgNS, 'marker'), arrow = document.createElementNS(svgNS, 'path'); marker.id = 'task-arrow'; marker.setAttribute('markerWidth', '8'); marker.setAttribute('markerHeight', '8'); marker.setAttribute('refX', '7'); marker.setAttribute('refY', '4'); marker.setAttribute('orient', 'auto'); marker.setAttribute('markerUnits', 'strokeWidth'); arrow.setAttribute('d', 'M0,0 L8,4 L0,8 z'); arrow.setAttribute('class', 'task-arrow'); marker.append(arrow); defs.append(marker); svg.prepend(defs);
     for (const task of tasks) {
-      const group = document.createElementNS(svgNS, 'g'); group.setAttribute('class', 'task-node'); group.dataset.taskId = task.id;
+      const group = document.createElementNS(svgNS, 'g'); group.setAttribute('class', 'task-node'); group.dataset.taskId = task.id; group.dataset.status = task.status || 'draft';
       nodeGroups.set(task.id, group);
-      const miniNode = document.createElementNS(svgNS, 'rect'); miniNode.setAttribute('class', 'graph-minimap-node'); miniNode.setAttribute('width', '190'); miniNode.setAttribute('height', '96'); miniNode.dataset.taskId = task.id; minimap.append(miniNode); miniNodes.set(task.id, miniNode);
       const rect = document.createElementNS(svgNS, 'rect'); rect.setAttribute('width', '190'); rect.setAttribute('height', '96'); rect.setAttribute('rx', '8');
       const title = document.createElementNS(svgNS, 'text'); title.setAttribute('x', '12'); title.setAttribute('y', '25'); title.textContent = task.title.slice(0, 24);
       const meta = document.createElementNS(svgNS, 'text'); meta.setAttribute('x', '12'); meta.setAttribute('y', '46'); meta.textContent = `${task.status} · ${task.priority || 'normal'} priority · ${task.mode || 'build'} · ${task.agentId || task.providerId}${task.modelId ? ' · ' + task.modelId : ''}`;
@@ -2422,7 +2572,10 @@ ${task.status} · ${task.mode || 'build'} · agent ${task.agentId || 'workspace 
 Model ${providerLabel} (${providerId})${task.modelId ? ' · ' + task.modelId : ''} · workspace skills ${(task.skillNames || []).join(', ') || 'none'} · pinned codeiX skills ${(task.sharedSkillRefs || []).map(skill => skill.name).join(', ') || 'none'} · tools ${task.toolNames == null ? 'all host-available' : task.toolNames.join(', ') || 'none'}
 ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permissions.join(' · ')}${task.multiAgent ? ` · multi-agent enabled${roleSummary}` : ''}${task.executor === 'builtin' ? ` · rate-limit resume ${task.resumeOnRateLimit === false ? 'off' : 'on'}` : ''}${task.verificationCommands?.length ? ` · ${task.verificationCommands.length} verification checks` : ''}${task.reviewRequired ? ' · human review required before dependents run' : ''}${task.autoRestartOnHostRestart ? ' · detached CLI may restart once after both old processes exit and its worktree is clean' : ''}`;
       group.setAttribute('aria-label', details.textContent.replace(/\n/g, '. ') + '. Activate to edit task.');
-      group.append(details, rect, title, meta, config, runtime);
+      const edit = document.createElementNS(svgNS, 'text'); edit.setAttribute('x', '178'); edit.setAttribute('y', '94'); edit.setAttribute('class', 'task-node-edit'); edit.setAttribute('role', 'button'); edit.setAttribute('tabindex', '0'); edit.setAttribute('text-anchor', 'end'); edit.textContent = 'Edit'; edit.setAttribute('aria-label', `Edit ${task.title}`);
+      edit.onclick = (event) => { event.stopPropagation(); const current = state.tasks.find((item) => item.id === task.id) || task; clearGraphDraft(); clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedTaskIds = [task.id]; state.selectedId = task.id; setForm(current); renderSkills(current.skillNames); showTaskConfiguration(); };
+      edit.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); edit.onclick(event); } };
+      group.append(details, rect, title, meta, config, runtime, edit);
       state.graphNodes.set(task.id, { group, title, meta, details, config, runtime });
       const input = document.createElementNS(svgNS, 'circle'); input.setAttribute('class', 'task-port task-port-input'); input.setAttribute('cx', '0'); input.setAttribute('cy', '32'); input.setAttribute('r', '7'); input.setAttribute('tabindex', '0'); input.setAttribute('role', 'button'); input.setAttribute('aria-label', `Prerequisite input for ${task.title}. Press Enter after selecting an output task.`); input.onpointerdown = (event) => event.stopPropagation(); input.onpointerup = (event) => { event.stopPropagation(); finishConnection(task.id); }; input.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); finishConnection(task.id); } };
       const mayConnect = () => { const current = state.tasks.find((item) => item.id === task.id); return !!current && current.status !== 'running' && !state.queueActive; };
@@ -2448,16 +2601,11 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         if (ended.moved) { const updates = ended.ids.map((id) => { const position = positions.get(id); const item = byId.get(id); item.position = position; return { id, position }; }); suppressClick = task.id; post('saveTaskPositions', { positions: updates }); statusText(updates.length === 1 ? `Moved “${task.title}” on the flow canvas.` : `Moved ${updates.length} selected tasks.`); }
       };
       group.onpointercancel = (event) => { if (!drag || drag.id !== task.id || drag.pointerId !== event.pointerId) return; if (dragFrame) cancelAnimationFrame(dragFrame); dragFrame = 0; const changedIds = [...drag.origins.keys()]; for (const [id, point] of drag.origins) { positions.set(id, point); nodeGroups.get(id)?.setAttribute('transform', `translate(${point.x},${point.y})`); } drag = null; syncEdges(changedIds); };
-      group.onclick = (event) => { if (event.target === input || event.target === output) return; if (suppressClick === task.id) { suppressClick = ''; return; } if (event.shiftKey || event.ctrlKey || event.metaKey) { clearGraphDraft(); clearEditorDraft(); const selected = new Set(state.selectedTaskIds || []); if (selected.has(task.id)) selected.delete(task.id); else selected.add(task.id); state.selectedTaskIds = [...selected]; renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); return; } const current = state.tasks.find((item) => item.id === task.id) || task; clearGraphDraft(); clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedTaskIds = [task.id]; state.selectedId = task.id; setForm(current); renderSkills(current.skillNames); renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); };
+      group.onclick = (event) => { if (event.target === input || event.target === output) return; if (suppressClick === task.id) { suppressClick = ''; return; } if (event.shiftKey || event.ctrlKey || event.metaKey) { clearGraphDraft(); clearEditorDraft(); const selected = new Set(state.selectedTaskIds || []); if (selected.has(task.id)) selected.delete(task.id); else selected.add(task.id); state.selectedTaskIds = [...selected]; renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); return; } const current = state.tasks.find((item) => item.id === task.id) || task; clearGraphDraft(); clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedTaskIds = [task.id]; state.selectedId = task.id; setForm(current); renderSkills(current.skillNames); showTaskConfiguration(); renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); };
       group.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); group.onclick(event); } };
       svg.append(group);
     }
     syncEdges();
-    const miniViewport = document.createElementNS(svgNS, 'rect'); miniViewport.setAttribute('class', 'graph-minimap-viewport'); minimap.append(miniViewport); updateMinimapViewport();
-    minimap.onclick = (event) => { const box = minimap.getBoundingClientRect(); if (!box.width || !box.height) return; const x = (event.clientX - box.left) / box.width * width, y = (event.clientY - box.top) / box.height * height; host.scrollLeft = Math.max(0, Math.min(host.scrollWidth - host.clientWidth, x * zoom - host.clientWidth / 2)); host.scrollTop = Math.max(0, Math.min(host.scrollHeight - host.clientHeight, y * zoom - host.clientHeight / 2)); };
-    minimap.onkeydown = (event) => { const stepX = Math.max(40, host.clientWidth * 0.6), stepY = Math.max(40, host.clientHeight * 0.6); if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); host.scrollLeft += event.key === 'ArrowLeft' ? -stepX : event.key === 'ArrowRight' ? stepX : 0; host.scrollTop += event.key === 'ArrowUp' ? -stepY : event.key === 'ArrowDown' ? stepY : 0; } };
-    host.onscroll = updateMinimapViewport;
-    if (typeof ResizeObserver === 'function') { state.graphResizeObserver = new ResizeObserver(updateMinimapViewport); state.graphResizeObserver.observe(host); }
     const canvasPoint = (event) => { const box = svg.getBoundingClientRect(); return { x: Math.max(0, Math.min(width, (event.clientX - box.left) * width / Math.max(1, box.width))), y: Math.max(0, Math.min(height, (event.clientY - box.top) * height / Math.max(1, box.height))) }; };
     svg.onpointerdown = (event) => {
       if (event.target !== svg || event.button !== 0) return;
@@ -2562,6 +2710,8 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     $('graph-apply-skills').textContent = `Apply skills to ${selectionLabel}`;
     $('graph-apply-tools').textContent = `Apply tool allowlist to ${selectionLabel}`;
     const label = $('graph-selection-count'); if (label) label.textContent = `${count} selected`;
+    const openGraphConfig = $('graph-config-open'); if (openGraphConfig) { openGraphConfig.disabled = !editableSelection || busy; openGraphConfig.textContent = count ? `Configure ${count} selected` : 'Configure selected'; openGraphConfig.title = busy ? activeWorkWaitLabel() : editableSelection ? `Open task configuration for ${count} selected task${count === 1 ? '' : 's'}.` : 'Select one or more non-running tasks to configure.'; }
+    const graphConfigTitle = $('graph-config-title'); if (graphConfigTitle) graphConfigTitle.textContent = count ? `Configure ${count} selected task${count === 1 ? '' : 's'}` : 'Configure selected tasks';
     const queueSelected = $('graph-queue-selected');
     if (queueSelected) {
       const draftsOnly = count > 0 && selected.every((task) => task.status === 'draft');
@@ -2611,6 +2761,38 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     state.graphZoom = Math.max(0.6, Math.min(1.8, Math.round(((state.graphZoom || 1) + delta) * 10) / 10));
     renderTaskGraph(state.tasks.filter((task) => !task.archived));
   }
+  function renderWorkspaceInfo() {
+    const host = $('workspace-info-summary'); if (!host) return; host.replaceChildren();
+    const projects = state.workspaces || [], tasks = state.fleet || [];
+    if (!projects.length) { host.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No open projects.' })); return; }
+    for (const project of projects) {
+      const related = tasks.filter((task) => task.workspaceRoot === project.root);
+      const card = document.createElement('article'); card.className = 'workspace-info-card';
+      const title = document.createElement('h3'); title.textContent = project.name || project.root;
+      const path = document.createElement('code'); path.textContent = project.root || '';
+      const status = document.createElement('p'); status.className = 'hint';
+      const counts = new Map(); for (const task of related) counts.set(task.status, (counts.get(task.status) || 0) + 1);
+      status.textContent = `Tasks ${related.length} · ${[...counts].map(([key, count]) => `${key} ${count}`).join(' · ') || 'no tasks'}`;
+      const queue = document.createElement('p'); queue.className = 'hint'; queue.textContent = `Queue: ${related.filter((task) => task.status === 'queued').length} queued · ${related.filter((task) => task.status === 'running').length} running · ${related.filter((task) => task.status === 'review').length} awaiting review`;
+      const worktrees = related.filter((task) => task.worktreeIntegration);
+      const tree = document.createElement('p'); tree.className = 'hint'; tree.textContent = `Worktrees: ${worktrees.length ? worktrees.map((task) => `${task.title} — ${task.worktreeIntegration.status}`).join(' · ') : 'none prepared'}`;
+      const flow = document.createElement('p'); flow.className = 'hint workspace-queue-flow'; flow.textContent = 'Queue flow: Draft → Ready → Running → Review → Done';
+      card.append(title, path, status, queue, tree, flow); host.append(card);
+    }
+  }
+  function renderWorkspaceProjects() {
+    const projects = state.workspaces || []; projectList.replaceChildren(); addWorkspaceProject.disabled = !!state.workspaceSwitchBusy;
+    if (!projects.length) { projectList.append(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No project folders are open. Add a folder to this workspace to create or manage its task board.' })); return; }
+    projects.forEach((project, index) => {
+      const card = document.createElement('article'); card.className = 'workspace-project-card';
+      const heading = document.createElement('h3'); heading.textContent = `${index === 0 ? '<default> · ' : ''}${project.name || project.root}`;
+      const location = document.createElement('code'); location.textContent = project.root || '';
+      const actions = document.createElement('div'); actions.className = 'actions';
+      const open = document.createElement('button'); open.type = 'button'; open.textContent = project.root === state.workspaceRoot ? 'Current project' : 'Open project'; open.disabled = !!state.workspaceSwitchBusy || project.root === state.workspaceRoot; open.onclick = () => post('selectWorkspace', { root: project.root });
+      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = 'Remove from workspace'; remove.disabled = projects.length <= 1 || !!state.workspaceSwitchBusy; remove.title = projects.length <= 1 ? 'A workspace must keep one project folder open.' : 'Remove this folder from the VS Code workspace. Files on disk are not deleted.'; remove.onclick = () => post('removeWorkspaceProject', { root: project.root });
+      actions.append(open, remove); card.append(heading, location, actions); projectList.append(card);
+    });
+  }
   function render() {
     updateLaunchingTaskNotice();
     const preserveForm = state.editorDraftDirty && state.editorDraftTaskId === state.selectedId;
@@ -2621,11 +2803,13 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     const skillSnapshot = preserveForm ? [...$('skills').querySelectorAll('input:checked')].map((input) => input.value) : null;
     const dependencySnapshot = preserveForm ? [...$('dependencies').selectedOptions].map((item) => item.value) : null;
     $('workspace').textContent = state.workspace ? 'Workspace · ' + state.workspace : 'Choose an open workspace folder to manage tasks.';
-    const picker=$('workspace-picker'),wrap=$('workspace-picker-wrap');picker.replaceChildren();for(const item of state.workspaces||[]){const entry=document.createElement('option');entry.value=item.root;entry.textContent=item.name;picker.append(entry);}picker.value=state.workspaceRoot||'';picker.disabled=!!state.workspaceSwitchBusy;picker.title=picker.disabled?activeWorkWaitLabel():'Switch the active project board';wrap.hidden=(state.workspaces||[]).length<2;
+    const picker=$('workspace-picker'),wrap=$('workspace-picker-wrap'),projects=state.workspaces||[],defaultRoot=projects[0]?.root;picker.replaceChildren();for(const item of projects){const entry=document.createElement('option');entry.value=item.root;entry.textContent=item.root===defaultRoot?'<default>':item.name;entry.title=item.root===defaultRoot?`Default project · ${item.name}`:item.name;picker.append(entry);}picker.value=state.workspaceRoot||'';picker.disabled=!!state.workspaceSwitchBusy;picker.title=picker.disabled?activeWorkWaitLabel():'Switch the active project board';wrap.hidden=!projects.length;renderWorkspaceProjects();renderWorkspaceInfo();
     $('runtime-note').textContent = state.hasWorkspace
       ? 'Built-in Coding Agent · schedules still require normal run approval. Worktrees support isolated task files. Opt-in parallel CLI batches run at most eight tasks in clean, distinct prepared worktrees; a worktree is not an OS sandbox.'
       : 'Open a workspace folder to create a task. This view never starts an agent by itself.';
     $('new-task').disabled = !state.hasWorkspace || state.tasks.length >= 100;
+    const removeAllTasks = $('remove-all-tasks');
+    if (removeAllTasks) removeAllTasks.disabled = !state.hasWorkspace || !state.tasks.length || taskWorkBusy() || !!state.workspaceSwitchBusy;
     $('editor-title').textContent = state.selectedId ? 'Task configuration' : 'Task configuration';
     fillChoices({ preserveForm, preserveGraph });
     const current = state.tasks.find((task) => task.id === state.selectedId);
@@ -2750,7 +2934,15 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     saveFleetView(); renderFleet();
   }
   function renderFleet() {
+    const attentionTab = activeMultiplexerTab === 'attention';
     const entries = Array.isArray(state.fleet) ? [...state.fleet].sort(compareFleetTasks) : [];
+    $('fleet-title').textContent = attentionTab ? 'Attention needed' : 'Fleet · all open projects';
+    $('fleet-context').textContent = attentionTab
+      ? 'Every task across all open project boards that needs your answer, review, decision, or other action. Deferred tasks stay listed here.'
+      : 'Cross-project view of task activity. Use the filters to find work across the open projects.';
+    $('fleet-filters').hidden = attentionTab;
+    $('fleet-view-tools').hidden = attentionTab;
+    $('fleet-saved-view-shortcuts').hidden = attentionTab;
     const now = Date.now();
     const freshDeferred = Object.fromEntries(Object.entries(deferredAttention).filter(([, until]) => Number(until) > now));
     if (Object.keys(freshDeferred).length !== Object.keys(deferredAttention).length) { deferredAttention = freshDeferred; saveFleetView(); }
@@ -2803,17 +2995,19 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       button.setAttribute('aria-pressed', String(state.fleetFilter === key));
     });
     const host = $('fleet-tasks'); host.replaceChildren();
-    const searchQuery = state.fleetSearch.trim().normalize('NFKC').toLocaleLowerCase();
-    $('fleet-clear-filters').hidden = !(state.fleetSearch || state.fleetAgentFilter || state.fleetFilter !== 'all');
-    const filtered = (groups[state.fleetFilter] || groups.all)
-      .filter((task) => !state.fleetAgentFilter || fleetAgentKey(task) === state.fleetAgentFilter)
+    const searchQuery = attentionTab ? '' : state.fleetSearch.trim().normalize('NFKC').toLocaleLowerCase();
+    $('fleet-clear-filters').hidden = attentionTab || !(state.fleetSearch || state.fleetAgentFilter || state.fleetFilter !== 'all');
+    const baseTasks = attentionTab ? entries.filter(needsHumanAttention) : (groups[state.fleetFilter] || groups.all);
+    const filtered = baseTasks
+      .filter((task) => attentionTab || !state.fleetAgentFilter || fleetAgentKey(task) === state.fleetAgentFilter)
       .filter((task) => !searchQuery || fleetTaskSearchText(task).includes(searchQuery));
-    const visibleCount = Math.min(filtered.length, 100);
-    $('fleet-summary').textContent = `${entries.length} tasks across ${new Set(entries.map((item) => item.workspaceRoot)).size} open projects · ${groups.attention.length} need action · ${groups.review.length} ready for review · ${groups.running.length} running · ${groups.deferred.length} deferred for later${state.fleetSearch || state.fleetAgentFilter || state.fleetFilter !== 'all' ? ` · ${visibleCount} shown${filtered.length > visibleCount ? ` of ${filtered.length} matches` : ''}` : ''}${state.fleetOmitted ? ` · ${state.fleetOmitted} tasks omitted by the 500-task view limit` : ''}${state.fleetWorkspacesOmitted ? ` · ${state.fleetWorkspacesOmitted} projects beyond the 50-project scan limit` : ''}${state.fleetUnavailable?.length ? ` · ${state.fleetUnavailable.length} project boards could not be read` : ''}.`;
+    const visibleCount = filtered.length;
+    const projectCount = new Set(entries.map((item) => item.workspaceRoot)).size;
+    $('fleet-summary').textContent = `${attentionTab ? `${filtered.length} tasks need your input` : `${entries.length} tasks across ${projectCount} open projects · ${entries.filter(needsHumanAttention).length} need action · ${groups.review.length} ready for review · ${groups.running.length} running · ${groups.deferred.length} deferred for later`}${state.fleetOmitted ? ` · ${state.fleetOmitted} non-attention tasks omitted by the 500-task Fleet limit` : ''}${state.fleetWorkspacesOmitted ? ` · ${state.fleetWorkspacesOmitted} projects beyond the 50-project scan limit` : ''}${state.fleetUnavailable?.length ? ` · ${state.fleetUnavailable.length} project boards could not be read` : ''}.`;
     const scopeDetails = $('fleet-scope-details'), scopeList = $('fleet-scope-list');
     if (scopeDetails && scopeList) {
       const scopeItems = [];
-      if (state.fleetOmitted) scopeItems.push(`Fleet ranks open-board tasks before applying its 500-task display limit; ${state.fleetOmitted} lower-ranked task${state.fleetOmitted === 1 ? ' is' : 's are'} omitted.`);
+      if (state.fleetOmitted) scopeItems.push(`All tasks needing attention are included. Fleet omits ${state.fleetOmitted} lower-ranked, non-attention task${state.fleetOmitted === 1 ? '' : 's'} to keep the overview bounded.`);
       const omittedWorkspaces = (state.workspaces || []).slice(50);
       if (state.fleetWorkspacesOmitted) scopeItems.push(`Only the first 50 open project boards are scanned. Beyond the limit: ${omittedWorkspaces.slice(0, 10).map((item) => item.name || item.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Unnamed project').join(', ') || 'project names unavailable'}${omittedWorkspaces.length > 10 ? `, and ${omittedWorkspaces.length - 10} more` : ''}.`);
       if (state.fleetUnavailable?.length) scopeItems.push(`These project boards could not be read: ${state.fleetUnavailable.slice(0, 10).join(', ')}${state.fleetUnavailable.length > 10 ? `, and ${state.fleetUnavailable.length - 10} more` : ''}. Refresh after checking their access and saved board files.`);
@@ -2821,6 +3015,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     }
     if (!filtered.length) {
       const empty = document.createElement('p'); empty.className = 'empty';
+      if (attentionTab) { empty.textContent = state.fleetUnavailable?.length ? 'No attention items are loaded yet. Some project boards could not be read; check the board status below.' : 'You’re all caught up. No task needs your input.'; empty.setAttribute('role', 'status'); host.append(empty); return; }
       const filterActivity = { attention: 'need your attention', review: 'are ready for review', running: 'are running', ready: 'are ready to run', draft: 'are drafts', queued: 'are queued or scheduled', overdue: 'are overdue', dueSoon: 'are due soon', deferred: 'are deferred for later' }[state.fleetFilter];
       const filterEmpty = { attention: 'You’re all caught up.', review: 'No tasks are waiting for review.', running: 'No tasks are running.', ready: 'No tasks are ready to run.', draft: 'No task drafts are saved.', queued: 'No tasks are queued or scheduled.', overdue: 'No tasks are overdue.', dueSoon: 'No tasks are due in the next 7 days.', deferred: 'No tasks are deferred right now.' }[state.fleetFilter];
       if (searchQuery) empty.textContent = `No task in the current Fleet result matches “${state.fleetSearch.trim()}”. Clear the search or use Clear Fleet filters.${state.fleetOmitted || state.fleetWorkspacesOmitted || state.fleetUnavailable?.length ? ' Some tasks or project boards may be outside the current result; see “Why is some work missing?” for details.' : ''}`;
@@ -2842,7 +3037,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       }
       return;
     }
-    const visibleTasks = filtered.slice(0, 100);
+    const visibleTasks = filtered;
     const returnTarget = state.fleetReturnTask && filtered.find((task) => task.id === state.fleetReturnTask.id && task.workspaceRoot === state.fleetReturnTask.workspaceRoot);
     if (returnTarget && !visibleTasks.includes(returnTarget)) {
       if (visibleTasks.length === 100) visibleTasks[99] = returnTarget;
@@ -3188,12 +3383,19 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   $('guided-setup').onclick = () => { createQuickTask(); selectMultiplexerTab('quick-task'); };
   $('open-team-planner').onclick = () => { selectMultiplexerTab('team-planner'); $('team-planner').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   $('close-team-planner').onclick = () => { if (state.teamPlanBusy) return; selectMultiplexerTab('board'); };
+  $('team-plan-template').onchange = updateTeamPlanGlobalSummary; $('team-plan-apply-template').onchange = updateTeamPlanGlobalSummary;
+  $('load-team-specification').onclick = () => {
+    $('load-team-specification').disabled = true;
+    $('load-team-specification').textContent = 'Opening file picker…';
+    $('team-plan-status').textContent = 'Choose a Markdown or text specification file…';
+    post('loadTeamSpecification');
+  };
   $('create-team-plan').onclick = () => {
     const goal = $('team-goal').value.trim();
     if (!goal) { $('team-plan-status').textContent = 'Describe the outcome before drafting a plan.'; $('team-goal').focus(); return; }
     state.teamPlan = null; state.teamPlanId = ''; state.teamPlanBusy = true; $('team-plan-preview').replaceChildren();
     $('team-plan-model').textContent = ''; $('team-plan-status').textContent = 'Drafting a task plan with the configured Planning model…'; updateTeamPlanControls();
-    post('createTeamPlan', { goal });
+    post('createTeamPlan', { goal, taskTemplateId: $('team-plan-apply-template').checked ? $('team-plan-template').value : '' });
   };
   $('save-team-plan').onclick = () => {
     if (!state.teamPlan || !state.teamPlanId) return;
@@ -3251,6 +3453,10 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   };
   $('kanban-view-button').onclick = () => { taskView = 'kanban'; syncTaskView(); saveTaskView(); };
   $('flow-view-button').onclick = () => { taskView = 'flow'; syncTaskView(); saveTaskView(); };
+  $('queue-view-button').onclick = () => { taskView = 'queue'; syncTaskView(); saveTaskView(); };
+  const sessionHeading = document.createElement('p'); sessionHeading.id = 'active-session-heading'; sessionHeading.className = 'active-session-heading'; document.querySelector('header>div')?.append(sessionHeading);
+  $('new-session').onclick = () => post('newSession');
+  $('manage-sessions').onclick = () => post('manageSessions');
   $('agent-roster').open = agentRosterOpen;
   $('agent-roster').addEventListener('toggle', () => {
     agentRosterOpen = $('agent-roster').open;
@@ -3443,10 +3649,17 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   $('import-automatix').onclick = () => post('importAutomatextiXWorkflow');
   $('export-automatix').onclick = () => post('exportAutomatextiXWorkflow');
   $('open-chat').onclick = () => post('openChat');
+  $('remove-all-tasks').onclick = () => {
+    const tasks = (state.tasks || []).filter((task) => !task.archived);
+    if (!tasks.length || $('remove-all-tasks').disabled) return;
+    if (!confirm(`Remove all ${tasks.length} task records from ${state.workspace || 'this project'}? Existing task worktrees and saved agent sessions will be kept.`)) return;
+    post('removeAllTasks', { expectedTaskIds: state.tasks.map((task) => task.id) });
+  };
   $('export-trail').onclick = () => post('exportTrail');
   $('send-trail').onclick = () => post('sendTrailToTrackix');
   $('watch-trail').onclick = () => post('toggleTrailWatch');
   $('workspace-picker').onchange = () => post('selectWorkspace', { root: $('workspace-picker').value });
+  addWorkspaceProject.onclick = () => post('addWorkspaceProject');
   $('discover-task-tools').onclick = () => { $('tool-discovery-status').textContent = 'Inspecting the local native tool catalog…'; post('discoverTools'); };
   $('graph-zoom-in').onclick = () => updateGraphZoom(0.2);
   $('graph-zoom-out').onclick = () => updateGraphZoom(-0.2);
@@ -3496,9 +3709,18 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       state.followupPreview = false; state.followupAccepted = false; return;
     }
   });
-  $('save-task').onclick = () => { try { post('saveTask', { task: readForm() }); statusText('Draft saved locally.'); } catch (error) { statusText(error.message, true); } };
+  $('save-task').onclick = () => { try { const task = readForm(); if (editingGlobalTemplate) { const name = $('template-edit-name').value.trim(); if (!name) throw Error('Enter a template name first.'); post('updateTaskTemplate', { id: editingGlobalTemplate.id, task, name }); return; } post('saveTask', { task }); statusText(state.selectedId ? 'Task changes saved to the project board.' : 'Draft saved locally.'); } catch (error) { statusText(error.message, true); } };
   $('task-template').onchange = fillTaskTemplates;
   $('use-task-template').onclick = () => { if ($('task-template').value) post('createTaskFromTemplate', { id: $('task-template').value }); };
+  $('edit-task-template').onclick = () => {
+    const template = state.taskTemplates.find(item => item.id === $('task-template').value);
+    if (!template) return;
+    editingGlobalTemplate = structuredClone(template);
+    clearEditorDraft(); clearGraphDraft(); state.selectedId = ''; state.selectedTaskIds = [];
+    setForm({ ...template, id: `mux_template_edit_${template.id}`, status: 'draft' }); renderSkills(template.skillNames || []);
+    $('template-edit-name').value = template.name; templateEditBanner.hidden = false; taskConfigDialog.dataset.editingTemplate = 'true'; taskDialogTitle.textContent = 'Edit global task template'; $('save-task').textContent = 'Save template';
+    showTaskConfiguration(); $('template-edit-name').focus({ preventScroll: true });
+  };
   $('save-task-template').onclick = () => { try { const task = readForm(), name = $('task-template-name').value.trim(); if (!name) throw Error('Enter a template name first.'); if ($('executor').value === 'cli') throw Error('Only built-in task configurations can be saved as global templates.'); post('saveTaskTemplate', { task, name }); } catch (error) { statusText(error.message, true); } };
   $('delete-task-template').onclick = () => { const id = $('task-template').value, template = state.taskTemplates.find(item => item.id === id); if (!template || !confirm(`Remove the global task template “${template.name}”? Existing tasks are unchanged.`)) return; post('deleteTaskTemplate', { id }); };
   $('queue-task').onclick = () => { try { post('saveAndQueueTask', { task: readForm() }); } catch (error) { statusText(error.message, true); } };
@@ -3506,9 +3728,10 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   $('run-task').onclick = () => { try { post('saveAndRunTask', { task: readForm() }); } catch (error) { statusText(error.message, true); } };
   $('run-setup').onclick = () => { try { post('runWorktreeSetup', { id: $('task-id').value, task: readForm() }); } catch (error) { statusText(error.message, true); } };
   $('run-teardown').onclick = () => { const id = $('task-id').value; if (state.activeSetupOperations?.[id] === 'teardown') { post('stopWorktreeTeardown', { id }); return; } try { post('runWorktreeTeardown', { id, task: readForm() }); } catch (error) { statusText(error.message, true); } };
-  $('parallel-cli').onchange = () => { state.parallelCli = $('parallel-cli').checked; $('parallel-cli-limit').disabled = state.queueActive || !(state.parallelCli || $('parallel-builtin').checked); };
-  $('parallel-builtin').onchange = () => { state.parallelBuiltin = $('parallel-builtin').checked; $('parallel-cli-limit').disabled = state.queueActive || !(state.parallelCli || state.parallelBuiltin); };
-  $('parallel-cli-limit').onchange = () => { state.parallelCliLimit = Number($('parallel-cli-limit').value); };
+  const saveGlobalQueueConfiguration = () => post('saveQueueConfiguration', { configuration: { parallelCli: $('parallel-cli').checked, parallelBuiltin: $('parallel-builtin').checked, parallelCliLimit: Number($('parallel-cli-limit').value) } });
+  $('parallel-cli').onchange = () => { state.parallelCli = $('parallel-cli').checked; $('parallel-cli-limit').disabled = state.queueActive || !(state.parallelCli || $('parallel-builtin').checked); saveGlobalQueueConfiguration(); };
+  $('parallel-builtin').onchange = () => { state.parallelBuiltin = $('parallel-builtin').checked; $('parallel-cli-limit').disabled = state.queueActive || !(state.parallelCli || state.parallelBuiltin); saveGlobalQueueConfiguration(); };
+  $('parallel-cli-limit').onchange = () => { state.parallelCliLimit = Number($('parallel-cli-limit').value); saveGlobalQueueConfiguration(); };
   $('run-queue').onclick = () => post('runQueue', { parallelCli: $('parallel-cli').checked, parallelBuiltin: $('parallel-builtin').checked, parallelCliLimit: Number($('parallel-cli-limit').value) });
   $('stop-queue').onclick = () => post('stopQueue');
   $('pauseTask').onclick = () => post('pauseTask', { id: state.activeTaskId });
@@ -3561,9 +3784,17 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       $('fleet-action-status').textContent = `Imported ${updated} Fleet view${updated === 1 ? '' : 's'}${unmatched ? `; ${unmatched} agent-scoped view${unmatched === 1 ? ' was' : 's were'} skipped because the agent could not be matched by name and project` : ''}${overLimit ? `; ${overLimit} view${overLimit === 1 ? ' was' : 's were'} skipped because the 12-view limit was reached` : ''}.`;
       return;
     }
+    if (data.kind === 'sessionMetadata') { sessionHeading.replaceChildren(); if (data.name) { const name = document.createElement('strong'); name.textContent = data.name; sessionHeading.append(name); } if (data.description) { const description = document.createElement('span'); description.textContent = data.description; sessionHeading.append(description); } return; }
+    if (data.kind === 'fullscreenChanged') { multiplexerFullscreen = data.enabled === true; $('toggle-fullscreen').textContent = multiplexerFullscreen ? 'Exit full screen' : 'Full screen'; return; }
+    if (data.kind === 'globalTaskTemplateSaved') { if (editingGlobalTemplate?.id === data.id) { editingGlobalTemplate = null; templateEditBanner.hidden = true; taskConfigDialog.removeAttribute('data-editing-template'); taskDialogTitle.textContent = 'Task configuration'; $('save-task').textContent = 'Save task'; taskConfigDialog.close(); } statusText(`Saved global task template “${data.name}”. Existing tasks were not changed.`); return; }
     if (data.kind === 'multiplexerState') {
       const previousWorkspaceRoot = state.workspaceRoot;
       Object.assign(state, data); state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      if (typeof data.workspaceRoot === 'string' && data.workspaceRoot !== kanbanWorkspaceRoot) {
+        clearKanbanNarrowing();
+        kanbanWorkspaceRoot = data.workspaceRoot;
+        saveKanbanView();
+      }
       state.multiAgentRoles = Array.isArray(data.multiAgentRoles) ? data.multiAgentRoles : [];
       state.taskTemplates = Array.isArray(data.taskTemplates) ? data.taskTemplates : []; state.taskTemplateError = typeof data.taskTemplateError === 'string' ? data.taskTemplateError : '';
       $('watch-trail').textContent = data.trailWatchEnabled ? 'Stop trail watch' : 'Watch trackiX evidence';
@@ -3588,9 +3819,21 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       return;
     }
     if (data.kind === 'teamPlanPending') { state.teamPlanBusy = true; $('team-plan-status').textContent = 'Preparing the three-round planning wizard…'; updateTeamPlanControls(); return; }
+    if (data.kind === 'teamSpecificationLoaded') {
+      $('team-goal').value = String(data.text || '');
+      $('load-team-specification').textContent = 'From Spec Driven Specification';
+      updateTeamPlanControls();
+      $('team-plan-status').textContent = `Loaded “${String(data.fileName || 'specification').slice(0, 120)}”. Review or edit it, then start three-round planning.`;
+      $('team-goal').focus();
+      return;
+    }
+    if (data.kind === 'teamSpecificationCancelled') {
+      $('load-team-specification').textContent = 'From Spec Driven Specification'; updateTeamPlanControls();
+      $('team-plan-status').textContent = 'Specification loading cancelled.'; return;
+    }
     if (data.kind === 'teamPlanRound') { $('team-plan-status').textContent = String(data.text || `Planning round ${data.round || ''} of ${data.total || 3}…`); return; }
     if (data.kind === 'teamPlanReady') {
-      state.teamPlan = { title: String(data.title || 'Team plan'), tasks: Array.isArray(data.tasks) ? data.tasks.map((task, index) => ({ ...task, sourceIndex: index })) : [], audit: data.audit && typeof data.audit === 'object' ? data.audit : null, model: String(data.model || 'Planning model') };
+      state.teamPlan = { title: String(data.title || 'Team plan'), tasks: Array.isArray(data.tasks) ? data.tasks.map((task, index) => ({ ...task, sourceIndex: index })) : [], audit: data.audit && typeof data.audit === 'object' ? data.audit : null, model: String(data.model || 'Planning model'), defaults: data.defaults && typeof data.defaults === 'object' ? data.defaults : null, templateName: String(data.templateName || '') };
       state.teamPlanId = String(data.planId || ''); state.teamPlanAgents = Array.isArray(data.agents) ? data.agents : []; state.teamPlanBusy = false;
       $('team-plan-model').textContent = `Planning model · ${state.teamPlan.model}`;
       $('team-plan-status').textContent = 'Three planning rounds are complete. Review the completeness notes, task instructions, assignments and prerequisites, then add the plan as drafts.';
@@ -3615,7 +3858,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       $('setup-wizard').hidden = true; quickTaskReturnFocus = null; clearEditorDraft(); clearGraphDraft(); resetFollowupPreviewForTask(data.task.id);
       const needsKanbanCard = data.focusDiscussion;
       if (needsKanbanCard && taskView !== 'kanban') { taskView = 'kanban'; saveTaskView(); }
-      state.selectedId = data.task.id; render(); setForm(data.task);
+      state.selectedId = data.task.id; render(); setForm(data.task); if (!data.focusDiscussion && !data.focusReviewResult && !data.focusDueDate) showTaskConfiguration();
       if (data.focusTaskCard && !data.focusDiscussion && !data.focusReviewResult && !data.focusDueDate) focusTaskOnBoard(data.task.id);
       if (data.focusDiscussion) {
         let card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === data.task.id);
@@ -3672,7 +3915,8 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       scheduleTaskOutput(data.id);
       return;
     }
-    if (data.kind === 'error') { if (data.command === 'updateFleetInboxMessage') { renderFleet(); const feedback = $('fleet-action-status'); feedback.dataset.state = 'error'; feedback.textContent = `Inbox decision failed: ${data.text || 'Refresh Fleet and try again.'}`; feedback.tabIndex = -1; feedback.focus(); } if (data.command === 'postTaskComment') { for (const form of document.querySelectorAll('.kanban-comment-composer')) { const submit = form.querySelector('button[type="submit"]'), input = form.querySelector('textarea'); if (submit) { submit.textContent = 'Post comment'; input?.dispatchEvent(new Event('input', { bubbles: true })); input?.focus(); } } } if (data.command === 'createTaskFromTemplate') { $('quick-template-use').disabled = false; } if (data.command === 'createQuickTask') { state.quickCreateBusy = false; $('wizard-save').disabled = false; $('wizard-close').disabled = false; $('quick-goal').focus(); } if (['createTeamPlan', 'saveTeamPlan'].includes(data.command) || state.teamPlanBusy) { state.teamPlanBusy = false; $('team-plan-status').textContent = data.text || 'The team plan could not be completed.'; updateTeamPlanControls(); } if (data.requestId === state.graphConfigPendingId) { state.graphConfigPendingId = ''; clearGraphDraft(); updateGraphControls(); } statusText(data.text || 'Multiplexer operation failed.', true); return; }
+    if (data.kind === 'taskResolutionSuggestionSettled') { resetResolutionButtons(); return; }
+    if (data.kind === 'error') { if (data.command === 'suggestTaskResolution') resetResolutionButtons(); if (data.command === 'loadTeamSpecification') { $('load-team-specification').textContent = 'From Spec Driven Specification'; updateTeamPlanControls(); $('team-plan-status').textContent = data.text || 'Could not load the specification file.'; } if (data.command === 'updateFleetInboxMessage') { renderFleet(); const feedback = $('fleet-action-status'); feedback.dataset.state = 'error'; feedback.textContent = `Inbox decision failed: ${data.text || 'Refresh Fleet and try again.'}`; feedback.tabIndex = -1; feedback.focus(); } if (data.command === 'postTaskComment') { for (const form of document.querySelectorAll('.kanban-comment-composer')) { const submit = form.querySelector('button[type="submit"]'), input = form.querySelector('textarea'); if (submit) { submit.textContent = 'Post comment'; input?.dispatchEvent(new Event('input', { bubbles: true })); input?.focus(); } } } if (data.command === 'createTaskFromTemplate') { $('quick-template-use').disabled = false; } if (data.command === 'createQuickTask') { state.quickCreateBusy = false; $('wizard-save').disabled = false; $('wizard-close').disabled = false; $('quick-goal').focus(); } if (['createTeamPlan', 'saveTeamPlan'].includes(data.command) || state.teamPlanBusy) { state.teamPlanBusy = false; $('team-plan-status').textContent = data.text || 'The team plan could not be completed.'; updateTeamPlanControls(); } if (data.requestId === state.graphConfigPendingId) { state.graphConfigPendingId = ''; clearGraphDraft(); updateGraphControls(); } statusText(data.text || 'Multiplexer operation failed.', true); return; }
     if (data.kind === 'status') statusText(data.text || '');
   });
   window.addEventListener('keydown', (event) => {

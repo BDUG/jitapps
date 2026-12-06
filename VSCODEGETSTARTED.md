@@ -17,9 +17,9 @@ Open the command palette and run **RabbitHole: Configure Model Provider → Prim
 
 | Connection | Choose it when… | Required configuration |
 | --- | --- | --- |
+| **Existing suite relay · default** | You run the local suite server or a compatible suite relay. | Relay `/api/chat` URL; configure its active model at `/relay`. |
 | **Web providers · select multiple** | You want to use a provider website without an API key. | Check one or more providers. Prompts submit and replies return automatically in a browser. |
 | **OpenAI-compatible provider** | You want automatic model requests. | Full chat-completions endpoint, model ID and usually an API key. |
-| **Existing suite relay (optional)** | You already run the suite server or local inference launcher. | Relay `/api/chat` URL; configure the actual model on the server. |
 
 ### Web providers: enable several, use one per run
 
@@ -82,7 +82,7 @@ They are sent on every direct and relay request, applied after `Authorization` s
 
 For the repository's local LFM3 setup, run `./localrelayinference.sh` from the checkout and follow [the launcher guide](LOCALRELAYINFERENCE.md). It starts/configures the local services and adapts RabbitHole's editor settings.
 
-For an existing relay, choose **Existing suite relay** and supply its full endpoint, for example `http://127.0.0.1:8000/api/chat`. The server must be running. Manage server models through its `/relay/` page; the former VS Code Model Hosting panel has been removed.
+The default relay endpoint is `http://127.0.0.1:8000/api/chat`; the server must be running. Manage server models through its `/relay/` page. To use another relay, choose **Existing suite relay** and supply its full endpoint. The former VS Code Model Hosting panel has been removed.
 
 ## 3. Allow the work you want
 

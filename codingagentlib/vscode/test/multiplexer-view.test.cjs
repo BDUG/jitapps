@@ -30,8 +30,9 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
   };
   const messages = [];
   const exportPath = path.join(root || os.tmpdir(), 'codingagent-trail-fixture.json');
-  let onMessage = null, onDispose = null;
-  const vscode = { Uri: { file: (fsPath) => ({ fsPath }), joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }) }, window: { showWarningMessage: async (...args) => { dialogs.warningCalls?.push(args); return dialogs.warningAnswers?.length ? dialogs.warningAnswers.shift() : dialogs.warningAnswer || 'Prepare worktree'; }, showInputBox: async options => { dialogs.inputCalls?.push(options); return dialogs.inputAnswers?.length ? dialogs.inputAnswers.shift() : dialogs.inputAnswer; }, showSaveDialog: async (options) => ({ fsPath: options.saveLabel === 'Export muxiX board' ? dialogs.muxixPath : options.saveLabel === 'Export flow JSON' ? dialogs.flowPath : exportPath }), showOpenDialog: async () => dialogs.openPath ? [{ fsPath: dialogs.openPath }] : undefined, showQuickPick: async items => dialogs.quickPickChoice || items[0] } };
+  let onMessage = null, onDispose = null; const workspaceFolderListeners = [];
+  const workspaceFolders = dialogs.workspaceFolders || workspaceChoices.map(item => ({ name: item.name, uri: { scheme: 'file', fsPath: item.root } }));
+  const vscode = { Uri: { file: (fsPath) => ({ scheme: 'file', fsPath }), joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }) }, workspace: { workspaceFolders, onDidChangeWorkspaceFolders: listener => { workspaceFolderListeners.push(listener); return { dispose() {} }; }, updateWorkspaceFolders: (start, removeCount, ...additions) => { workspaceFolders.splice(start, removeCount, ...additions); workspaceChoices.splice(start, removeCount, ...additions.map(item => ({ name: item.name, root: item.uri.fsPath }))); for (const listener of workspaceFolderListeners) listener({}); return true; } }, window: { showWarningMessage: async (...args) => { dialogs.warningCalls?.push(args); return dialogs.warningAnswers?.length ? dialogs.warningAnswers.shift() : dialogs.warningAnswer || 'Prepare worktree'; }, showInputBox: async options => { dialogs.inputCalls?.push(options); return dialogs.inputAnswers?.length ? dialogs.inputAnswers.shift() : dialogs.inputAnswer; }, showSaveDialog: async (options) => ({ fsPath: options.saveLabel === 'Export muxiX board' ? dialogs.muxixPath : options.saveLabel === 'Export flow JSON' ? dialogs.flowPath : exportPath }), showOpenDialog: async () => dialogs.addFolder ? [dialogs.addFolder] : dialogs.openPath ? [{ scheme: 'file', fsPath: dialogs.openPath }] : undefined, showQuickPick: async items => dialogs.quickPickChoice || items[0] } };
   const view = {
     webview: {
       cspSource: 'vscode-webview://fixture',
@@ -44,6 +45,7 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
   const context = {
     extensionUri: { fsPath: path.resolve(__dirname, '..') },
     workspaceState: { get: (key, fallback) => storage.has(key) ? storage.get(key) : fallback, update: async (key, value) => storage.set(key, value) },
+    globalState: { get: (key, fallback) => storage.has(key) ? storage.get(key) : fallback, update: async (key, value) => storage.set(key, value) },
     subscriptions: [],
   };
   const runnerCalls = [];
@@ -75,6 +77,84 @@ test('relay profile migration previews, confirms, maps tasks and clears old mode
  await h.provider.save();await h.provider.receive({command:'migrateRelayProfiles'});
  assert.equal(h.provider.tasks[0].providerId,profile.id);assert.equal(h.provider.tasks[0].modelId,'');
  assert.ok(h.messages.some(message=>message.text?.includes('Migrated 1 built-in task')));
+});
+
+test('global queue execution settings persist across multiplexer views', async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'multiplexer-global-config-'));
+  const root = path.join(parent, 'repo'); await fs.mkdir(root);
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const storage = new Map(), first = host(root, storage);
+  await first.provider.resolveWebviewView(first.view); await first.provider.receive({ command: 'ready' });
+  const configuration = { parallelCli: true, parallelBuiltin: false, parallelCliLimit: 4 };
+  await first.provider.receive({ command: 'saveQueueConfiguration', configuration });
+  assert.deepEqual(storage.get('codingagent.multiplexer.queueConfiguration'), configuration);
+  const reopened = host(root, storage);
+  await reopened.provider.resolveWebviewView(reopened.view); await reopened.provider.receive({ command: 'ready' });
+  const state = reopened.messages.filter(message => message.kind === 'multiplexerState').at(-1);
+  assert.equal(state.parallelCli, true); assert.equal(state.parallelBuiltin, false); assert.equal(state.parallelCliLimit, 4);
+});
+
+test('global task templates can be updated in detail without changing existing tasks or launching work', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'multiplexer-template-edit-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const template = Model.createTaskTemplate({ title: 'Review API', goal: 'Inspect the API', agentId: 'reviewer', providerId: 'relay', priority: 'normal', toolNames: null, edits: false, commands: false }, 'API review', 'mux_template_api');
+  let templates = [template];
+  const h = host(root);
+  h.provider.taskTemplates = () => templates;
+  h.provider.writeTaskTemplates = async next => { templates = Model.normalizeTaskTemplates(next); };
+  await h.provider.resolveWebviewView(h.view); await h.provider.receive({ command: 'ready' });
+  const updatedTask = { ...template, title: 'Review API security', goal: 'Inspect the authentication and permission boundaries.', providerId: 'relay', modelId: 'security-reviewer', mode: 'plan', priority: 'high', labels: ['security', 'api'], skillNames: ['audit'], toolNames: ['read_file'], edits: false, commands: false, verificationCommands: [{ name: 'policy tests', command: 'npm', args: ['test'], cwd: '.', timeout: 5000 }], maxRunSeconds: 240, resumeOnRateLimit: false, reviewRequired: true };
+  await h.provider.receive({ command: 'updateTaskTemplate', id: template.id, name: 'Security review', task: updatedTask });
+  assert.equal(templates[0].name, 'Security review');
+  assert.equal(templates[0].title, updatedTask.title); assert.equal(templates[0].modelId, 'security-reviewer'); assert.equal(templates[0].mode, 'plan');
+  assert.deepEqual(templates[0].skillNames, ['audit']); assert.deepEqual(templates[0].toolNames, ['read_file']);
+  assert.deepEqual(templates[0].verificationCommands, updatedTask.verificationCommands); assert.equal(templates[0].reviewRequired, true);
+  assert.ok(h.messages.some(message => message.kind === 'globalTaskTemplateSaved' && message.id === template.id));
+  assert.equal(h.provider.tasks.length, 0); assert.equal(h.runnerCalls.length, 0);
+  templates.push(Model.createTaskTemplate({ title: 'Other', goal: 'Other' }, 'Other template', 'mux_template_other'));
+  const before = structuredClone(templates);
+  await assert.rejects(h.provider.receive({ command: 'updateTaskTemplate', id: template.id, name: 'Other template', task: updatedTask }), /already exists/);
+  assert.deepEqual(templates, before, 'a duplicate name leaves the global library unchanged');
+});
+
+test('fullscreen opens a synchronized editor webview and returns to the sidebar', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-fullscreen-')); t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const h = host(root); const calls = []; let disposed;
+  const panel = { webview: { cspSource: 'vscode-webview://fixture', asWebviewUri: (uri) => `vscode-resource:${uri.fsPath}`, postMessage: (message) => calls.push(message), onDidReceiveMessage: () => ({ dispose() {} }) }, onDidDispose: (handler) => { disposed = handler; }, reveal() {}, dispose() { disposed?.(); } };
+  h.provider.view = h.view; h.provider.vscode.ViewColumn = { Active: 1 };
+  h.provider.vscode.window.createWebviewPanel = (...args) => { calls.push({ create: args[0] }); return panel; };
+  h.provider.publish = async () => {};
+  await h.provider.receive({ command: 'toggleFullscreen', enabled: true });
+  assert.equal(h.provider.fullscreenPanel, panel);
+  assert.ok(h.messages.some((message) => message.kind === 'fullscreenChanged' && message.enabled));
+  await h.provider.receive({ command: 'toggleFullscreen', enabled: false });
+  assert.equal(h.provider.fullscreenPanel, null);
+  assert.ok(h.messages.some((message) => message.kind === 'fullscreenChanged' && !message.enabled));
+});
+
+test('workspace Projects actions add and remove folders without deleting project files', async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'multiplexer-projects-'));
+  const roots = ['default', 'second', 'third'].map(name => path.join(parent, name));
+  for (const root of roots) await fs.mkdir(root);
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const choices = [{ name: 'Default project', root: roots[0] }, { name: 'Second project', root: roots[1] }];
+  const dialogs = { workspaceFolders: choices.map(item => ({ name: item.name, uri: { scheme: 'file', fsPath: item.root } })), warningAnswer: 'Remove project', addFolder: { scheme: 'file', fsPath: roots[2] } };
+  const h = host(roots[0], new Map(), async () => ({ status: 'complete' }), choices, dialogs);
+  await h.provider.resolveWebviewView(h.view); await h.provider.receive({ command: 'ready' });
+  await h.provider.receive({ command: 'removeWorkspaceProject', root: roots[1] });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(choices.map(item => item.root), [roots[0]]);
+  assert.deepEqual(h.messages.filter(message => message.kind === 'multiplexerState').at(-1).workspaces.map(item => item.root), [roots[0]]);
+  await h.provider.receive({ command: 'addWorkspaceProject' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(choices.map(item => item.root), [roots[0], roots[2]]);
+  assert.deepEqual(h.messages.filter(message => message.kind === 'multiplexerState').at(-1).workspaces.map(item => item.root), [roots[0], roots[2]]);
+  await h.provider.receive({ command: 'removeWorkspaceProject', root: roots[0] });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(choices[0].root, roots[2], 'the first remaining project becomes the <default> project');
+  assert.equal(h.messages.filter(message => message.kind === 'multiplexerState').at(-1).workspaceRoot, roots[2]);
+  await assert.rejects(h.provider.receive({ command: 'removeWorkspaceProject', root: roots[2] }), /Keep at least one project folder/);
+  for (const root of roots) assert.equal((await fs.stat(root)).isDirectory(), true, 'workspace management never deletes project files');
 });
 
 test('quick task save writes a new draft against the loaded empty board revision', async (t) => {
@@ -134,6 +214,11 @@ test('multiplexer view persists task configuration and launches only on explicit
   await h.provider.receive({ command: 'newTask' });
   const draft = h.provider.tasks[0];
   assert.equal(draft.status, 'draft');
+  const openedMultiplexer = []; h.provider.openMultiplexer = async () => openedMultiplexer.push(true);
+  await h.provider.openTaskConfiguration(draft.id);
+  assert.ok(h.messages.some(message => message.kind === 'editTask' && message.task.id === draft.id));
+  assert.equal(openedMultiplexer.length, 1);
+  assert.equal(runs, 0, 'opening task configuration never launches work');
   await h.provider.receive({ command: 'saveAndQueueTask', task: {
     id: draft.id, title: 'Review API', goal: 'Inspect the API migration', agentId: 'reviewer',
     providerId: 'relay', issueKey: 'TEAM-42', skillNames: ['audit'], edits: false, commands: true, multiAgent: true, maxRunSeconds: 30, verificationCommands: [{ name: 'unit', command: 'npm', args: ['test'], cwd: '.', timeout: 5000 }],
@@ -385,14 +470,26 @@ test('Fleet aggregates open project boards and opens a selected task in its work
   const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-fleet-'));
   const firstRoot = path.join(parent, 'first'), secondRoot = path.join(parent, 'second');
   await fs.mkdir(firstRoot); await fs.mkdir(secondRoot); t.after(() => fs.rm(parent, { recursive: true, force: true }));
-  const choices = [{ name: 'First project', root: firstRoot }, { name: 'Second project', root: secondRoot }];
+  const attentionProjects = Array.from({ length: 49 }, (_, index) => ({ name: `Attention project ${index + 1}`, root: path.join(parent, `attention-${index + 1}`) }));
+  for (const project of attentionProjects) await fs.mkdir(project.root);
+  const choices = [{ name: 'First project', root: firstRoot }, { name: 'Second project', root: secondRoot }, ...attentionProjects];
   const h = host(firstRoot, new Map(), undefined, choices);
   await h.provider.writeLocalBoard(firstRoot, [Model.normalizeTask({ id: 'mux_ready', title: 'Review complete', goal: 'Review changes', status: 'completed', lastMessage: 'Changes are ready' })]);
   await h.provider.writeLocalBoard(secondRoot, [Model.normalizeTask({ id: 'mux_blocked', title: 'Provider needs you', goal: 'Resolve provider', status: 'failed', lastMessage: 'Review provider settings' })]);
+  for (const [projectIndex, project] of attentionProjects.entries()) {
+    const count = projectIndex < 5 ? 100 : projectIndex === 48 ? 1 : 0;
+    if (!count) continue;
+    await h.provider.writeLocalBoard(project.root, Array.from({ length: count }, (_, taskIndex) => Model.normalizeTask({
+      id: projectIndex === 48 ? 'mux_attention_last_project' : `mux_attention_${projectIndex}_${taskIndex}`, title: `Needs input ${projectIndex}-${taskIndex}`, goal: 'Review and unblock this task', status: 'failed',
+    })));
+  }
   await h.provider.resolveWebviewView(h.view); await h.provider.receive({ command: 'ready' });
   const state = h.messages.filter((item) => item.kind === 'multiplexerState').at(-1);
-  assert.equal(state.fleet.length, 2);
-  assert.equal(state.fleet[0].id, 'mux_blocked', 'attention tasks are sorted ahead of review and idle work');
+  assert.equal(state.fleet.length, 502, 'all attention tasks across more than 50 projects are sent even when they exceed the ordinary 500-task Fleet view limit');
+  assert.equal(state.fleetOmitted, 1, 'ordinary tasks yield Fleet capacity to the complete attention inbox');
+  assert.equal(state.fleet.filter((task) => task.status === 'failed').length, 502, 'attention tasks across every open project are retained');
+  assert.ok(state.fleet.some((task) => task.id === 'mux_attention_last_project'), 'projects after the former 50-project limit are included');
+  assert.equal(state.fleet[0].status, 'failed', 'attention tasks are sorted ahead of review and idle work');
   await h.provider.receive({ command: 'openFleetTask', id: 'mux_blocked', workspaceRoot: secondRoot });
   assert.equal(h.provider.loadedRoot, secondRoot);
   assert.ok(h.messages.some((item) => item.kind === 'editTask' && item.task.id === 'mux_blocked'));
@@ -453,6 +550,24 @@ test('archiving and deleting a task closes its isolated browser context', async 
   await h.provider.receive({ command: 'archiveTask', id: archived.id });
   await h.provider.receive({ command: 'deleteTask', id: deleted.id });
   assert.deepEqual(closed.sort(), [archived.id, deleted.id]);
+  h.dispose();
+});
+
+test('remove all tasks clears dependent task records and closes their browser contexts', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-remove-all-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const closed = [];
+  const h = host(root, new Map(), undefined, [], { closeBrowserTask: async id => { closed.push(id); return true; } });
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  const first = Model.createTask({ title: 'Prerequisite', goal: 'Prepare result' }, 'mux_remove_all_first');
+  const second = Model.createTask({ title: 'Dependent', goal: 'Use result', dependsOn: [first.id] }, 'mux_remove_all_second');
+  h.provider.tasks = [first, second]; await h.provider.save();
+  await assert.rejects(h.provider.receive({ command: 'removeAllTasks', expectedTaskIds: [first.id] }), /board changed/);
+  assert.equal(h.provider.tasks.length, 2, 'stale confirmation leaves tasks untouched');
+  await h.provider.receive({ command: 'removeAllTasks', expectedTaskIds: [first.id, second.id] });
+  assert.deepEqual(h.provider.tasks, []);
+  assert.deepEqual(closed.sort(), [first.id, second.id]);
+  assert.match(h.messages.at(-1).text, /Removed 2 task records/);
   h.dispose();
 });
 
@@ -737,7 +852,7 @@ test('malformed local board is preserved instead of replaced by an empty board',
   assert.deepEqual(storage.get(key), original);
 });
 
-test('multi-root boards require an explicit project choice and cannot switch during a run', async (t) => {
+test('multi-root boards select the <default> project and cannot switch during a run', async (t) => {
   const one = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-project-a-'));
   const two = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-project-b-'));
   t.after(() => Promise.all([fs.rm(one, { recursive: true, force: true }), fs.rm(two, { recursive: true, force: true })]));
@@ -745,8 +860,10 @@ test('multi-root boards require an explicit project choice and cannot switch dur
   const h = host('', new Map(), async () => new Promise((resolve) => { finishRun = resolve; }), [{ name: 'Project A', root: one }, { name: 'Project B', root: two }], { closeBrowserTask: async (id, workspaceRoot) => { closedBrowserTasks.push([id, workspaceRoot]); } });
   await h.provider.resolveWebviewView(h.view);
   await h.provider.receive({ command: 'ready' });
-  assert.equal(h.messages.filter((message) => message.kind === 'multiplexerState').at(-1).hasWorkspace, false);
-  await assert.rejects(h.provider.receive({ command: 'newTask' }), /Open a workspace folder/);
+  const initialState = h.messages.filter((message) => message.kind === 'multiplexerState').at(-1);
+  assert.equal(initialState.workspaceRoot, one);
+  assert.equal(initialState.hasWorkspace, true);
+  await h.provider.receive({ command: 'newTask' }); const defaultTaskId = h.provider.tasks[0].id;
   await h.provider.receive({ command: 'selectWorkspace', root: two });
   await h.provider.receive({ command: 'newTask' });
   const task = h.provider.tasks[0];
@@ -759,7 +876,7 @@ test('multi-root boards require an explicit project choice and cannot switch dur
   await h.provider.receive({ command: 'selectWorkspace', root: one });
   assert.equal(h.runnerCalls[0].task.title, 'Project B task');
   assert.equal(h.storage.get('codingagent.multiplexer.activeWorkspace'), one);
-  assert.deepEqual(closedBrowserTasks, [[task.id, two]], 'switching projects closes the prior task browser context');
+  assert.deepEqual(closedBrowserTasks, [[defaultTaskId, one], [task.id, two]], 'switching projects closes browser contexts from each prior project');
   h.dispose();
 });
 

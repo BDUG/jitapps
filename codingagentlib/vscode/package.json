@@ -204,9 +204,9 @@
       "properties": {
         "codingagent.endpoint": {
           "type": "string",
-          "default": "https://api.openai.com/v1/chat/completions",
+          "default": "http://127.0.0.1:8000/api/chat",
           "scope": "machine",
-          "description": "OpenAI-compatible chat completions URL, or the suite relay /api/chat URL. HTTPS or loopback HTTP only."
+          "description": "Primary model endpoint. Defaults to the local suite relay /api/chat; use an HTTPS chat-completions URL for a direct provider."
         },
         "codingagent.skillsCatalogUrl": {
           "type": "string",
@@ -304,9 +304,9 @@
             "web",
             "relay"
           ],
-          "default": "openai",
+          "default": "relay",
           "scope": "machine",
-          "description": "Use a direct API provider, a browser web-chat provider (no API key), or an optional existing suite relay."
+          "description": "Primary model transport. Defaults to the existing local suite relay; direct API and browser web-chat providers are also available."
         },
         "codingagent.apiKey": {
           "type": "string",
@@ -849,6 +849,54 @@
           "default": {},
           "scope": "machine",
           "description": "Optional result judge provider configuration ({ endpoint, model, transport, profileId }); purposeModels.judge takes precedence."
+        },
+        "codingagent.multiplexerAnswerPresets": {
+          "type": "array",
+          "scope": "machine",
+          "maxItems": 20,
+          "default": [
+            {
+              "label": "Use repository conventions",
+              "answer": "Use the existing project conventions and choose a clear, maintainable approach that fully meets the goal. Keep the work within scope and tell me what you changed and verified."
+            },
+            {
+              "label": "Keep the change minimal",
+              "answer": "Choose the smallest change that fully addresses the request. Avoid unrelated refactors and new dependencies; preserve existing behavior and interfaces."
+            },
+            {
+              "label": "Implement and verify",
+              "answer": "Proceed with the recommended implementation. Run the relevant verification commands afterward and report the exact commands and outcomes; do not claim checks that were not run."
+            },
+            {
+              "label": "Ask before risky changes",
+              "answer": "Proceed with reversible, in-scope work. Stop and ask me before destructive changes, data loss, credential changes, or actions outside this workspace."
+            },
+            {
+              "label": "Plan only",
+              "answer": "Do not edit files or run commands yet. Give me the proposed steps, affected files, risks, and verification plan."
+            }
+          ],
+          "description": "Editable suggested answers shown when responding to paused Multiplexer task questions. Answers are inserted into the response field for review and may be changed before submission.",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "answer"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "answer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 6000
+              }
+            }
+          }
         },
         "codingagent.multiplexerTaskTemplates": {
           "type": "array",

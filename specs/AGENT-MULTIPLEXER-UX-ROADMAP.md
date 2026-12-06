@@ -147,6 +147,10 @@ is actually resolved.
   Waiting-for-answer rows offer Answer; review rows expose the saved result summary,
   Request changes for built-in sessions, and Approve result. A state-filter
   disclosure and per-owner filter shortcuts reach the complete task set.
+  Paused, failed and interrupted built-in sessions also offer an explicit model
+  recovery suggestion. The proposed follow-up remains editable and is sent only
+  after user acceptance and the normal run approval; suggestion generation has
+  no tools and does not resume a task by itself.
   Focus stays on workload filters and per-agent controls when live updates
   rebuild their lists; outgoing routes use stable message IDs and open the
   recipient task focused on its Kanban card or Flow node.
@@ -163,7 +167,9 @@ is actually resolved.
   unless estimates and a capacity model are present.
 - Keep team planning reviewable and editable: rationale, ownership, stages,
   dependencies, human review gates and draft-only save are visible before any
-  run.
+  run. The planner can load a user-selected Markdown or text specification into
+  its editable goal field; the selected content is bounded to 20,000 characters
+  and still requires explicit planning and review before draft tasks are saved.
   In task editing and team-plan review, replace the Ctrl/Command-dependent
   multi-select with descriptive role checkboxes; leaving all unchecked
   continues to mean all enabled roles, and stale selected roles remain removable.

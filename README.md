@@ -1,16 +1,48 @@
 <p align="center">
-  <img src="assets/agentic-desktop-suite.svg" alt="Coding Agent SDKs, RabbitHole VS Code Extension & TLAL OS Exemplary Apps" width="920">
+  <img src="assets/agentic-desktop-suite.svg" alt="TLAL OS — Agentic Desktop Tool Suite, featuring the TLAL OS mascot" width="920">
 </p>
 
-# Coding Agent Platform · VS Code Extension, Multi-Language SDKs & Exemplary Apps
+# Coding Agent Platform · RabbitHole, Agent Multiplexer, SDKs & Apps
 
-A local-first coding-agent platform and app suite. This repository brings together:
+A local-first coding-agent platform centered on the **RabbitHole Coding Agent** and its **Agent Multiplexer**, alongside multi-language SDKs and 22 exemplary apps.
+
+## Featured: Coding Agent & Agent Multiplexer
+
+Start with the native [RabbitHole VS Code Coding Agent](codingagentlib/vscode/README.md), or use the browser-based [codeiX Coding Agent](codeiX/README.md). For task planning and durable queues, open the [Agent Multiplexer in muxiX](muxiX/README.md) or the separate VS Code Agent Multiplexer bundled with RabbitHole.
+
+**RabbitHole for VS Code** runs on a bundled native Rust worker with no Python runtime required. Model requests default to the local suite relay; a direct OpenAI-compatible provider is also available. Start in plan mode, review approvals before edits or commands, inspect the live trace, and resume saved sessions. The bundled Agent Multiplexer provides a task Board, cross-project Fleet, and Attention needed inbox. The screenshots in this section are captured from the VS Code extension and its webviews; browser app screenshots are shown separately in the app catalog below.
+
+### RabbitHole Coding Agent in VS Code
+
+This local demonstration session shows the RabbitHole extension reviewing a source file, recording the file read in its trace, and returning a summary.
+
+[![RabbitHole Coding Agent running in VS Code](assets/screenshots/rabbithole-coding-agent.png)](assets/screenshots/rabbithole-coding-agent.png)
+
+### Agent Multiplexer in VS Code
+
+| VS Code extension · Board | VS Code extension · Fleet | VS Code extension · Attention needed |
+| --- | --- | --- |
+| [![RabbitHole VS Code Agent Multiplexer board](assets/screenshots/agent-multiplexer-board.png)](assets/screenshots/agent-multiplexer-board.png) | [![RabbitHole VS Code Agent Multiplexer Fleet](assets/screenshots/agent-multiplexer-fleet.png)](assets/screenshots/agent-multiplexer-fleet.png) | [![RabbitHole VS Code Agent Multiplexer attention inbox](assets/screenshots/agent-multiplexer-attention.png)](assets/screenshots/agent-multiplexer-attention.png) |
+
+### Agent Multiplexer views and concept diagram
+
+Fleet is a dedicated cross-project view. **Attention needed** is an unfiltered inbox of tasks awaiting your answer, review, or decision. The project **Board** is separate and uses Kanban, Queue, or Flow to show the same project's tasks. Kanban lanes now expand with the page, so tasks are not hidden in nested lane scroll areas; active filters show their result count and can be cleared.
+
+The diagram is an SVG conceptual model that can be opened in diagrams.net:
+
+![Agent Multiplexer conceptual draw.io diagram](MULTIPLEXER.drawio.svg)
+
+Read the detailed [Agent Multiplexer concepts](MULTIPLEXER.md).
+
+**Get started:** [RabbitHole quick start](VSCODEGETSTARTED.md) · [Coding Agent extension guide](codingagentlib/vscode/README.md) · [muxiX task multiplexer](muxiX/README.md) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [22 apps](#exemplary-implementations--the-22-local-first-apps)
+
+This repository brings together:
 
 1. **[RabbitHole VS Code Extension (`codingagentlib/vscode/`)](#vscode-extension--rabbithole)** — A standalone native coding agent for VS Code powered by a bundled Rust worker (`codingagent-worker`), requiring neither Python nor an external server.
 2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Related **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents. Capabilities and host integrations differ by language and runtime.
 3. **[22 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-22-local-first-apps)** — Twenty-two local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
 
-[VS Code Extension](#vscode-extension--rabbithole) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-22-local-first-apps) · [Build & Verify](#build-and-verification) · [Documentation index](docs/README.md) · [Specs](specs/README.md)
+[Coding Agent](#vscode-extension--rabbithole) · [Agent Multiplexer](muxiX/README.md) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-22-local-first-apps) · [Build & Verify](#build-and-verification) · [Documentation index](docs/README.md) · [Specs](specs/README.md)
 
 ## Repository map
 
@@ -177,7 +209,7 @@ configuration and operation details.
 | **[trackiX](trackiX/README.md)** | [/trackiX/](trackiX/) | Local issue tracking, versioned acceptance requirements, stale-aware evidence trails, optional tracker connectors, and reviewed VS Code evidence imports. |
 | **[muxiX](muxiX/README.md)** | [/muxiX/](muxiX/) | Configure and review durable Coding Agent tasks with bounded DAG execution and VS Code board interchange. |
 
-### Screenshots
+### Application screenshots
 
 [![TLAL OS desktop application launcher](assets/screenshots/desktop.png)](assets/screenshots/desktop.png)
 

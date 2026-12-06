@@ -517,10 +517,10 @@ function transition(task, status, extra = {}) {
     scheduled: ['queued', 'cancelled'],
     running: ['paused', 'review', 'completed', 'failed', 'cancelled', 'interrupted'],
     review: ['running', 'completed', 'cancelled'],
-    paused: ['running', 'cancelled'],
-    failed: ['running', 'cancelled'],
+    paused: ['running', 'completed', 'cancelled'],
+    failed: ['running', 'completed', 'cancelled'],
     cancelled: ['running'],
-    interrupted: ['running', 'cancelled'],
+    interrupted: ['running', 'completed', 'cancelled'],
     completed: [],
   };
   if (!allowed[task.status].includes(status)) throw Error('Cannot move task from ' + task.status + ' to ' + status);

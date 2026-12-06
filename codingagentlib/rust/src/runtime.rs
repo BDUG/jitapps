@@ -816,6 +816,25 @@ impl Runtime {
         let id = text(&data, "session")?;
         match op {
             "session" => self.session(id),
+            "session_update" => {
+                let current = self.sessions.get(id).ok_or("Unknown session")?;
+                if current["status"] == "running" {
+                    return Err("Stop the active tool before editing this session".into());
+                }
+                for field in ["allowEdits", "allowCommands"] {
+                    if data.get(field).is_some_and(|value| !value.is_boolean()) {
+                        return Err(format!("{field} must be boolean").into());
+                    }
+                }
+                let session = self.sessions.get_mut(id).ok_or("Unknown session")?;
+                for field in ["allowEdits", "allowCommands"] {
+                    if let Some(value) = data.get(field) {
+                        session[field] = value.clone();
+                    }
+                }
+                self.save(id)?;
+                self.session(id)
+            }
             "turn" => self.next(id, cancel),
             "pause_session" => {
                 self.pause_owned_processes(id);

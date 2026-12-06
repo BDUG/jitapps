@@ -1,3 +1,35 @@
+# VS Code Agent Multiplexer Fleet, attention, and board — 2026-12-06
+
+Added independent Fleet and Attention needed tabs, removed the Fleet and board
+task display caps/inner lane scrolling, and updated the README screenshots and
+concept diagram. The agent group test now uses the packaged native worker built
+by the extension verification command.
+
+Observed verification: `npm run verify` built and packaged the `linux-x64`
+worker, then passed 435 tests (434 passed, 1 skipped). The six reported
+regression suites passed 32/32 tests; `node --test test/agent-group.test.cjs`
+passed 10/10; the multiplexer panel and view suites passed 90/90; and
+`node test/multiplexer-browser.cjs` passed its Fleet, attention, board,
+interaction, and 390 px layout checks. The SVG parsed as XML and was rendered
+for visual inspection. `git diff --check` passed. Browser verification used the
+local Chromium 1255 executable; this does not qualify packaged VS Code behavior
+across supported versions.
+
+No app or suite tests were run.
+
+# VS Code global task template editor — 2026-12-06
+
+Added detailed editing for saved global task templates using the task
+configuration form, with a template-specific save operation. Saving retains the
+template ID, validates duplicate names, and does not change board tasks or run
+work. Documented the workflow in the VS Code extension README.
+
+Observed verification: `node --test test/multiplexer-view.test.cjs` passed
+55/55 tests, including template field updates and duplicate-name rejection.
+`CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node test/multiplexer-browser.cjs`
+passed the detailed template editing flow. `node --check media/multiplexer.js`
+and `git diff --check` passed.
+
 # Suite app retirement — 2026-12-05
 
 Removed rstiX from the active 25-app suite, desktop package, server routes,

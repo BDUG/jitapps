@@ -148,12 +148,18 @@ requires confirmation, and clears task model overrides owned by the relay
 profile. The migration does not rewrite Coding Agent settings or external CLI
 tasks.
 
+The Coding Agent chat is the conversation and run surface: it owns prompt entry, session navigation, edit/command approval, execution mode, provider selection, pause/stop, and run-scoped tools. Keep workspace edit and command permissions visible while grouping secondary run options in a compact disclosure. The Agent Multiplexer is the durable task surface: it owns task configuration, task permissions, team planning, queueing, worktrees, board views, and task lifecycle actions. A linked task conversation may navigate to the Multiplexer task editor, but the chat must not duplicate task configuration controls; editing there opens the selected task in the Multiplexer without starting a run.
+
 The VS Code extension and the standalone muxiX app are separate Agent
 Multiplexer product surfaces. The extension stores its durable per-project task
 board at
 `.codingagentlib/multiplexer/board-v1.json`. JSON flow import/export is an
 optional design-transfer feature, not a required persistence or synchronization
 mechanism. The Kanban/Flow selection is a VS Code webview UI preference and must be restored after webview reload without modifying task-board data.
+The task editor exposes separate workspace-edit and OS-command permissions for each task. When editing a saved task, its action reads **Save task** and persists the edited task configuration to the project board; new work reads **Save draft**.
+The task editor exposes each task’s goal/content and configuration, including a selectable relay profile. A **Global task config** tab contains reusable global task templates and profile-wide queue concurrency settings, which persist through VS Code global state. Per-task Run, Resume and Retry controls are disabled with a reason until every prerequisite is completed and declared typed inputs validate; the host repeats readiness checks at launch.
+A **Projects** tab manages the local project folders in the open VS Code workspace. The first folder is labeled `<default>` in the tab and project picker and is selected when no saved project choice exists. Users can add a folder or remove a folder from the workspace; removing it never deletes files or its saved task board, and at least one folder must remain open. Project list changes refresh the picker and keep the selected project valid.
+Task-card titles and status/priority pills use separate rows so a narrow Kanban lane cannot squeeze the title to a one-character column. Local Coding Agent native sessions and Multiplexer task definitions/results persist under `<workspace>/.codingagentlib-rust/` and `<workspace>/.codingagentlib/multiplexer/board-v1.json` respectively; a window restart retains saved data, while an active built-in run is interrupted and must be explicitly resumed from its saved session.
 The Kanban heading and accessible board name identify whether lanes are grouped
 by lifecycle status or agent; Flow hides Kanban-only filters. Agent-grouped lane
 headers appear only for owners with saved tasks and summarize running tasks,
@@ -1176,3 +1182,33 @@ Kanban review-action guard parity — 2026-12-05: Kanban card actions now includ
 Review feedback disabled-state wording parity — 2026-12-05: task-list and Team map Request changes controls now retain the explanation that saved-session continuation still needs normal run approval, even when disabled by active work. This matches Kanban's action-plus-busy explanation. Source syntax and diff checks only; accessibility announcement parity remains unqualified.
 
 Launch-window busy-state propagation — 2026-12-05: the host now sends launchingTaskId as a lightweight webview event before launch validation/approval and clears it on rejection/cancellation. On approval, it retains the launch state until activeTaskId is published, avoiding an enabled-control gap. Task-list and Kanban actions plus Team map answer/review controls use a shared taskWorkBusy predicate covering queue, launch, active task and active controllers; disabled wait text identifies the task being prepared when available. Source syntax and diff checks only; race and installed-webview behavior remain unqualified.
+
+## Workspace overview and workflow navigation
+
+The Agent Multiplexer exposes an **Info** tab that summarizes each open project, its task status counts, queued/running/review counts, and prepared task worktrees with their current integration status. The project selector is labeled for its role in choosing the task board and worktree base folder. The workflow canvas uses status-colored nodes, explicit per-node Edit controls, and a concise queue progression cue; task cards remain directly editable from Kanban. Bulk configuration for selected Flow nodes opens from a selection-aware toolbar action in a native dialog, keeping the canvas clear for arranging and connecting tasks. The workflow editor omits the minimap. A full-screen control moves the Multiplexer view into a maximized VS Code panel and returns it to the sidebar. Browser and host tests cover these controls; installed-editor behavior remains a release qualification item.
+
+## Kanban task cards and conversation navigation
+
+Each Kanban task card can collapse to its title, status and a short outcome line; compact state is saved in webview state per task. The Kanban board and its lanes provide vertical scrolling while retaining horizontal lane navigation. Task configuration is presented in a native modal dialog, opened from a task card, flow node, or the board's detailed task action. The Coding Agent conversation header provides previous/next navigation across saved Multiplexer task conversations when multiple task sessions are available, and otherwise navigates saved chat sessions. It exposes an edit-configuration action when the current conversation is linked to a Multiplexer task. The conversation dialog edits the task title, outcome, priority, agent, provider, model, mode, edit permission and command permission, then saves through the same validated task-board path without starting a run. The full task configuration dialog remains available from the board and workflow canvas.
+
+## Task views and named chat sessions
+
+The project selector identifies the workspace folder whose board and task worktrees are in view. Kanban, Queue, and Flow are alternate full-width views over the same project task records. Queue orders active and archived-excluded task records top to bottom and opens the standard task configuration dialog for edits. Flow visualizes prerequisite edges; Kanban groups by task lifecycle or owner. Typed input and output schemas are collapsed by default in task configuration.
+
+The Multiplexer header can start a fresh RabbitHole session and manage saved sessions. Session management supports switching, deleting saved sessions, and assigning a name and description. Session labels and descriptions are workspace-scoped editor state; deleting a session removes its saved runtime session. `MULTIPLEXER.md` and `MULTIPLEXER.drawio.svg` document the fleet, project, task, worktree, and task-view relationships.
+
+## Team planning and global task settings
+
+Plan a Team can select a machine-global reusable built-in task template and apply its full supported task configuration to every proposed draft. The review cards expose agent assignment, multi-agent role selection, human review gates, task text, and dependencies; the remaining template configuration is summarized as inherited defaults and is applied when drafts are saved. The planner also displays the machine-global queue concurrency settings (parallel built-in tasks, parallel CLI tasks, and CLI slot limit). Queue settings remain global execution behavior and are honored by the normal queue runner. A missing or deleted template blocks planning rather than silently using stale settings.
+
+## Paused question permission changes and answers
+
+When a paused Multiplexer task is resumed, the host applies the task’s currently saved edit and command permissions to the saved runtime session before continuing. Saved plan-mode sessions remain read-only. This keeps task configuration authoritative after a user changes permissions while answering a question. Paused task cards expose a direct configuration action; the answer prompt also opens task configuration and offers editable suggested answers from the machine-scoped `codingagent.multiplexerAnswerPresets` setting. Suggested answers prefill the response and never submit it until the user accepts it.
+
+
+Flow bulk task configuration dialog slice — 2026-12-06: removed the selected-task configuration form from the Flow canvas and moved it into a native dialog opened by a selection-aware “Configure selected” toolbar action. Bulk task, agent/model, skills, tool allowlist, permission, verification, and typed-port apply paths remain unchanged. Production webview coverage verifies the form is absent from the canvas, selection opens the dialog, existing apply actions still dispatch, the dialog closes, and the 390px layout passes.
+
+
+## Fleet, attention inbox, and board visibility
+
+The Multiplexer top-level tabs separate the project **Board**, the cross-project **Fleet**, and the cross-project **Attention needed** inbox. Fleet aggregates task activity from all open project folders. Attention needed includes every task whose current state asks for a user answer, result review, inbox decision, failure/interruption/cancellation inspection, or overdue-date decision; deferring an item in the Fleet filter does not hide it from this inbox. The host retains all attention tasks ahead of the ordinary Fleet task cap and scans every open project board. Board/Kanban remains scoped to the selected project and all its non-archived tasks; lane content uses page scrolling rather than short nested lane scroll areas. Active search/filter state is made visible through shown/total counts and a clear-filters action. Browser coverage exercises independent tab visibility, an attention result larger than 100 cards, deferred attention visibility, all six board lanes, and the 390px layout. The host test includes more than 500 attention tasks spread across more than 50 open project boards.
