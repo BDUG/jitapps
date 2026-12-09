@@ -1,5 +1,6 @@
 'use strict';
 const Usage=require('./usage.cjs'),References=require('./attachments.cjs');
+const Guardrails=require('./guardrails.cjs');
 function emit(callback,value){try{callback(value);}catch{ /* Telemetry must never fail or replay a model attempt. */ }}
 class ProviderError extends Error{constructor(message,{code='provider_error',status=null,retryable=false,retryAfterMs=null}={}){super(message);this.name='ProviderError';Object.assign(this,{code,status,retryable,retryAfterMs});}}
 function retryAfter(value,now=Date.now()){if(typeof value!=='string'||!value.trim())return null;const raw=value.trim();if(/^\d+(?:\.\d+)?$/.test(raw)){const n=Number(raw)*1000;return Number.isFinite(n)?n:null;}const date=Date.parse(raw);return Number.isFinite(date)?Math.max(0,date-now):null;}
@@ -59,18 +60,21 @@ async function send(prepared,signal,transport,onUsage){const {url,headers,body,r
  let status=response.status;
  let relayRetryAfter=null;if(relay&&status===502){try{const failure=await response.json();if(failure?.code==='provider_http_error'&&Number.isInteger(failure.providerStatus)&&failure.providerStatus>=400&&failure.providerStatus<=599)status=failure.providerStatus;if(typeof failure?.retryAfter==='string')relayRetryAfter=failure.retryAfter;}catch{ /* Unrecognized envelopes keep the relay status. */ }}
  const retryable=[408,429,500,502,503,504].includes(status),code=status===429?'provider_rate_limit':[401,403].includes(status)?'provider_auth':status===413?'provider_context_limit':retryable?'provider_unavailable':'provider_http';const advice=[401,403].includes(status)?'Check the provider key and access permissions.':status===413?'Reduce attachments or input context before resuming.':status===404?'Check the endpoint and model deployment.':'Check the provider configuration or retry later.';const retryAfterMs=retryAfter(response.headers?.get('retry-after'))??(relay?retryAfter(relayRetryAfter):null);throw new ProviderError('Model request failed (HTTP '+status+'). '+advice,{status,code,retryable,retryAfterMs});}let data;try{data=await response.json();}catch{throw new ProviderError('Model returned unreadable JSON.',{code:'provider_invalid_json',retryable:true});}emit(onUsage,Usage.normalize(data.usage));const text=bedrock?(data.output?.message?.content||[]).map(b=>b?.text||'').join(''):responseText(relay?data.text:data.choices?.[0]?.message?.content);if(data.incomplete||data.choices?.[0]?.finish_reason==='length'||data.stopReason==='max_tokens')throw new ProviderError('Model output was truncated. No partial action was applied; resume after adjusting the provider output limit.',{code:'provider_truncated'});if(typeof text!=='string'||!text.trim())throw new ProviderError('Provider returned no text. No action was submitted.',{code:'provider_empty',retryable:true});return parseReply(text);}
-async function complete(config,key,request,signal,transport=localTransport,onUsage=()=>{}){return send(prepare(config,key,request),signal,transport,onUsage);}
+async function complete(config,key,request,signal,transport=localTransport,onUsage=()=>{}){const safeRequest=Guardrails.redactValue(request);return Guardrails.redactValue(await send(prepare(config,key,safeRequest),signal,transport,onUsage));}
 async function completeWithRetry(config,key,request,signal,{transport=localTransport,sleep=wait,onRetry=()=>{},onAttempt=()=>{},now=()=>performance.now(),shouldPause=()=>false,random=Math.random}={}){
- if(config.transport==='web'){if(signal?.aborted)throw new ProviderError('Web model request cancelled',{code:'request_cancelled'});if(typeof config.webComplete!=='function')throw Error('Web models require an interactive host');const text=await new Promise((resolve,reject)=>{const abort=()=>reject(new ProviderError('Web model request cancelled',{code:'request_cancelled'}));signal?.addEventListener('abort',abort,{once:true});Promise.resolve().then(()=>config.webComplete(config,request,signal)).then(resolve,reject).finally(()=>signal?.removeEventListener('abort',abort));});if(signal?.aborted)throw new ProviderError('Web model request cancelled',{code:'request_cancelled'});return parseReply(text);}
+ if(signal?.aborted)throw new ProviderError(config.transport==='web'?'Web model request cancelled':'Model request stopped or timed out.',{code:'request_cancelled'});
+ if(config.transport!=='web'&&shouldPause())throw new ProviderError('Model retry paused before the next request.',{code:'request_paused'});
+ const safeRequest=Guardrails.redactValue(request);
+ if(config.transport==='web'){if(signal?.aborted)throw new ProviderError('Web model request cancelled',{code:'request_cancelled'});if(typeof config.webComplete!=='function')throw Error('Web models require an interactive host');const text=await new Promise((resolve,reject)=>{const abort=()=>reject(new ProviderError('Web model request cancelled',{code:'request_cancelled'}));signal?.addEventListener('abort',abort,{once:true});Promise.resolve().then(()=>config.webComplete(config,safeRequest,signal)).then(resolve,reject).finally(()=>signal?.removeEventListener('abort',abort));});if(signal?.aborted)throw new ProviderError('Web model request cancelled',{code:'request_cancelled'});return Guardrails.redactValue(parseReply(text));}
  const retries=config.maxModelRetries??2;if(!Number.isInteger(retries)||retries<0||retries>3)throw Error('Model retry budget must be 0–3');
  // Keep the immutable encoded payload local to this request; never cache across turns/models.
- const identity={sessionId:request.sessionId,step:request.step};
+ const identity={sessionId:safeRequest.sessionId,step:safeRequest.step};
  let prepared;
  for(let attempt=0;;attempt++){
   if(signal?.aborted)throw new ProviderError('Model request stopped or timed out.',{code:'request_cancelled'});
-  if(shouldPause())throw new ProviderError('Model retry paused before the next request.',{code:'request_paused'});
+  if(attempt>0&&shouldPause())throw new ProviderError('Model retry paused before the next request.',{code:'request_paused'});
   const started=now();let usage=null;const report=(ok,error)=>emit(onAttempt,{kind:'modelAttempt',sessionId:identity.sessionId,step:identity.step,attempt:attempt+1,ok,durationMs:Math.max(0,Math.round(now()-started)),usage,...(error instanceof ProviderError?{code:error.code,status:error.status}:{})});
-  try{prepared??=prepare(config,key,request);const result=await send(prepared,signal,transport,value=>{usage=value;});report(true);return result;}catch(error){report(false,error);
+  try{prepared??=prepare(config,key,safeRequest);const result=Guardrails.redactValue(await send(prepared,signal,transport,value=>{usage=value;}));report(true);return result;}catch(error){report(false,error);
    if(!(error instanceof ProviderError)||!error.retryable||signal?.aborted||shouldPause()||attempt>=retries)throw error;
    if(error.retryAfterMs>30000)throw new ProviderError(error.message+' The provider asks for a wait longer than 30 seconds. Resume later; its requested delay was not shortened.',{code:error.code,status:error.status,retryAfterMs:error.retryAfterMs});
    const delayMs=Math.ceil(Math.max(1000*2**attempt*(0.8+Math.max(0,Math.min(1,random()))*.4),error.retryAfterMs||0));
@@ -79,5 +83,5 @@ async function completeWithRetry(config,key,request,signal,{transport=localTrans
   }
  }
 }
-function prepareWebRequest(request){return prepare({transport:'openai',endpoint:'https://example.com',model:''},'',request).body;}
+function prepareWebRequest(request){return prepare({transport:'openai',endpoint:'https://example.com',model:''},'',Guardrails.redactValue(request)).body;}
 module.exports={prepareWebRequest,endpoint,extraHeaders,parseReply,complete,completeWithRetry,ProviderError,retryAfter,localTransport};

@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from .contracts import PROTOCOL, SCHEMAS, check_schema, contract, validate
+from . import guardrails as guardrail_api
 
 DEFAULTS = dict(modelCalls=500, toolCalls=500, elapsedMs=600000, sessionBytes=8000000, responseBytes=1000000)
 
@@ -16,7 +17,7 @@ def encoded(value):
 
 
 def capabilities():
-    return dict(protocol=PROTOCOL, contractVersion=1, toolContractVersions=[1], features=['host-tools','context-providers','policy','session-store','tenant-isolation','lease','budgets','preflight','replay','streaming'], codingGuarantees=[])
+    return dict(protocol=PROTOCOL, contractVersion=1, toolContractVersions=[1], features=['host-tools','context-providers','policy','guardrails','secret-redaction','destructive-command-blocker','session-store','tenant-isolation','lease','budgets','preflight','replay','streaming'], codingGuarantees=[])
 
 
 class MemorySessionStore:
@@ -51,8 +52,9 @@ class MemorySessionStore:
 
 
 class CoreAgent:
-    def __init__(self, *, model, tools=(), context_providers=(), policy=None, session_store=None, on_event=None, budgets=None, tenant='default', required_capabilities=()):
+    def __init__(self, *, model, tools=(), context_providers=(), policy=None, guardrails=(), session_store=None, on_event=None, budgets=None, tenant='default', required_capabilities=()):
         self.model, self.tools, self.context_providers = model, list(tools), list(context_providers)
+        self.guardrails = list(guardrails)
         self.policy, self.store = policy or {}, session_store if session_store is not None else MemorySessionStore()
         self.on_event = on_event if on_event is not None else lambda event: None
         self.limits, self.tenant = {**DEFAULTS, **(budgets or {})}, tenant
@@ -82,6 +84,7 @@ class CoreAgent:
         for key, value in self.policy.items():
             if key not in ('authorize','complete','preflight') or not callable(value):
                 issues.append('Invalid policy hook: '+key)
+        issues.extend(guardrail_api.validate_guardrails(self.guardrails))
         if any(not callable(provider) for provider in self.context_providers):
             issues.append('context_providers must be callable')
         if any(feature not in capabilities()['features'] for feature in self.required_capabilities):
@@ -134,6 +137,23 @@ class CoreAgent:
         self._emit('session_status',dict(status=status,**extra))
         return dict(status=status, sessionId=self.state['id'], usage=copy.deepcopy(self.state['usage']), **extra)
 
+    def _check_guardrails(self, phase, value):
+        if phase == 'tool_call':
+            finding = guardrail_api.check_destructive_action(value)
+            if finding:
+                return dict(allowed=False, **finding)
+        return guardrail_api.evaluate_guardrails(self.guardrails, phase, value, self.snapshot())
+
+    def _record_guardrail_denial(self, finding):
+        self._emit('guardrail_denied', dict(id=finding.get('id', 'host_guardrail'), phase=finding['phase'], tool=finding.get('tool'), reason=finding.get('reason', 'Guardrail denied this operation.')))
+
+    def _withhold_guarded_result(self, result, phase='tool_result'):
+        finding = self._check_guardrails(phase, result)
+        if finding['allowed']:
+            return result
+        self._record_guardrail_denial({**finding, 'tool': result.get('tool')})
+        return dict(callId=result['callId'], tool=result['tool'], ok=False, error=dict(code='guardrail_denied', message='Tool result was withheld by a guardrail.', retryable=False))
+
     def _elapsed(self):
         return self.elapsed_base + (time.monotonic()-self.started)*1000 >= self.limits['elapsedMs']
 
@@ -174,6 +194,10 @@ class CoreAgent:
             self.elapsed_base = 0
             if 'preflight' in self.policy and self.policy['preflight'](self.snapshot()) is not True:
                 raise PermissionError('Host preflight denied')
+            finding = self._check_guardrails('input', dict(source='goal', text=goal))
+            if not finding['allowed']:
+                self._record_guardrail_denial(finding)
+                return self._finish('paused', reason='guardrail_denied', guardrail=finding.get('id'))
             self._save()
             return self._drive(cancel_event)
         return self._lease(identity,start)
@@ -187,6 +211,10 @@ class CoreAgent:
             self.state['permissions'] = dict(edits=allow_edits is True and loaded['permissions']['edits'],commands=allow_commands is True and loaded['permissions']['commands'])
             self.state['status'], self.state['invalid'] = 'running', 0
             if answer:
+                finding = self._check_guardrails('input', dict(source='followup', text=answer))
+                if not finding['allowed']:
+                    self._record_guardrail_denial(finding)
+                    return self._finish('paused', reason='guardrail_denied', guardrail=finding.get('id'))
                 self._emit('user',dict(text=answer))
             return self._drive(cancel_event)
         return self._lease(identity,restore)
@@ -200,7 +228,8 @@ class CoreAgent:
             contract('ToolResult',result)
             if any(result[key] != self.state['pending'][key] for key in ('callId','tool')):
                 raise ValueError('Pending identity mismatch')
-            self._emit('tool_result',result)
+            safe_result = self._withhold_guarded_result(result)
+            self._emit('tool_result',safe_result)
             self.state['pending'], self.state['status'] = None, 'paused'
             self._save()
         return self._lease(identity,resolve)
@@ -228,7 +257,7 @@ class CoreAgent:
             contract('ModelRequest',request)
             self.state['usage']['modelCalls'] += 1
             self._save()
-            output = self.model(copy.deepcopy(request))
+            output = self.model(guardrail_api.redact_value(request))
             try:
                 if not isinstance(output,(dict,str)):
                     text = ''
@@ -245,11 +274,12 @@ class CoreAgent:
                     raise ValueError('Model response size budget exhausted')
                 if cancelled():
                     return self._finish('paused',reason='cancelled')
-                self._emit('model_response',dict(step=step,response=output))
                 response = json.loads(output) if isinstance(output,str) else copy.deepcopy(output)
+                response = guardrail_api.redact_value(response)
                 contract('ModelResponse',response)
                 if response['sessionId'] != identity or response['step'] != step:
                     raise ValueError('Response identity mismatch')
+                self._emit('model_response',dict(step=step,response=guardrail_api.redact_value(output)))
             except (ValueError,TypeError) as exception:
                 if 'session size budget' in str(exception) or getattr(exception,'sdk_observer',False) or getattr(exception,'sdk_persistence',False):
                     raise
@@ -260,9 +290,23 @@ class CoreAgent:
                 continue
             if self._elapsed():
                 return self._finish('paused',reason='elapsed_budget')
+            finding = self._check_guardrails('model_output', response)
+            if not finding['allowed']:
+                self._record_guardrail_denial(finding)
+                self.state['invalid'] += 1
+                if self.state['invalid'] >= 3:
+                    return self._finish('waiting',reason='guardrail_denied',guardrail=finding.get('id'))
+                continue
             if response['status'] == 'ask':
                 return self._finish('waiting',question=response['question'])
             if response['status'] == 'done':
+                finding = self._check_guardrails('completion', response)
+                if not finding['allowed']:
+                    self._record_guardrail_denial(finding)
+                    self.state['invalid'] += 1
+                    if self.state['invalid'] >= 3:
+                        return self._finish('waiting',reason='guardrail_denied',guardrail=finding.get('id'))
+                    continue
                 if 'complete' in self.policy and self.policy['complete'](copy.deepcopy(response),self.snapshot()) is not True:
                     self._emit('error',dict(error=dict(code='completion_denied',message='Host rejected completion',retryable=False)))
                     self.state['invalid'] += 1
@@ -287,6 +331,10 @@ class CoreAgent:
                 validate(tool['parameters'],action['args'])
                 if tool['permission'] != 'read' and self.state['permissions'][tool['permission']] is not True:
                     raise PermissionError('Tool permission denied')
+                finding = self._check_guardrails('tool_call', action)
+                if not finding['allowed']:
+                    self._record_guardrail_denial({**finding, 'tool': action['tool']})
+                    raise PermissionError('Guardrail denied tool call: '+str(finding.get('id', 'host_guardrail')))
                 if 'authorize' in self.policy and self.policy['authorize'](copy.deepcopy(action),self.snapshot()) is not True:
                     raise PermissionError('Host denied tool')
                 if tool['available'] is not None and tool['available'](copy.deepcopy(context),self.snapshot()) is not True:
@@ -309,6 +357,7 @@ class CoreAgent:
                 if self.state['pending']:
                     raise
                 result = dict(callId=call_id,tool=action['tool'],ok=False,error=dict(code='tool_denied',message=str(exception),retryable=False))
+            result = self._withhold_guarded_result(result)
             contract('ToolResult',result)
             self._emit('tool_result',result)
             self.state['pending'] = None
@@ -316,6 +365,13 @@ class CoreAgent:
 
     async def _maybe_await(self, value):
         return await value if inspect.isawaitable(value) else value
+
+    async def _async_check_guardrails(self, phase, value):
+        if phase == 'tool_call':
+            finding = guardrail_api.check_destructive_action(value)
+            if finding:
+                return dict(allowed=False, **finding)
+        return await guardrail_api.evaluate_guardrails_async(self.guardrails, phase, value, self.snapshot())
 
     async def _async_emit(self, kind, value):
         event = dict(protocol=PROTOCOL, sessionId=self.state['id'], index=len(self.state['events']), kind=kind, value=copy.deepcopy(value))
@@ -338,6 +394,16 @@ class CoreAgent:
         await self._async_emit('session_status', dict(status=status, **extra))
         return dict(status=status, sessionId=self.state['id'], usage=copy.deepcopy(self.state['usage']), **extra)
 
+    async def _async_record_guardrail_denial(self, finding):
+        await self._async_emit('guardrail_denied', dict(id=finding.get('id', 'host_guardrail'), phase=finding['phase'], tool=finding.get('tool'), reason=finding.get('reason', 'Guardrail denied this operation.')))
+
+    async def _async_withhold_guarded_result(self, result):
+        finding = await self._async_check_guardrails('tool_result', result)
+        if finding['allowed']:
+            return result
+        await self._async_record_guardrail_denial({**finding, 'tool': result.get('tool')})
+        return dict(callId=result['callId'], tool=result['tool'], ok=False, error=dict(code='guardrail_denied', message='Tool result was withheld by a guardrail.', retryable=False))
+
     async def async_run(self, goal, *, allow_edits=False, allow_commands=False, cancel_event=None):
         """Asynchronous CoreAgent driver supporting async models, tools, providers, and async streaming."""
         if self.lock.locked():
@@ -356,6 +422,10 @@ class CoreAgent:
                 self.elapsed_base = 0
                 if 'preflight' in self.policy and (await self._maybe_await(self.policy['preflight'](self.snapshot()))) is not True:
                     raise PermissionError('Host preflight denied')
+                finding = await self._async_check_guardrails('input', dict(source='goal', text=goal))
+                if not finding['allowed']:
+                    await self._async_record_guardrail_denial(finding)
+                    return await self._async_finish('paused', reason='guardrail_denied', guardrail=finding.get('id'))
                 self._save()
                 return await self._async_drive(cancel_event)
             finally:
@@ -384,7 +454,7 @@ class CoreAgent:
             contract('ModelRequest', request)
             self.state['usage']['modelCalls'] += 1
             self._save()
-            output = await self._maybe_await(self.model(copy.deepcopy(request)))
+            output = await self._maybe_await(self.model(guardrail_api.redact_value(request)))
             try:
                 if hasattr(output, '__aiter__'):
                     text = ''
@@ -412,11 +482,12 @@ class CoreAgent:
                     raise ValueError('Model response size budget exhausted')
                 if cancelled():
                     return await self._async_finish('paused', reason='cancelled')
-                await self._async_emit('model_response', dict(step=step, response=output))
                 response = json.loads(output) if isinstance(output, str) else copy.deepcopy(output)
+                response = guardrail_api.redact_value(response)
                 contract('ModelResponse', response)
                 if response['sessionId'] != identity or response['step'] != step:
                     raise ValueError('Response identity mismatch')
+                await self._async_emit('model_response', dict(step=step, response=guardrail_api.redact_value(output)))
             except (ValueError, TypeError) as exception:
                 if 'session size budget' in str(exception) or getattr(exception, 'sdk_observer', False) or getattr(exception, 'sdk_persistence', False):
                     raise
@@ -425,9 +496,23 @@ class CoreAgent:
                 if self.state['invalid'] >= 3:
                     return await self._async_finish('waiting', reason='invalid_response')
                 continue
+            finding = await self._async_check_guardrails('model_output', response)
+            if not finding['allowed']:
+                await self._async_record_guardrail_denial(finding)
+                self.state['invalid'] += 1
+                if self.state['invalid'] >= 3:
+                    return await self._async_finish('waiting', reason='guardrail_denied', guardrail=finding.get('id'))
+                continue
             if response['status'] == 'ask':
                 return await self._async_finish('waiting', question=response['question'])
             if response['status'] == 'done':
+                finding = await self._async_check_guardrails('completion', response)
+                if not finding['allowed']:
+                    await self._async_record_guardrail_denial(finding)
+                    self.state['invalid'] += 1
+                    if self.state['invalid'] >= 3:
+                        return await self._async_finish('waiting', reason='guardrail_denied', guardrail=finding.get('id'))
+                    continue
                 if 'complete' in self.policy and (await self._maybe_await(self.policy['complete'](copy.deepcopy(response), self.snapshot()))) is not True:
                     await self._async_emit('error', dict(error=dict(code='completion_denied', message='Host rejected completion', retryable=False)))
                     self.state['invalid'] += 1
@@ -450,6 +535,10 @@ class CoreAgent:
                 validate(tool['parameters'], action['args'])
                 if tool['permission'] != 'read' and self.state['permissions'][tool['permission']] is not True:
                     raise PermissionError('Tool permission denied')
+                finding = await self._async_check_guardrails('tool_call', action)
+                if not finding['allowed']:
+                    await self._async_record_guardrail_denial({**finding, 'tool': action['tool']})
+                    raise PermissionError('Guardrail denied tool call: '+str(finding.get('id', 'host_guardrail')))
                 if 'authorize' in self.policy and (await self._maybe_await(self.policy['authorize'](copy.deepcopy(action), self.snapshot()))) is not True:
                     raise PermissionError('Host denied tool')
                 self.state['pending'] = dict(callId=call_id, tool=action['tool'], args=copy.deepcopy(action['args']))
@@ -467,6 +556,7 @@ class CoreAgent:
                     raise
                 result = dict(callId=call_id, tool=action['tool'], ok=False, error=dict(code='tool_denied', message=str(exception), retryable=False))
             contract('ToolResult', result)
+            result = await self._async_withhold_guarded_result(result)
             await self._async_emit('tool_result', result)
             self.state['pending'] = None
             self._save()

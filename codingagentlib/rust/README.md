@@ -69,6 +69,16 @@ Private native state is `<workspace>/.codingagentlib-rust/`, format `codingagent
 
 Text file/script operations accept at most 2 MB, with Unicode-character paging (default 12,000, maximum 32,000 characters). Lists default to 100 items, maximum 1,000 per page. Workspace manifests are limited to 100,000 files; packages to 1,000 changed files and 100 MB. Commands accept 100 arguments, up to 20,000 characters each. The combined output guard is 8 MB and is polled every 10 ms; a program can briefly exceed it. Oversized output is retained on disk but full retrieval is refused, with a clear error. ZIPs store data uncompressed.
 
+## Wisper conversation archives
+
+The `wisper` module validates the shared `wisper-conversation/v1` archive,
+migrates legacy `suite-conversation/v1` chat exports with `from_legacy`, and
+projects a session snapshot with `from_session`. `to_transcript` returns visible
+messages and linked reference interactions. Agent events retain their original
+kind/value payloads, call IDs, order and available timestamps. Archives never
+restore a runtime session, permissions, pending calls or executable proposals.
+See [WISPER-SPEC.md](../../specs/WISPER-SPEC.md).
+
 Commands run with the host account's OS permissions. The allowlist and workspace file-tool checks are not an OS sandbox: an allowed interpreter can read/write outside the workspace. Use a container or OS isolation when required. On Unix, timed-out/cancelled command process groups are killed, including children that remain in that group. Windows currently terminates the direct child only; hosts requiring descendant isolation should use a Windows Job Object/container. Processes that deliberately detach require host-level isolation on every platform.
 
 ## Verify
@@ -196,6 +206,18 @@ produce bounded repair feedback or pause, never an automatic completion. Judge
 calls consume model-call and response-size budgets. See [the feature guide](../FEATURES.md)
 for callback signatures, event evidence and differences from Python/JS ReAct.
 Native tool health now exposes canonical `parameters` and `args` schemas.
+
+## Portable SDK guardrails
+
+`CoreOptions.guardrails` accepts phase-scoped host callbacks for `input`,
+`model_output`, `tool_call`, `tool_result` and `completion`. Use
+`Guardrail::new(id, phases, callback)` and return
+`GuardrailDecision::allow()` or `GuardrailDecision::deny(reason)`. Errors and
+denials fail closed and produce `guardrail_denied` events. The built-in bounded
+destructive-command rules run before tool callbacks. Provider-bound requests and
+model-response events redact common credentials; native tool receipts retain
+original data and remain host storage responsibility. See the [cross-language
+API and guardrail limits](../SDK.md#guardrails).
 
 
 SuiteDB's explicit native loopback HTTP client retains a 1 MiB request cap and a

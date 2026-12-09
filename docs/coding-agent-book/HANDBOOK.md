@@ -85,6 +85,28 @@ with Runtime('/path/to/workspace', ['python3']) as rt:
     res = agent.run('Generate and run helper script', allow_edits=True, allow_commands=True)
 ```
 
+Portable SDK hosts can add phase-specific, deny-only checks. They run before
+inference or tool effects and receive redacted copies of the event/state data:
+
+```python
+agent = create_agent(
+    model=my_model,
+    tools=tools,
+    guardrails=[{
+        'id': 'deny-delete-tool',
+        'phases': ['tool_call'],
+        'check': lambda ctx: (
+            {'action': 'deny', 'reason': 'Use the reviewed deletion workflow.'}
+            if ctx['value'].get('tool') == 'delete_file' else True
+        ),
+    }],
+)
+```
+
+Guardrail exceptions and ambiguous decisions deny. Existing tool permissions and
+command allowlists still apply; protect local session stores and event callbacks,
+which may retain original tool receipts. See the [guardrail reference](../../codingagentlib/SDK.md#guardrails).
+
 ### 1.4 Memory Management & 5 Memory Architectures
 - **Session Persistence by Default**: `rememberSessions=True` recalls prior sessions (`agentMemory.previousSessions`), `MemoryManager` items, and `UnifiedMemorySuite` evidence on each `turn`, and captures episodes/lessons on `finish`. Pass `remember_sessions=False` (or `--no-remember-sessions` in CLI) to opt out.
 - **`MemoryManager`**: 6 layered kinds (`fact`, `lesson`, `episode`, `preference`, `procedure`, `note`), importance + recency decay + usage scoring, near-duplicate merging, TTL expiry, `consolidate()`, and per-session `scratchpad`.
@@ -324,6 +346,13 @@ tokens. The optional provider can perform two edits plus completion within its
 three-step budget. The two-view `observation` protocol differs from the generic
 extension-pack demo's typed `tool_result` protocol; do not interchange envelopes.
 
+The portable **Wisper** envelope (`wisper-conversation/v1`) carries message
+content blocks, media references, interactions and optional agent-event history.
+JavaScript, Python and Rust SDKs validate and export session snapshots; imports
+remain reference data and never restore a run or apply an archived proposal. The
+suite chat loader also accepts legacy `suite-conversation/v1` files. See the
+[Wisper spec](../../specs/WISPER-SPEC.md) and [SDK reference](../../codingagentlib/SDK.md#wisper-conversation-archives).
+
 ```sh
 python3 codingagentlib/examples/two-views/verify.py
 ```
@@ -355,7 +384,7 @@ native `read_file`/`read_files` tools instead of treating a preview as a full fi
 For app hosts, run
 `CHROMIUM_PATH=/path/to/chromium node scripts/verify-app-readiness.cjs --report /tmp/app-readiness.json`
 with Playwright available through normal Node resolution or `NODE_PATH`. The
-runner checks shared capability access across all 22 apps and selected native
+runner checks shared capability access across all 20 apps and selected native
 review/recovery and import/export paths. Consult the
 [current evidence](../../specs/APPS-STATUS-REPORT.md) for actual commands and
 coverage; browser checks, editor-host checks, live model quality and external
@@ -576,7 +605,7 @@ model quality and throughput require separate evaluation.
 From the checkout run `./localrelayinference.sh`, answer the optional backup question,
 and, if yes, give the ZIP filename. Leave the terminal open for the owned local relay
 and Hugging Face LFM3 CPU host. RabbitHole settings are adapted and verified through
-the current installed extension. See [the complete runnable guide and screenshots](../../LOCALRELAYINFERENCE.md)
+the current installed extension. See [the complete runnable guide and screenshots](../LOCALRELAYINFERENCE.md)
 for limits, all parameters, backup/restore and a real short-prompt example. Standalone
 SDK hosts still supply a relay model callback; their tool permissions remain explicit.
 
@@ -585,7 +614,7 @@ repository guidance and tool schemas can exceed 8192 tokens even for “hello”
 A short startup probe verifies availability, not full editor context capacity.
 RabbitHole classifies the relay’s wrapped upstream HTTP status, so an HTTP 400
 input rejection is shown without automatic retries or raw provider error bodies.
-See [launcher limits and options](../../LOCALRELAYINFERENCE.md).
+See [launcher limits and options](../LOCALRELAYINFERENCE.md).
 
 Web browser automation dismisses recognized cookie-consent banners (accepting cookies), welcome dialogs and guest-chat entry controls across all ten editor providers. It also checks consent frames and delayed overlays while waiting for replies. Only visible named controls in recognized interstitials are eligible; conversation controls are excluded. Login, MFA and CAPTCHA still require the user. Local browser fixtures establish interaction behavior, not current live-site compatibility.
 

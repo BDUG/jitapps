@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 import warnings
+from unittest.mock import patch
 
 from codingagentlib import create_agent
 from codingagentlib.extension_pack.adapter import ExtensionPack
@@ -458,6 +459,8 @@ import json,os,socket,sys
 assert os.getuid()==65534
 assert 'NoNewPrivs:\\t1' in open('/proc/self/status').read()
 assert int(open('/sys/fs/cgroup/memory.max').read())==268435456
+assert not os.path.exists('/var/run/docker.sock') and not os.path.exists('/run/docker.sock')
+assert 'TLAL_SANDBOX_HOST_SENTINEL' not in os.environ
 try:
  open('/input/file.txt','w').write('forbidden')
 except OSError:
@@ -492,8 +495,9 @@ print(json.dumps(values))
             observed = [e['value']['result']['structuredContent']['result'] for e in agent.snapshot()['events']
                         if e['kind'] == 'tool_result'][-1]
             return result['usage']['modelCalls'], observed
-        baseline_calls, baseline = execute(sequential, 4)
-        batch_calls, consolidated = execute(batch, 1)
+        with patch.dict(os.environ, {'TLAL_SANDBOX_HOST_SENTINEL': 'host-only-fixture-secret'}):
+            baseline_calls, baseline = execute(sequential, 4)
+            batch_calls, consolidated = execute(batch, 1)
         self.assertTrue(consolidated['ok'], consolidated)
         self.assertEqual(json.loads(consolidated['stdout']), baseline)
         self.assertGreaterEqual((baseline_calls - batch_calls) / baseline_calls, .25)

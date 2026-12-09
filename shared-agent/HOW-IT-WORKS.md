@@ -12,7 +12,7 @@ There are three different places where content can live:
 | Open app project | The document, deck, diagram or code project currently open in the browser | `read_current_project` and `apply_project` use the app's native validation, optional review and Undo. |
 | Shared virtual disk | Files stored in this browser's shared IndexedDB storage | Explicit exports, imports or **Copy text to virtual disk** transfer content. A server file edit does not automatically update it. |
 
-In codeiX, a folder opened through **Open workspace folder** is another connection: **Save to folder** explicitly writes the browser project back to that selected directory. It does not change the agent server's configured directory. See the [codeiX guide](../codeiX/README.md).
+In codeiX, a folder opened through **Open workspace folder** is another connection: **Save to folder** explicitly writes the browser project back to that selected directory. It does not change the agent server's configured directory. See the [codeiX guide](../webapps/codeiX/README.md).
 
 **Review before applying** controls takeovers into the open app project. It does not postpone server file writes or command side effects until the end of a run. Choosing **Apply without review** still keeps schema, reference, permission and stale-edit checks.
 

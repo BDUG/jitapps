@@ -22,7 +22,7 @@ python3 server/server.py \
   --agent-allow-command git
 ```
 
-Open `http://localhost:8000/codeiX/` (or another suite app). Configure a model through the desktop AI provider settings. Select the Coding agent tab, check its workspace and allowed executables, enter a goal, select edit/command permissions and start. For example: “Inspect this project, fix the incorrect addition function, create a reusable verification script and run it before and after the fix.”
+Open `http://localhost:8000/webapps/codeiX/` (or another suite app). Configure a model through the desktop AI provider settings. Select the Coding agent tab, check its workspace and allowed executables, enter a goal, select edit/command permissions and start. For example: “Inspect this project, fix the incorrect addition function, create a reusable verification script and run it before and after the fix.”
 
 Normal server startup enables the repository workspace and installed Python, Node.js, npm and Git commands. Use `--agent-workspace` to select another directory. Repeated `--agent-allow-command` flags replace the default executable list. Use `--agent-no-commands` for file tools only, or `--disable-agent` to disable the runtime entirely. The runtime API requires the hosting server's own local HTTP origin and a request header; remote-hosted frontends cannot execute local commands through it. The AI provider relay can be configured separately.
 
@@ -246,7 +246,7 @@ A repair never bypasses permissions, stale-edit guards, schema validation or com
 
 ### Conversation and activity tools
 
-Open **Conversation tools** on the Chat tab to search complete messages (including off-page reply text, questions and options) and export Markdown or JSON. JSON retains original structured assistant content; Markdown is a readable transcript with questions, answers, feedback and proposal status. **Copy answer** copies the full answer. Use Ctrl+Enter or Command+Enter to send from the message field; Enter alone keeps a new line. These exports can include project data, so review them before sharing.
+Open **Conversation tools** on the Chat tab to search complete messages (including off-page reply text, questions and options) and export Markdown or Wisper JSON. Wisper retains stable message/turn IDs, visible text and media references, submitted question answers, feedback, comments, proposal status, and imported event history. It omits hidden provider request bodies and full document snapshots by default. **Copy answer** copies the full answer. Use Ctrl+Enter or Command+Enter to send from the message field; Enter alone keeps a new line.
 
 On the Coding agent tab, **Focus task** hides supporting workspace tools and session controls; **Show tools** restores them. Permissions and context live in the foldable **Run settings** beneath activity, while start, follow-up, pause and Stop remain beside the goal. Filter activity to actions/results or errors/response repairs, and search the full recorded text, including collapsed output. Long output is expandable. Reading earlier activity no longer forces scrolling to the newest event. All controls remain keyboard accessible.
 
@@ -258,7 +258,7 @@ The coding-agent checklist shows completed/total and blocked counts, a progress 
 
 ### Resume conversations and draft follow-ups
 
-**Export JSON** writes a portable `suite-conversation/v1` archive. **Load conversation** in Conversation tools accepts that archive, or earlier suite conversation JSON exports, from local or virtual disk. Files must match the app and contain user/assistant messages with text and optional validated media. Loading replaces chat history while preserving the current document, attachments and unsent draft. Archived proposals, questions and statuses become reference text; loading never applies an edit or reopens an executable proposal. A new model call receives imported-history metadata and the current document as authoritative. Cross-app archives are rejected.
+**Export JSON** writes a portable `wisper-conversation/v1` archive. **Load conversation** accepts Wisper, legacy `suite-conversation/v1`, or earlier unversioned suite conversation JSON exports from local or virtual disk. Files must match the app; content blocks, links, timestamps and attachments are validated. Legacy provider request bodies are discarded during migration. Loading replaces chat history while preserving the current document, attachments and unsent draft. Archived proposals, questions, statuses and SDK events stay reference data; loading never applies an edit, invokes a tool, restores permissions or resumes a session. A new model call receives imported-history metadata and the current document as authoritative. Cross-app archives are rejected. Remote attachments are never fetched automatically.
 
 **Undo conversation load** restores the previous chat and queued answers before new messages have been added; it preserves your current unsent draft. Once new exchanges exist, Undo refuses to overwrite them. Export the current conversation before loading another one if you need both histories. Archives are manual files, not automatic browser persistence, and do not bundle attachment files or relay credentials. JSON exports may contain original document context in message content; review before sharing.
 

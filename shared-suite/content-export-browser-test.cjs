@@ -5,7 +5,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage();
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.evaluate(async()=>{
    const packets=Array.from({length:30},(_,i)=>SuiteContentHubCore.pack('textiX','Export '+String(i).padStart(2,'0'),{name:'Native '+i,html:'<p>Exact '+i+'</p>'}));
    await SuiteTemplates.putMany('content-hub',packets.map(document=>({details:{name:document.name},document})));

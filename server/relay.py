@@ -169,6 +169,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         self.provider_trace=None
         self.inference_id=None
+        history_token_stats=None
         admin=self.path.startswith('/api/admin/')
         if self.path not in {'/api/chat','/api/admin/config','/api/admin/import','/api/admin/export','/api/admin/test'}:
             self.send_json(404, {'error':'Unknown API route'})
@@ -211,8 +212,9 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 # routingRevision is ignored for compatibility with installed
                 # extension builds; current routes are always read per request.
-                if not isinstance(data,dict) or not {'messages'}<=set(data) or set(data)-{'messages','app','modalities','trace','profileId','profileRevision','routingRevision','sessionSkills'}: raise ValueError('Send messages and an optional app ID; provider configuration belongs to the relay')
+                if not isinstance(data,dict) or not {'messages'}<=set(data) or set(data)-{'messages','app','modalities','trace','profileId','profileRevision','routingRevision','sessionSkills','historyTokenBudget'}: raise ValueError('Send messages and an optional app ID; provider configuration belongs to the relay')
                 if 'trace' in data and not isinstance(data['trace'],bool):raise ValueError('trace must be boolean')
+                if 'historyTokenBudget' in data and (type(data['historyTokenBudget']) is not int or not 256<=data['historyTokenBudget']<=16384):raise ValueError('Wisper history token budget must be between 256 and 16384')
                 if 'profileId' in data and (not isinstance(data['profileId'],str) or not data['profileId']):raise ValueError('Invalid provider profile ID')
                 if 'sessionSkills' in data:
                     skills=data['sessionSkills']
@@ -240,6 +242,9 @@ class Handler(SimpleHTTPRequestHandler):
                     profile=requested_profile or self.server.store.active()
                 if 'profileRevision' in data and not local_profile and data['profileRevision']!=relay_config.profile_identity(profile):raise ValueError('Saved model profile changed. Reload policy or start a new session.')
                 messages=data['messages']
+                if 'historyTokenBudget' in data:
+                    from server.wisper_context import project_messages
+                    messages,history_token_stats=project_messages(messages,data['historyTokenBudget'])
                 if hasattr(self.server,'skill_catalog'):
                     from server.skill_api import augment
                     messages,_=augment(self.server.skill_catalog,data,messages)
@@ -270,7 +275,9 @@ class Handler(SimpleHTTPRequestHandler):
             parsed = json.loads(payload)
             if not isinstance(parsed, dict):
                 raise ValueError('Provider response is not an object')
-            self.send_json(200,relay_config.response_content(profile,parsed))
+            result=relay_config.response_content(profile,parsed)
+            if history_token_stats is not None:result['wisperHistory']=history_token_stats
+            self.send_json(200,result)
         except urllib.error.HTTPError as error:
             if self.provider_trace is not None:
                 try:http_trace.response(self.provider_trace,error.code,error.headers,error.read())

@@ -38,7 +38,7 @@ const {spawn}=require('node:child_process');
   assert.equal(await ui.locator('[data-processes] script').count(),0);
   // Local routes must not be diagnosed as a missing remote API key in app chat.
   await page.route('**/api/health',route=>route.fulfill({json:{service:'tlal-relay',protocolVersion:2,providerDiagnosticsVersion:1,providerConfigured:false,inputModelRouting:true}}));
-  await page.goto('http://127.0.0.1:18764/graphiX/',{waitUntil:'domcontentloaded'});
+  await page.goto('http://127.0.0.1:18764/webapps/graphiX/',{waitUntil:'domcontentloaded'});
   await page.locator('#sai-launch').click();await page.locator('#sai-settings').click();await page.locator('#sai-test').click();
   await page.waitForFunction(()=>document.querySelector('#sai-relay-status').textContent.includes('saved input model routes'));
   assert.ok(!(await page.locator('#sai-relay-status').textContent()).includes('no provider API key'));

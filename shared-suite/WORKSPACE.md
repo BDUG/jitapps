@@ -77,7 +77,7 @@ node shared-suite/workspace-native-browser-test.cjs
 node shared-suite/browser-test.cjs
 ```
 
-The workspace browser test exercises all 22 apps and both sketchiX sub-editors: palette, validation/insights, persistent recovery and native restoration, downloadable handoffs and non-sending AI drafts. It also checks sanitized text replacement/import, stale-preview protection, cross-tool isolation, point quotas and mobile layout. Existing shared disk, AI and native editor tests remain relevant. No live provider or external execution is needed for these checks.
+The workspace browser test exercises all 20 apps and both sketchiX sub-editors: palette, validation/insights, persistent recovery and native restoration, downloadable handoffs and non-sending AI drafts. It also checks sanitized text replacement/import, stale-preview protection, cross-tool isolation, point quotas and mobile layout. Existing shared disk, AI and native editor tests remain relevant. No live provider or external execution is needed for these checks.
 
 ## Tool actions and portable inventories
 
@@ -104,7 +104,7 @@ Each action prepares a native validated change preview. **Apply reviewed changes
 
 **Draft a tool review in AI chat** inserts a tool-specific prompt into the Chat tab. Review and send it yourself; existing context/schema, paging and proposal review remain in use. Inventory generation never sends data to a provider automatically.
 
-Verification: `node shared-suite/capabilities-test.cjs` and, with a suite server, `BASE_URL=http://127.0.0.1:8000 node shared-suite/capabilities-browser-test.cjs`. Browser checks cover every action against native validators, reviewed application/recovery, inventory export and AI drafting across all 22 apps and both sketchiX sub-editors.
+Verification: `node shared-suite/capabilities-test.cjs` and, with a suite server, `BASE_URL=http://127.0.0.1:8000 node shared-suite/capabilities-browser-test.cjs`. Browser checks cover every action against native validators, reviewed application/recovery, inventory export and AI drafting across all 20 apps and both sketchiX sub-editors.
 
 ### Bulk edit
 
@@ -376,7 +376,7 @@ codes do not satisfy numeric filters. Export refuses a stale session snapshot
 until Refresh. This inventory never runs a command or rewrites the audit log.
 
 Browser verification: `CHROMIUM_PATH=/path/to/chrome node shared-suite/inventory-fields-browser-test.cjs`.
-The test starts a private temporary server and visits all 22 apps, checks native
+The test starts a private temporary server and visits all 20 apps, checks native
 inventory access, exercises field controls with deterministic inventory records,
 verifies full filtered exports and unchanged source, and covers native preview,
 Apply and recovery in the four newly wired document editors. It separately checks

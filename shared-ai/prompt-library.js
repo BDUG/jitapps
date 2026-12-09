@@ -1,12 +1,13 @@
 (function () {
   "use strict";
   const T = window.SuiteTemplates,
-    C = window.SuitePromptLibraryCore;
+    C = window.SuitePromptLibraryCore,
+    pathSegments = location.pathname.split("/").filter(Boolean);
   if (!T || !C) return;
   const app =
       window.SuiteWorkspaceAdapter?.name ||
       window.SuiteAgentAdapter?.name ||
-      location.pathname.split("/").filter(Boolean)[0],
+      (pathSegments[0] === "webapps" ? pathSegments[1] : pathSegments[0]),
     make = (tag, text) => {
       const n = document.createElement(tag);
       if (text !== undefined) n.textContent = text;

@@ -15,6 +15,7 @@ const MAX_EVENT_BYTES = 2000;
 const MAX_RUNTIME_RECORDS = 500;
 const RUNTIME_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const POLL_MS = 250;
+const STARTUP_TIMEOUT_MS = 15_000;
 const TERMINAL = new Set(['complete', 'failed', 'cancelled', 'interrupted']);
 
 function safeId(value) {
@@ -239,10 +240,41 @@ class MultiplexerCliSupervisor {
       void readState(paths.statePath).then((state) => state && writeAtomic(paths.statePath, { ...state, status: 'failed', reason: String(error.message || 'Could not start detached CLI supervisor').slice(0, 240), updatedAt: Date.now() })).catch(() => {});
     });
     child.once('close', () => { if (this.children.get(paths.key) === child) this.children.delete(paths.key); });
-    const abort = () => { void this.stop(workspaceRoot, task.id); };
+    let ready = false, abortRequested = !!signal?.aborted;
+    const abort = () => {
+      abortRequested = true;
+      if (ready) void this.stop(workspaceRoot, task.id);
+    };
     signal?.addEventListener('abort', abort, { once: true });
-    if (signal?.aborted) abort();
-    return { key: paths.key, taskId: task.id, workspaceRoot, statePath: paths.statePath };
+    const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+    try {
+      for (;;) {
+        const state = await readState(paths.statePath);
+        if (state?.status === 'running') break;
+        if (state && state.status !== 'starting') throw Error(state.reason || `Detached CLI supervisor failed during startup (${state.status}).`);
+        if (child.exitCode !== null || child.signalCode !== null) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          const exited = await readState(paths.statePath);
+          if (exited?.status === 'running') break;
+          if (exited?.status !== 'starting') throw Error(exited?.reason || 'Detached CLI supervisor exited during startup.');
+          throw Error('Detached CLI supervisor exited before becoming ready.');
+        }
+        if (Date.now() >= deadline) {
+          child.kill('SIGTERM');
+          const failed = { ...state, status: 'failed', reason: 'Detached CLI supervisor did not become ready before the startup deadline.', updatedAt: Date.now() };
+          await writeAtomic(paths.statePath, failed);
+          await fs.unlink(paths.requestPath).catch(() => {});
+          throw Error(failed.reason);
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      ready = true;
+      if (abortRequested || signal?.aborted) abort();
+      return { key: paths.key, taskId: task.id, workspaceRoot, statePath: paths.statePath };
+    } catch (error) {
+      signal?.removeEventListener('abort', abort);
+      throw error;
+    }
   }
 
   async stop(workspaceRoot, taskId) {

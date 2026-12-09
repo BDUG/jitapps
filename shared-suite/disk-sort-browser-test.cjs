@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});
  try{
   const page=await browser.newPage(),base=process.env.BASE_URL||'http://127.0.0.1:8013';
-  await page.goto(base+'/textiX/');
+  await page.goto(base+'/webapps/textiX/');
   await page.evaluate(async()=>{
    const entries=[{path:'z-folder',kind:'folder',modified:0},...[
     ['node10.txt',10,'text/plain',100],['node2.svg',2,'image/svg+xml',300],['alpha.txt',1,'text/plain',200]

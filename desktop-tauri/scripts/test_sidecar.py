@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as folder:
                 continue
             if line.startswith('Desktop suite, AI relay and web research listening on '):base='http://'+line.strip().split(' on ')[1];break
         assert base,'Sidecar readiness timed out'
-        for route in ['/',*[app+'/' for app in ('cncfiX','markiX','formiX','trackiX','muxiX','schematiX','mergiX','shelliX','colabriX','designiX','photiX','vidiX','graphiX','textiX','sheetiX','codeiX','automatextiX','reportiX','presentiX','sketchiX','mindiX','projectiX')],'/api/health','/relay']:
+        for route in ['/',*['webapps/'+app+'/' for app in ('cncfiX','markiX','formiX','muxiX','mergiX','shelliX','colabriX','designiX','photiX','vidiX','graphiX','textiX','sheetiX','codeiX','automatextiX','reportiX','presentiX','sketchiX','mindiX','projectiX')],'/api/health','/relay']:
             with urllib.request.urlopen(base+'/'+route.lstrip('/'),timeout=10) as response:assert response.status==200,route
         req=urllib.request.Request(base+'/api/skills',data=b'{"op":"status"}',headers={'Content-Type':'application/json','X-Architex-Request':'1'})
         with urllib.request.urlopen(req,timeout=10) as response:assert response.status==200

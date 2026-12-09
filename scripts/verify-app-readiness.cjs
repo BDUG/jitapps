@@ -12,8 +12,8 @@ const checks = [
   'shared-suite/capabilities-browser-test.cjs',
   'shared-suite/recovery-browser-test.cjs',
   'shared-suite/project-zip-browser-test.cjs',
-  'cncfiX/browser-test.cjs', 'graphiX/browser-test.cjs',
-  'textiX/browser-test.cjs', 'sheetiX/browser-test.cjs',
+  'webapps/cncfiX/browser-test.cjs', 'webapps/graphiX/browser-test.cjs',
+  'webapps/textiX/browser-test.cjs', 'webapps/sheetiX/browser-test.cjs',
 ];
 
 async function verify() {

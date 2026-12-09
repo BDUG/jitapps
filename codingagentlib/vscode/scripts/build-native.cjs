@@ -13,3 +13,4 @@ fs.copyFileSync(path.join(root,'../javascript/handoff.js'),path.join(root,'src/h
 fs.copyFileSync(path.join(root,'../javascript/executable.js'),path.join(root,'src/executable.cjs'));
 
 fs.copyFileSync(path.join(root,'../javascript/result-judge.js'),path.join(root,'src/result-judge.cjs'));
+fs.copyFileSync(path.join(root,'../javascript/guardrails.js'),path.join(root,'src/guardrails.cjs'));

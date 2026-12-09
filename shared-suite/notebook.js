@@ -7,7 +7,7 @@
       tool =
         window.SuiteWorkspaceAdapter?.name ||
         (window.SuiteApps || []).find((app) =>
-          location.pathname.includes("/" + app.id + "/"),
+          location.pathname.includes("/webapps/" + app.id + "/"),
         )?.id;
     if (!N || !tool) return;
     const key = "suite-notebook-v1:" + tool,

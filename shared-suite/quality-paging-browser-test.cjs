@@ -5,7 +5,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage();
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.evaluate(()=>{
    SuiteQuality.report=()=>({createdAt:new Date().toISOString(),counts:{error:75,warning:50,info:0},findings:Array.from({length:125},(_,i)=>({severity:i<75?'error':'warning',code:'F'+i,path:'field.'+i,message:'Finding '+i}))});
   });

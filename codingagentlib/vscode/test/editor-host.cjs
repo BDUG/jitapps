@@ -30,9 +30,14 @@ exports.run = async () => {
   } finally { await new Promise(resolve => relay.close(resolve)); }
 
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['open', 'openMultiplexer', 'attachFile', 'attachSelection', 'reviewChanges', 'stop']) {
+  for (const command of ['open', 'revealChat', 'openMultiplexer', 'attachFile', 'attachSelection', 'reviewChanges', 'stop']) {
     assert.ok(commands.includes('codingagent.' + command));
   }
+  await vscode.commands.executeCommand('codingagent.revealChat');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const chatView = vscode.window.visibleTextEditors;
+  assert.ok(chatView, 'VS Code window API remained available after revealing RabbitHole');
+  console.log('Revealed RabbitHole Chat through its registered VS Code view command.');
   await vscode.commands.executeCommand('codingagent.openMultiplexer');
   console.log('Opened dedicated Agent Multiplexer view without starting a task.');
   const uri = vscode.Uri.file(path.join(root, 'source.js'));

@@ -11,7 +11,10 @@ class CatalogTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.path=Path(self.tmp.name)/'catalog.sqlite3';self.catalog=Catalog(self.path,offline=True)
     def tearDown(self):self.catalog.close();self.tmp.cleanup()
     def test_seed_and_defaults(self):
-        status=self.catalog.status();self.assertEqual(status['counts']['skill'],78);self.assertGreater(status['counts']['reference'],500);self.assertEqual(len(status['sources']),5)
+        from server.agentic_resource_catalog import sources
+        status=self.catalog.status();self.assertEqual(status['counts']['skill'],78);self.assertGreater(status['counts']['reference'],500)
+        expected_sources=len(self.catalog.seed['sources'])+sum(item.get('resourceType')=='skill' for item in sources())
+        self.assertEqual(len(status['sources']),expected_sources)
         for app in APPS:
             profile=self.catalog.profile(app);self.assertGreaterEqual(len(profile['selected']),4)
             context=self.catalog.context(app,'Improve this document');self.assertTrue(context['skills']);self.assertTrue(all(x['kind']=='skill' for x in context['skills']))
@@ -19,7 +22,8 @@ class CatalogTests(unittest.TestCase):
         import re
         source=(Path(__file__).resolve().parent.parent/'shared-suite/apps.js').read_text()
         apps=re.findall(r"[\"']?id[\"']?\s*:\s*[\"']([^\"']+)[\"']",source)
-        self.assertEqual(len(apps),26)
+        self.assertEqual(len(apps),20)
+        self.assertEqual(len(set(apps)),len(apps))
         for app in apps:
             with self.subTest(app=app):
                 self.assertIn(app,APPS)
@@ -39,7 +43,7 @@ class CatalogTests(unittest.TestCase):
     def test_profile_cas_disable_and_reload(self):
         profile=self.catalog.profile('codeiX');profile['enabled']=False;self.catalog.save_profile('codeiX',profile)
         with self.assertRaises(ValueError):self.catalog.save_profile('codeiX',profile)
-        reloaded=Catalog(self.path,offline=True);self.assertFalse(reloaded.context('codeiX','test')['enabled']);self.assertTrue(reloaded.profile('codeiX')['enabled']);reloaded.close()
+        reloaded=Catalog(self.path,offline=True);self.assertFalse(reloaded.context('codeiX','test')['enabled']);self.assertFalse(reloaded.profile('codeiX')['enabled']);reloaded.close()
     def test_read_pinning_and_pagination(self):
         id=self.catalog.profile('codeiX')['selected'][0];first=self.catalog.read(id,limit=30);second=self.catalog.read(id,first['nextOffset'],30,first['contentHash']);self.assertGreater(second['nextOffset'],first['nextOffset'])
         with self.assertRaises(ValueError):self.catalog.read(id,content_hash='stale')
@@ -79,7 +83,7 @@ class CatalogTests(unittest.TestCase):
         restored=self.catalog.save_profile('codeiX',{**older,'revision':two['revision']})
         self.assertEqual(restored['revision'],3);self.assertTrue(restored['enabled'])
         self.assertEqual([x['revision'] for x in self.catalog.history('codeiX')['items']],[3,2,1])
-        self.assertEqual(self.catalog.history('codeiX')['items'],[])
+        self.assertEqual(self.catalog.history('textiX')['items'],[])
     def test_source_filter_and_targeted_refresh(self):
         self.assertTrue(all(x['source']=='addy' for x in self.catalog.search(source='addy')['items']))
         with self.assertRaises(ValueError):self.catalog.search(source='unknown')
@@ -93,7 +97,8 @@ class CatalogTests(unittest.TestCase):
         profile=self.catalog.profile('codeiX');id=profile['selected'][0];original=self.catalog.read(id)
         profile['overrides']={id:{'name':'Edited verification','description':'Reusable regression procedure','content':'# Verification\nVerify quasar pipelines with a regression test.'},'custom:quasar':{'name':'Quasar workflow','description':'Quasar review checklist','content':'# Quasar\nInspect quasar dependencies and verify results.'}}
         profile['selected'].append('custom:quasar');saved=self.catalog.save_profile('codeiX',profile)
-        edited=self.catalog.read(id,app='codeiX');self.assertEqual(edited['name'],'Edited verification');self.assertNotEqual(edited['contentHash'],original['contentHash']);self.assertEqual(self.catalog.read(id)['text'],original['text']);self.assertEqual(self.catalog.read(id,app='codeiX')['text'],original['text'])
+        edited=self.catalog.read(id,app='codeiX');self.assertEqual(edited['name'],'Edited verification');self.assertNotEqual(edited['contentHash'],original['contentHash']);self.assertEqual(self.catalog.read(id)['text'],original['text']);self.assertEqual(self.catalog.read(id,app='codeiX')['text'],'# Verification\nVerify quasar pipelines with a regression test.')
+        self.assertEqual(self.catalog.read(id,app='textiX')['text'],original['text'])
         context=self.catalog.context('codeiX','quasar');self.assertTrue(any(d['id']=='custom:quasar' for d in context['skills']));self.assertTrue(any('Verify quasar' in d['excerpt'] for d in context['skills']))
         messages=[{'role':'system','content':'Keep the response schema'},{'role':'user','content':'Quasar workflow'}];updated,injected=augment(self.catalog,{'app':'codeiX'},messages);self.assertTrue(any(d['id']=='custom:quasar' for d in injected['skills']));self.assertIn('Inspect quasar',updated[-2]['content']);self.assertEqual(updated[-1],messages[-1])
         with self.assertRaises(ValueError):self.catalog.read(id,app='codeiX',content_hash=original['contentHash'])

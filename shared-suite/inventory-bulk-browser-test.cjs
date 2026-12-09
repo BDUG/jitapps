@@ -3,7 +3,7 @@ const {chromium}=require('playwright');
 (async()=>{
  const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});
  try{
-  const page=await browser.newPage();await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  const page=await browser.newPage();await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.waitForFunction(()=>window.SuiteInventoryUI);
   await page.evaluate(()=>{window.inventoryBuilds=0;SuiteCapabilities.inventory=()=>{inventoryBuilds++;return Array.from({length:60},(_,i)=>({name:'Item '+i,group:i<40?'keep':'other'}));};SuiteWorkspace.open('tools');});
   await page.locator('#sc-view').click();

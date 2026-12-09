@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage();
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.evaluate(async()=>{
    for(let i=0;i<125;i++)await SuiteDisk.write('file-'+String(i).padStart(3,'0')+'.txt',new Blob(['Content '+i],{type:'text/plain'}));
    const original=SuiteDisk.list;window.diskReads=0;

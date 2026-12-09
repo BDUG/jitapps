@@ -1,0 +1,558 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const View = require('./rag-integrations-view.cjs');
+const ContentAdapters = require('./rag-content-adapters.cjs');
+
+const PROFILES_KEY = 'rag-integrations:profiles:v1';
+const PROVIDERS = new Set(View.PROVIDERS.map(([id]) => id));
+const PROFILE_FIELDS = Object.freeze(['endpoint', 'collection', 'namespace', 'searchMode', 'topK', 'minScore', 'embeddingEndpoint', 'embeddingModel']);
+const GATEWAY_PROVIDERS = new Set(['pgvector', 'lancedb', 'faiss']);
+const SECRET_KEYS = 'configmanager-secret-keys';
+const MAX_CONTENTS = 100;
+const MAX_CONTENT_CHARS = 200_000;
+const MAX_CONTENT_STORE_BYTES = 8 * 1024 * 1024;
+
+function safeEndpoint(value, label) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (raw.length > 2048) throw Error(label + ' must be no longer than 2,048 characters.');
+  let url;
+  try { url = new URL(raw); } catch { throw Error(label + ' must be an absolute HTTP(S) URL.'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) throw Error(label + ' must use HTTP(S) without embedded credentials or fragments.');
+  if ([...url.searchParams.keys()].some(key => /key|token|secret|password/i.test(key))) throw Error('Store credentials in VS Code SecretStorage, not in the URL.');
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw Error('Remote RAG endpoints must use HTTPS.');
+  return url.href.replace(/\/$/, '');
+}
+
+function normalizeProfile(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !PROVIDERS.has(raw.provider)) throw Error('Choose one of the supported RAG systems.');
+  const profile = {
+    provider: raw.provider,
+    endpoint: safeEndpoint(raw.endpoint, 'Endpoint'),
+    contentEndpoint: safeEndpoint(raw.contentEndpoint, 'Content management endpoint'),
+    collection: String(raw.collection || 'default').trim().slice(0, 200),
+    namespace: String(raw.namespace || '').trim().slice(0, 200),
+    searchMode: ['hybrid', 'dense', 'sparse', 'rerank'].includes(raw.searchMode) ? raw.searchMode : 'hybrid',
+    topK: Math.max(1, Math.min(50, Math.round(Number(raw.topK) || 5))),
+    minScore: Math.max(0, Math.min(1, Number(raw.minScore) || 0)),
+    embeddingEndpoint: safeEndpoint(raw.embeddingEndpoint, 'Embedding endpoint'),
+    embeddingModel: String(raw.embeddingModel || '').trim().slice(0, 200),
+  };
+  if (!profile.endpoint) throw Error('Add an endpoint before saving this provider.');
+  if (!profile.collection) throw Error('Add a collection or index name.');
+  if (/[\0\r\n]/.test(profile.collection) || /[\0\r\n]/.test(profile.namespace)) throw Error('Collection and namespace values cannot contain line breaks or null characters.');
+  if (typeof raw.apiKey !== 'string' || raw.apiKey.length > 10000 || /[\r\n\0]/.test(raw.apiKey)) throw Error('API key must be a single-line value no longer than 10,000 characters.');
+  const embeddingApiKey = raw.embeddingApiKey ?? '';
+  if (typeof embeddingApiKey !== 'string' || embeddingApiKey.length > 10000 || /[\r\n\0]/.test(embeddingApiKey)) throw Error('Embedding API key must be a single-line value no longer than 10,000 characters.');
+  if (embeddingApiKey && !profile.embeddingEndpoint) throw Error('Set an embedding endpoint before saving its API key.');
+  const contentApiKey = raw.contentApiKey ?? '';
+  if (typeof contentApiKey !== 'string' || contentApiKey.length > 10000 || /[\r\n\0]/.test(contentApiKey)) throw Error('Content management API key must be a single-line value no longer than 10,000 characters.');
+  const contentMode = GATEWAY_PROVIDERS.has(profile.provider) ? 'gateway' : ['native', 'gateway'].includes(raw.contentMode) ? raw.contentMode : defaultContentMode(profile.provider);
+  return { ...profile, contentMode, apiKey: raw.apiKey.trim(), embeddingApiKey: embeddingApiKey.trim(), contentApiKey: contentApiKey.trim() };
+}
+
+function defaultContentMode(provider) { return GATEWAY_PROVIDERS.has(provider) ? 'gateway' : 'native'; }
+
+function credentialKey(provider, endpoint) {
+  let origin = '';
+  try { origin = new URL(endpoint).origin; } catch { /* An empty key never matches a configured connection. */ }
+  const digest = crypto.createHash('sha256').update(provider + '\0' + origin).digest('hex');
+  return 'ragIntegration:credential:' + digest;
+}
+
+function chunkText(value, size, overlap) {
+  const text = String(value || '').replace(/\r\n?/g, '\n').trim();
+  if (!text) return [];
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(text.length, start + size);
+    if (end < text.length) {
+      const floor = start + Math.floor(size * 0.6);
+      const boundary = Math.max(text.lastIndexOf('\n', end), text.lastIndexOf(' ', end));
+      if (boundary >= floor) end = boundary;
+    }
+    const chunk = text.slice(start, end).trim();
+    if (chunk) chunks.push(chunk);
+    if (end >= text.length) break;
+    start = Math.max(start + 1, end - overlap);
+  }
+  return chunks;
+}
+
+async function readLimitedResponse(response, limit, label) {
+  const declared = Number(response.headers.get('content-length') || 0);
+  if (declared > limit) throw Error(label + ' exceeded the ' + Math.round(limit / (1024 * 1024)) + ' MiB response limit.');
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      throw Error(label + ' exceeded the ' + Math.round(limit / (1024 * 1024)) + ' MiB response limit.');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+class RagIntegrations {
+  constructor({ context, vscode, view, setApiKey }) {
+    this.context = context;
+    this.vscode = vscode;
+    this.view = view;
+    this.setApiKey = setApiKey;
+    this.contentTail = Promise.resolve();
+  }
+
+  queueContent(work) {
+    const result = this.contentTail.catch(() => {}).then(work);
+    this.contentTail = result.catch(() => {});
+    return result;
+  }
+
+  configuration() { return this.vscode.workspace.getConfiguration('codingagent'); }
+
+  async storedProfiles() {
+    const raw = this.context.globalState.get(PROFILES_KEY, {});
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    return raw;
+  }
+
+  async getState() {
+    const config = this.configuration();
+    const activeProvider = config.get('research.rag.provider', 'qdrant');
+    const activeEndpoint = config.get('research.rag.endpoint', '');
+    const profiles = await this.storedProfiles();
+    const profileMap = {};
+    for (const [provider] of View.PROVIDERS) {
+      const saved = profiles[provider] || {};
+      const isActive = provider === activeProvider;
+      const legacy = isActive ? {
+        endpoint: activeEndpoint,
+        collection: config.get('research.rag.collection', 'default'),
+        namespace: config.get('research.rag.namespace', ''),
+        searchMode: config.get('research.rag.searchMode', 'hybrid'),
+        topK: config.get('research.rag.topK', 5),
+        minScore: config.get('research.rag.minScore', 0),
+        embeddingEndpoint: config.get('research.rag.embeddingEndpoint', ''),
+        embeddingModel: config.get('research.rag.embeddingModel', ''),
+      } : {};
+      const merged = { ...legacy, ...saved };
+      const endpoint = merged.endpoint || '';
+      const key = endpoint ? await this.context.secrets.get(credentialKey(provider, endpoint)) : '';
+      const legacyKey = isActive && endpoint === activeEndpoint && !!config.get('research.rag.apiKey', '');
+      profileMap[provider] = {
+        ...Object.fromEntries(PROFILE_FIELDS.map(field => [field, merged[field] ?? (field === 'collection' ? 'default' : field === 'searchMode' ? 'hybrid' : field === 'topK' ? 5 : field === 'minScore' ? 0 : '')])),
+        contentEndpoint: String(merged.contentEndpoint || ''),
+        contentMode: GATEWAY_PROVIDERS.has(provider) ? 'gateway' : saved.contentMode === 'gateway' || saved.contentMode === 'native' ? saved.contentMode : defaultContentMode(provider),
+        hasApiKey: !!key || legacyKey,
+        legacyApiKey: !key && legacyKey,
+        hasEmbeddingApiKey: !!(merged.embeddingEndpoint && await this.context.secrets.get(credentialKey('embedding:' + provider, merged.embeddingEndpoint))),
+        hasContentApiKey: !!((merged.contentEndpoint || endpoint) && await this.context.secrets.get(credentialKey('content:' + provider, merged.contentEndpoint || endpoint))),
+      };
+    }
+    return {
+      activeProvider,
+      researchEnabled: config.get('research.enabled', true) !== false,
+      ragEnabled: config.get('research.rag.enabled', false) === true,
+      profiles: profileMap,
+      contents: await this.contentTail.catch(() => {}).then(() => this.readContents()),
+    };
+  }
+
+  contentWorkspace() {
+    const folders = (this.vscode.workspace.workspaceFolders || []).filter(folder => ['file', 'rabbithole-db'].includes(folder.uri?.scheme));
+    const folder = folders.length === 1 ? folders[0] : folders.find(item => item.uri?.fsPath === this.vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath);
+    if (!folder) throw Error('Open a filesystem workspace to manage RAG source content.');
+    return folder;
+  }
+
+  contentFile(folder = this.contentWorkspace()) {
+    const uri = folder.uri?.toString?.() || folder.uri?.fsPath || folder.name;
+    const scope = crypto.createHash('sha256').update(String(uri)).digest('hex');
+    const root = this.context.globalStorageUri?.fsPath || this.context.storageUri?.fsPath;
+    if (!root) throw Error('VS Code extension storage is unavailable.');
+    return path.join(root, 'rag-content', scope + '.json');
+  }
+
+  async readContents() {
+    let filename;
+    try { filename = this.contentFile(); } catch { return []; }
+    try {
+      const stat = await fs.lstat(filename);
+      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_CONTENT_STORE_BYTES) throw Error('The saved RAG content library is not a regular file or exceeds its size limit. Export and reduce its contents before continuing.');
+      const value = JSON.parse(await fs.readFile(filename, 'utf8'));
+      if (value?.format !== 'rabbithole-rag-content/v1' || !Array.isArray(value.documents) || value.documents.length > MAX_CONTENTS) throw Error('The saved RAG content library has an invalid format.');
+      return value.documents;
+    } catch (error) {
+      if (error?.code === 'ENOENT') return [];
+      throw error;
+    }
+  }
+
+  async writeContents(documents) {
+    if (!Array.isArray(documents) || documents.length > MAX_CONTENTS) throw Error('Keep no more than ' + MAX_CONTENTS + ' RAG source documents in this library.');
+    const filename = this.contentFile();
+    const folder = path.dirname(filename);
+    await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') await fs.chmod(folder, 0o700);
+    const value = JSON.stringify({ format: 'rabbithole-rag-content/v1', updatedAt: new Date().toISOString(), documents });
+    if (Buffer.byteLength(value, 'utf8') > MAX_CONTENT_STORE_BYTES) throw Error('The RAG content library exceeds its 8 MiB storage limit. Export and reduce its contents before continuing.');
+    const temporary = filename + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+    await fs.writeFile(temporary, value, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    try { await fs.rename(temporary, filename); } catch (error) { await fs.rm(temporary, { force: true }).catch(() => {}); throw error; }
+    if (process.platform !== 'win32') await fs.chmod(filename, 0o600);
+    return documents;
+  }
+
+  async importContents(items) {
+    if (!Array.isArray(items) || !items.length || items.length > MAX_CONTENTS) throw Error('Select between 1 and ' + MAX_CONTENTS + ' local text files.');
+    const current = await this.readContents();
+    const next = [...current];
+    for (const item of items) {
+      const title = String(item?.title || '').trim().slice(0, 200);
+      const content = String(item?.content || '');
+      if (!title || !content.trim() || content.length > MAX_CONTENT_CHARS || /\0/.test(content)) throw Error('Each source needs a name and plain text under 200,000 characters.');
+      if (next.length >= MAX_CONTENTS) throw Error('This library is full. Export or remove sources before adding more.');
+      const id = crypto.randomUUID();
+      next.push({ id, title, source: title, content, revision: 1, updatedAt: new Date().toISOString() });
+    }
+    await this.writeContents(next);
+  }
+
+  async saveContent(item) {
+    const id = String(item?.id || '');
+    const title = String(item?.title || '').trim().slice(0, 200);
+    const content = String(item?.content || '');
+    if (!/^[a-f0-9-]{36}$/.test(id) || !title || !content.trim() || content.length > MAX_CONTENT_CHARS || /\0/.test(content)) throw Error('RAG source is invalid or exceeds the content limit.');
+    const documents = await this.readContents();
+    const index = documents.findIndex(document => document.id === id);
+    if (index < 0 || documents[index].revision !== item.revision) throw Error('This RAG source changed. Refresh the content list before saving it.');
+    documents[index] = { ...documents[index], title, content, revision: documents[index].revision + 1, updatedAt: new Date().toISOString() };
+    await this.writeContents(documents);
+  }
+
+  async contentProfile(provider) {
+    if (!PROVIDERS.has(provider)) throw Error('Choose a supported RAG provider.');
+    const profiles = await this.storedProfiles();
+    const config = this.configuration();
+    const saved = profiles[provider] || {};
+    const active = config.get('research.rag.provider', 'qdrant') === provider;
+    const legacy = active ? {
+      endpoint: config.get('research.rag.endpoint', ''),
+      collection: config.get('research.rag.collection', 'default'),
+      namespace: config.get('research.rag.namespace', ''),
+      searchMode: config.get('research.rag.searchMode', 'hybrid'),
+      topK: config.get('research.rag.topK', 5),
+      minScore: config.get('research.rag.minScore', 0),
+      embeddingEndpoint: config.get('research.rag.embeddingEndpoint', ''),
+      embeddingModel: config.get('research.rag.embeddingModel', ''),
+    } : {};
+    const profile = normalizeProfile({ ...legacy, ...saved, provider, apiKey: '' });
+    if (!profile.contentEndpoint) profile.contentEndpoint = profile.endpoint;
+    const contentMode = GATEWAY_PROVIDERS.has(provider) ? 'gateway' : saved.contentMode === 'gateway' || saved.contentMode === 'native' ? saved.contentMode : defaultContentMode(provider);
+    profile.contentMode = contentMode;
+    const activeEndpoint = config.get('research.rag.endpoint', '');
+    const legacyKey = active && profile.endpoint === activeEndpoint ? config.get('research.rag.apiKey', '') : '';
+    const apiKey = (profile.endpoint ? await this.context.secrets.get(credentialKey(provider, profile.endpoint)) : '') || legacyKey || '';
+    const embeddingApiKey = profile.embeddingEndpoint ? await this.context.secrets.get(credentialKey('embedding:' + provider, profile.embeddingEndpoint)) : '';
+    const contentApiKey = profile.contentEndpoint ? await this.context.secrets.get(credentialKey('content:' + provider, profile.contentEndpoint)) : '';
+    return { profile, apiKey, embeddingApiKey: embeddingApiKey || '', contentApiKey: contentApiKey || '' };
+  }
+
+  async listRemoteContent(provider, cursor = '', limit = ContentAdapters.PAGE_LIMIT) {
+    const { profile, apiKey, contentApiKey } = await this.contentProfile(provider);
+    const pageLimit = Math.max(1, Math.min(ContentAdapters.MAX_PAGE_LIMIT, Math.round(Number(limit) || ContentAdapters.PAGE_LIMIT)));
+    const page = await ContentAdapters.listRecords(profile, contentApiKey || apiKey, { cursor, limit: pageLimit });
+    this.view.post({ kind: 'remoteRecords', provider, endpoint: profile.endpoint, contentEndpoint: profile.contentEndpoint, collection: profile.collection, namespace: profile.namespace, contentMode: profile.contentMode, limit: pageLimit, records: page.records, nextCursor: page.nextCursor, append: !!cursor });
+  }
+
+  async embeddingVectors(profile, apiKey, texts) {
+    if (!profile.embeddingEndpoint) return null;
+    const headers = { 'content-type': 'application/json', accept: 'application/json' };
+    if (apiKey) headers.authorization = 'Bearer ' + apiKey;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetch(profile.embeddingEndpoint, {
+        method: 'POST', headers, redirect: 'error', signal: controller.signal,
+        body: JSON.stringify({ input: texts, ...(profile.embeddingModel ? { model: profile.embeddingModel } : {}) }),
+      });
+      const body = await readLimitedResponse(response, 4 * 1024 * 1024, 'The embedding service response');
+      if (!response.ok) throw Error('The embedding service returned HTTP ' + response.status + '. Check its endpoint, credentials and model.');
+      let data;
+      try { data = JSON.parse(body); } catch { throw Error('The embedding service returned invalid JSON.'); }
+      const entries = Array.isArray(data.data) ? data.data : null;
+      const vectors = entries
+        ? entries.some(item => Number.isInteger(item?.index))
+          ? [...entries].sort((a, b) => a.index - b.index).map(item => item?.embedding)
+          : entries.map(item => item?.embedding)
+        : Array.isArray(data.embeddings) ? data.embeddings : Array.isArray(data.embedding) ? [data.embedding] : [];
+      if (vectors.length !== texts.length || vectors.some(vector => !Array.isArray(vector) || !vector.length || vector.length > 65536 || vector.some(value => !Number.isFinite(value)))) throw Error('The embedding service did not return one valid numeric vector per text chunk.');
+      const dimensions = vectors[0].length;
+      if (vectors.some(vector => vector.length !== dimensions)) throw Error('The embedding service returned vectors with inconsistent dimensions.');
+      return vectors;
+    } catch (error) {
+      if (controller.signal.aborted) throw Error('The embedding service request timed out.');
+      if (error?.name === 'TypeError') throw Error('Could not reach the embedding service. Check the endpoint and network connection.');
+      throw error;
+    } finally { clearTimeout(timer); }
+  }
+
+  async upsertRemoteRecord(message) {
+    const { profile, apiKey, embeddingApiKey, contentApiKey } = await this.contentProfile(String(message.provider || ''));
+    const record = message.record || {};
+    const text = String(record.text || '');
+    const title = String(record.title || '').trim().slice(0, 200);
+    const source = String(record.source || '').trim().slice(0, 2000);
+    if (!text.trim() || text.length > MAX_CONTENT_CHARS || /\0/.test(text)) throw Error('Remote content must be nonempty plain text under 200,000 characters.');
+    if (!title) throw Error('Add a title before saving the remote record.');
+    const newId = profile.provider === 'milvus' ? String(crypto.randomInt(1, 0x7fffffffffff)) : crypto.randomUUID();
+    const item = { id: String(record.id || newId), title, source, text, metadata: { ...(record.metadata || {}) } };
+    const vectors = await this.embeddingVectors(profile, embeddingApiKey || apiKey, [text]);
+    if (vectors) item.vector = vectors[0];
+    await ContentAdapters.upsertRecords(profile, contentApiKey || apiKey, [item]);
+    this.view.post({ kind: 'notice', text: 'Saved remote RAG record ' + item.id + '.' });
+    await this.listRemoteContent(profile.provider, '', message.limit);
+  }
+
+  async deleteRemoteRecord(message) {
+    const { profile, apiKey, contentApiKey } = await this.contentProfile(String(message.provider || ''));
+    const id = String(message.id || '');
+    const label = String(message.title || id).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
+    const confirm = await this.vscode.window.showWarningMessage('Delete “' + label + '” from ' + profile.provider + ' / ' + profile.collection + '?', { modal: true, detail: 'This permanently deletes the provider record. The local staged source copy is unchanged.' }, 'Delete remote record');
+    if (confirm !== 'Delete remote record') { this.view.post({ kind: 'remoteCancelled' }); return; }
+    await ContentAdapters.deleteRecords(profile, contentApiKey || apiKey, [id]);
+    this.view.post({ kind: 'notice', text: 'Deleted remote RAG record ' + id + '.' });
+    await this.listRemoteContent(profile.provider, '', message.limit);
+  }
+
+  async forgetEmbeddingApiKey(provider) {
+    if (!PROVIDERS.has(provider)) throw Error('Choose a supported RAG provider.');
+    const profiles = await this.storedProfiles();
+    const profile = profiles[provider] || {};
+    const endpoint = String(profile.embeddingEndpoint || '');
+    const confirm = await this.vscode.window.showWarningMessage('Remove the saved embedding API key?', { modal: true, detail: 'Provider-side content writes may stop working until an embedding key is saved again.' }, 'Remove embedding key');
+    if (confirm !== 'Remove embedding key') return;
+    if (endpoint) {
+      const key = credentialKey('embedding:' + provider, endpoint);
+      await this.context.secrets.delete(key);
+      const known = new Set(this.context.globalState.get(SECRET_KEYS, []) || []);
+      known.delete(key);
+      await this.context.globalState.update(SECRET_KEYS, [...known]);
+    }
+    this.view.post({ kind: 'notice', text: 'Removed the saved embedding API key.' });
+  }
+
+  async forgetContentApiKey(provider) {
+    if (!PROVIDERS.has(provider)) throw Error('Choose a supported RAG provider.');
+    const profiles = await this.storedProfiles();
+    const profile = profiles[provider] || {};
+    const endpoint = String(profile.contentEndpoint || profile.endpoint || '');
+    const confirm = await this.vscode.window.showWarningMessage('Remove the saved content management API key?', { modal: true, detail: 'Provider record browsing and writes may stop working until a new key is saved.' }, 'Remove content key');
+    if (confirm !== 'Remove content key') return;
+    if (endpoint) {
+      const key = credentialKey('content:' + provider, endpoint);
+      await this.context.secrets.delete(key);
+      const known = new Set(this.context.globalState.get(SECRET_KEYS, []) || []);
+      known.delete(key);
+      await this.context.globalState.update(SECRET_KEYS, [...known]);
+    }
+    this.view.post({ kind: 'notice', text: 'Removed the saved content management API key.' });
+  }
+
+  async writeStagedContents(message) {
+    const { profile, apiKey, embeddingApiKey, contentApiKey } = await this.contentProfile(String(message.provider || ''));
+    const documents = await this.readContents();
+    if (!documents.length) throw Error('Add or import source content before writing records to the provider.');
+    const options = message.options || {};
+    const chunkSize = Math.max(256, Math.min(8000, Math.round(Number(options.chunkSize) || 1500)));
+    const overlap = Math.max(0, Math.min(Math.floor(chunkSize / 2), Math.round(Number(options.overlap) || 0)));
+    const records = [];
+    for (const document of documents) {
+      const chunks = chunkText(document.content, chunkSize, overlap);
+      chunks.forEach((text, index) => {
+        const digest = crypto.createHash('sha256').update([profile.provider, profile.collection, document.id, index].join('\0')).digest('hex');
+        const id = profile.provider === 'milvus' ? String(parseInt(digest.slice(0, 13), 16)) : (profile.provider === 'weaviate'
+          ? digest.slice(0, 8) + '-' + digest.slice(8, 12) + '-5' + digest.slice(13, 16) + '-a' + digest.slice(17, 20) + '-' + digest.slice(20, 32)
+          : digest.slice(0, 8) + '-' + digest.slice(8, 12) + '-5' + digest.slice(13, 16) + '-a' + digest.slice(17, 20) + '-' + digest.slice(20, 32));
+        records.push({ id, title: document.title, source: document.source, text, metadata: { sourceId: document.id, chunkIndex: index, chunkCount: chunks.length } });
+      });
+    }
+    if (!records.length) throw Error('The source library contains no nonempty chunks.');
+    if (records.length > 5000) throw Error('This export would create more than 5,000 remote chunks. Reduce the source library or increase chunk size.');
+    if (profile.contentMode === 'native' && ['qdrant', 'pinecone', 'chroma', 'milvus'].includes(profile.provider) && !profile.embeddingEndpoint) throw Error(profile.provider[0].toUpperCase() + profile.provider.slice(1) + ' writes need an OpenAI-compatible embedding endpoint. Add one before writing adapted sources.');
+    const confirm = await this.vscode.window.showWarningMessage('Write ' + records.length + ' adapted chunks to ' + profile.provider + ' / ' + profile.collection + '?', { modal: true, detail: 'Existing records with these stable chunk IDs will be replaced. Other provider records and obsolete chunk IDs will remain. The source library stays local.' }, 'Write remote chunks');
+    if (confirm !== 'Write remote chunks') { this.view.post({ kind: 'remoteCancelled' }); return; }
+    let completed = 0;
+    for (let offset = 0; offset < records.length; offset += 100) {
+      const batch = records.slice(offset, offset + 100);
+      if (profile.embeddingEndpoint) {
+        for (let index = 0; index < batch.length; index += 16) {
+          const vectorBatch = batch.slice(index, index + 16);
+          const vectors = await this.embeddingVectors(profile, embeddingApiKey || apiKey, vectorBatch.map(item => item.text));
+          if (vectors) vectorBatch.forEach((item, vectorIndex) => { item.vector = vectors[vectorIndex]; });
+        }
+      }
+      await ContentAdapters.upsertRecords(profile, contentApiKey || apiKey, batch);
+      completed += batch.length;
+      this.view.post({ kind: 'contentProgress', text: 'Wrote ' + completed + ' of ' + records.length + ' remote chunks…' });
+    }
+    this.view.post({ kind: 'notice', text: 'Wrote ' + records.length + ' adapted chunks to ' + profile.provider + ' / ' + profile.collection + '.' });
+    await this.listRemoteContent(profile.provider, '', message.limit);
+  }
+
+  async deleteContent(id) {
+    const documents = await this.readContents();
+    const document = documents.find(item => item.id === id);
+    if (!document) return;
+    const confirm = await this.vscode.window.showWarningMessage('Remove the local RAG source “' + document.title + '”?', { modal: true, detail: 'This removes the source copy from RabbitHole’s local content library. It does not delete anything from the connected RAG database.' }, 'Remove source');
+    if (confirm !== 'Remove source') return;
+    await this.writeContents(documents.filter(item => item.id !== id));
+  }
+
+  async exportContents(options = {}) {
+    await this.contentTail.catch(() => {});
+    const documents = await this.readContents();
+    if (!documents.length) throw Error('Add local source content before exporting an ingest bundle.');
+    const chunkSize = Math.max(256, Math.min(8000, Math.round(Number(options.chunkSize) || 1500)));
+    const overlap = Math.max(0, Math.min(Math.floor(chunkSize / 2), Math.round(Number(options.overlap) || 0)));
+    const records = [];
+    for (const document of documents) {
+      const chunks = chunkText(document.content, chunkSize, overlap);
+      chunks.forEach((content, index) => records.push({ id: document.id + ':' + index, text: content, metadata: { title: document.title, source: document.source, sourceId: document.id, chunkIndex: index, chunkCount: chunks.length } }));
+    }
+    const config = this.configuration();
+    const provider = PROVIDERS.has(options.provider) ? options.provider : config.get('research.rag.provider', 'qdrant');
+    const collection = String(options.collection || config.get('research.rag.collection', 'default')).trim().slice(0, 200) || 'default';
+    const file = await this.vscode.window.showSaveDialog({ title: 'Export adapted RAG content', defaultUri: this.vscode.Uri.file(path.join(this.vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '', 'rag-content.jsonl')), filters: { 'JSON Lines': ['jsonl'] } });
+    if (!file) return;
+    const body = records.map(record => JSON.stringify({ format: 'rag-content/v1', provider, collection, ...record })).join('\n') + '\n';
+    await this.vscode.workspace.fs.writeFile(file, Buffer.from(body, 'utf8'));
+    this.view.post({ kind: 'notice', text: 'Exported ' + records.length + ' adapted chunks. This bundle has not been uploaded to the RAG provider.' });
+  }
+
+  async saveProfile(raw) {
+    const profile = normalizeProfile(raw);
+    const profiles = await this.storedProfiles();
+    const key = credentialKey(profile.provider, profile.endpoint);
+    const embeddingKey = profile.embeddingEndpoint ? credentialKey('embedding:' + profile.provider, profile.embeddingEndpoint) : '';
+    const contentKey = credentialKey('content:' + profile.provider, profile.contentEndpoint || profile.endpoint);
+    const existing = await this.context.secrets.get(key);
+    const existingEmbeddingKey = embeddingKey ? await this.context.secrets.get(embeddingKey) : '';
+    const existingContentKey = await this.context.secrets.get(contentKey);
+    const config = this.configuration();
+    const legacyKey = config.get('research.rag.provider', '') === profile.provider && config.get('research.rag.endpoint', '') === profile.endpoint
+      ? config.get('research.rag.apiKey', '') : '';
+    const apiKey = profile.apiKey || existing || legacyKey || '';
+    const embeddingApiKey = profile.embeddingApiKey || existingEmbeddingKey || '';
+    const contentApiKey = profile.contentApiKey || existingContentKey || '';
+    delete profile.apiKey;
+    delete profile.embeddingApiKey;
+    delete profile.contentApiKey;
+    profiles[raw.provider] = profile;
+    await this.context.globalState.update(PROFILES_KEY, profiles);
+    if (apiKey) await this.storeCredential(key, apiKey);
+    if (embeddingApiKey && embeddingKey) await this.storeCredential(embeddingKey, embeddingApiKey);
+    if (contentApiKey) await this.storeCredential(contentKey, contentApiKey);
+    if (config.get('research.rag.provider', '') === raw.provider && config.get('research.rag.endpoint', '') === profile.endpoint) {
+      this.setApiKey(apiKey);
+      if (config.get('research.rag.apiKey', '')) await config.update('research.rag.apiKey', '', this.vscode.ConfigurationTarget.Global);
+    }
+    this.view.post({ kind: 'notice', text: 'Saved ' + raw.provider + ' profile. Credentials stay in VS Code SecretStorage.' });
+  }
+
+  async activateProfile(raw) {
+    await this.saveProfile(raw);
+    const profile = normalizeProfile({ ...raw, apiKey: '' });
+    const config = this.configuration();
+    const oldProvider = config.get('research.rag.provider', '');
+    const oldEndpoint = config.get('research.rag.endpoint', '');
+    const legacyKey = config.get('research.rag.apiKey', '');
+    if (legacyKey && oldProvider && oldEndpoint) await this.storeCredential(credentialKey(oldProvider, oldEndpoint), legacyKey);
+    const values = { provider: profile.provider, ...Object.fromEntries(PROFILE_FIELDS.filter(field => field !== 'endpoint' || profile.endpoint).map(field => [field, profile[field]])), endpoint: profile.endpoint };
+    for (const [field, value] of Object.entries(values)) await config.update('research.rag.' + field, value, this.vscode.ConfigurationTarget.Global);
+    if (legacyKey) await config.update('research.rag.apiKey', '', this.vscode.ConfigurationTarget.Global);
+    await config.update('research.enabled', true, this.vscode.ConfigurationTarget.Global);
+    await config.update('research.rag.enabled', true, this.vscode.ConfigurationTarget.Global);
+    this.setApiKey(await this.context.secrets.get(credentialKey(profile.provider, profile.endpoint)) || '');
+    this.view.post({ kind: 'notice', text: 'Activated ' + profile.provider + '. The agent can use rag_search during approved runs.' });
+  }
+
+  async storeCredential(key, value) {
+    await this.context.secrets.store(key, value);
+    const known = new Set(this.context.globalState.get(SECRET_KEYS, []) || []);
+    known.add(key);
+    await this.context.globalState.update(SECRET_KEYS, [...known]);
+  }
+
+  async getActiveApiKey() {
+    const config = this.configuration();
+    const provider = config.get('research.rag.provider', 'qdrant');
+    const endpoint = config.get('research.rag.endpoint', '');
+    const stored = endpoint ? await this.context.secrets.get(credentialKey(provider, endpoint)) : '';
+    return stored || config.get('research.rag.apiKey', '') || '';
+  }
+
+  async forgetApiKey(provider) {
+    if (!PROVIDERS.has(provider)) throw Error('Choose a supported RAG provider.');
+    const profiles = await this.storedProfiles();
+    const profile = profiles[provider] || {};
+    const config = this.configuration();
+    const endpoint = profile.endpoint || (config.get('research.rag.provider', '') === provider ? config.get('research.rag.endpoint', '') : '');
+    const confirm = await this.vscode.window.showWarningMessage('Remove the saved ' + provider + ' API key?', { modal: true, detail: 'RAG search for this provider may stop working until a new key is saved.' }, 'Remove key');
+    if (confirm !== 'Remove key') return;
+    if (endpoint) {
+      const key = credentialKey(provider, endpoint);
+      await this.context.secrets.delete(key);
+      const known = new Set(this.context.globalState.get(SECRET_KEYS, []) || []);
+      known.delete(key);
+      await this.context.globalState.update(SECRET_KEYS, [...known]);
+    }
+    if (config.get('research.rag.provider', '') === provider) {
+      await config.update('research.rag.apiKey', '', this.vscode.ConfigurationTarget.Global);
+      this.setApiKey('');
+    }
+    this.view.post({ kind: 'notice', text: 'Removed the saved ' + provider + ' API key.' });
+  }
+
+  async setToolEnabled(enabled) {
+    const config = this.configuration();
+    if (enabled) {
+      const endpoint = String(config.get('research.rag.endpoint', '') || '').trim();
+      if (!endpoint) throw Error('Configure and activate a RAG provider before enabling rag_search.');
+      await config.update('research.enabled', true, this.vscode.ConfigurationTarget.Global);
+    }
+    await config.update('research.rag.enabled', enabled === true, this.vscode.ConfigurationTarget.Global);
+    this.view.post({ kind: 'notice', text: enabled ? 'RAG search is enabled.' : 'RAG search is disabled.' });
+  }
+
+  async handleMessage(message) {
+    if (message?.kind === 'saveProfile') return this.saveProfile(message.profile);
+    if (message?.kind === 'activateProfile') return this.activateProfile(message.profile);
+    if (message?.kind === 'setToolEnabled') return this.setToolEnabled(message.enabled);
+    if (message?.kind === 'forgetApiKey') return this.forgetApiKey(message.provider);
+    if (message?.kind === 'forgetEmbeddingApiKey') return this.forgetEmbeddingApiKey(message.provider);
+    if (message?.kind === 'forgetContentApiKey') return this.forgetContentApiKey(message.provider);
+    if (message?.kind === 'importContents') return this.queueContent(() => this.importContents(message.documents));
+    if (message?.kind === 'saveContent') return this.queueContent(() => this.saveContent(message.document));
+    if (message?.kind === 'deleteContent') return this.queueContent(() => this.deleteContent(String(message.id || '')));
+    if (message?.kind === 'exportContents') return this.exportContents(message.options);
+    if (message?.kind === 'listRemoteContent') return this.listRemoteContent(String(message.provider || ''), String(message.cursor || ''), message.limit);
+    if (message?.kind === 'upsertRemoteRecord') return this.upsertRemoteRecord(message);
+    if (message?.kind === 'deleteRemoteRecord') return this.deleteRemoteRecord(message);
+    if (message?.kind === 'writeStagedContents') return this.writeStagedContents(message);
+    if (message?.kind === 'openSettings') return this.vscode.commands.executeCommand('workbench.action.openSettings', 'codingagent.research.rag');
+    if (message?.kind === 'refresh') return this.view.refresh();
+  }
+}
+
+module.exports = { RagIntegrations, PROVIDERS, PROFILE_FIELDS, normalizeProfile, safeEndpoint, credentialKey, chunkText };

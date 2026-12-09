@@ -4,7 +4,7 @@ import datetime, ipaddress, json, re, socket, time
 from html.parser import HTMLParser
 import urllib.error, urllib.parse, urllib.request, urllib.robotparser
 import xml.etree.ElementTree as ET
-USER_AGENT = 'reportiX/1.0 (+local research crawler)'
+USER_AGENT = 'webapps/reportiX/1.0 (+local research crawler)'
 MAX_BYTES = 1_000_000
 
 def public_url(value):

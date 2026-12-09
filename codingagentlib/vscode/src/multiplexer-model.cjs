@@ -4,8 +4,6 @@ const MAX_TASKS = 100;
 const MAX_GOAL = 20000;
 const MAX_SKILLS = 8;
 const MAX_SHARED_SKILL_REFS = 20;
-const MAX_TRAIL_EVENTS = 50;
-const MAX_TRAIL_RECORDS = 1000;
 const MAX_TASK_MESSAGES = 20;
 const MAX_TASK_COMMENTS = 20;
 const MAX_TASK_COMMENT_BYTES = 2000;
@@ -26,6 +24,37 @@ function boundedText(value, label, max, required = false) {
   if (required && !text) throw Error(label + ' is required');
   if (Buffer.byteLength(text, 'utf8') > max) throw Error(label + ' exceeds ' + max + ' bytes');
   return text;
+}
+
+const TRACKER_PROVIDERS = new Set(['jira','linear','shortcut','azure_devops','github','github_projects','gitlab','youtrack','plane','openproject','redmine','taiga']);
+function normalizeTrackerLink(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('External tracker link must be an object.');
+  const provider = boundedText(raw.provider || '', 'External tracker provider', 40, true);
+  if (!TRACKER_PROVIDERS.has(provider)) throw Error('External tracker provider is unsupported.');
+  const id = boundedText(String(raw.id || ''), 'External tracker ID', 200, true);
+  const remoteKey = boundedText(String(raw.remoteKey || ''), 'External tracker key', 200, true);
+  const baseUrl = boundedText(raw.baseUrl || '', 'External tracker base URL', 1000);
+  const url = boundedText(raw.url || '', 'External tracker URL', 1000);
+  if (url) {
+    let parsed;
+    try { parsed = new URL(url); } catch { throw Error('External tracker URL is invalid.'); }
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw Error('External tracker URL is invalid.');
+  }
+  const summaryHash = boundedText(raw.summaryHash || '', 'External tracker summary hash', 64);
+  const descriptionHash = boundedText(raw.descriptionHash || '', 'External tracker description hash', 64);
+  if ((summaryHash && !/^[a-f0-9]{64}$/.test(summaryHash)) || (descriptionHash && !/^[a-f0-9]{64}$/.test(descriptionHash))) throw Error('External tracker sync hash is invalid.');
+  const jiraVersion = raw.jiraVersion === '2' ? '2' : '3';
+  return {
+    provider, id, remoteKey, baseUrl, url,
+    target: boundedText(raw.target || '', 'External tracker target', 500),
+    workspace: boundedText(raw.workspace || '', 'External tracker workspace', 200),
+    projectId: boundedText(raw.projectId || '', 'External tracker project ID', 200),
+    ...(provider === 'jira' ? { jiraVersion, jiraUser: boundedText(raw.jiraUser || '', 'Jira account', 320) } : {}),
+    summaryHash, descriptionHash,
+    remoteStatus: boundedText(raw.remoteStatus || '', 'External tracker status', 80),
+    syncedAt: Number.isSafeInteger(raw.syncedAt) && raw.syncedAt >= 0 ? raw.syncedAt : 0,
+  };
 }
 
 function normalizeDueDate(value) {
@@ -197,14 +226,13 @@ function normalizeTask(raw, { allowStatus = true } = {}) {
   const sessionId = boundedText(raw.sessionId || '', 'Session ID', 160);
   const sessionWorkspaceRoot = boundedText(raw.sessionWorkspaceRoot || '', 'Session workspace root', 4096);
   if (sessionWorkspaceRoot && (!path.isAbsolute(sessionWorkspaceRoot) || /[\u0000-\u001f\u007f]/.test(sessionWorkspaceRoot))) throw Error('Invalid task session workspace root');
-  const issueKey = boundedText(raw.issueKey || '', 'trackiX issue key', 24).toUpperCase();
+  const trackerLink = normalizeTrackerLink(raw.trackerLink);
   const multiAgentRoles = raw.multiAgentRoles === undefined || raw.multiAgentRoles === null ? null : (() => {
     if (!Array.isArray(raw.multiAgentRoles) || raw.multiAgentRoles.length > 16) throw Error('Task multi-agent role selection exceeds 16 roles');
     const roles = [...new Set(raw.multiAgentRoles.map((role) => boundedText(role, 'Multi-agent role ID', 64, true)))];
     if (roles.length !== raw.multiAgentRoles.length || roles.some((role) => !/^[A-Za-z0-9_-]+$/.test(role))) throw Error('Task multi-agent role IDs must be unique identifiers');
     return roles;
   })();
-  if (issueKey && !/^[A-Z][A-Z0-9]{1,11}-\d+$/.test(issueKey)) throw Error('Invalid trackiX issue key');
   const verificationChecks = raw.verificationChecks === undefined ? [] : raw.verificationChecks;
   if (!Array.isArray(verificationChecks) || verificationChecks.length > 50) throw Error('Verification summary exceeds 50 checks');
   const checks = verificationChecks.map((check) => {
@@ -344,8 +372,8 @@ function normalizeTask(raw, { allowStatus = true } = {}) {
     };
   }
   return {
-    id, title, goal, agentId, priority, labels, dueDate, providerId, modelId, executor, mode, cli, cliMode, cliRunId, skillNames: skills, sharedSkillRefs, toolNames, issueKey, dependsOn, position, inputSchema, outputSchema, resultData, verificationCommands, verificationChecks: checks, messages, comments, createdByTaskId, createdByAgentKey, createdByAgentName,
-    edits: raw.edits === true, commands: raw.commands === true, reviewRequired: raw.reviewRequired === true, setup, teardown,
+    id, title, goal, agentId, priority, labels, dueDate, providerId, modelId, executor, mode, cli, cliMode, cliRunId, skillNames: skills, sharedSkillRefs, toolNames, trackerLink, dependsOn, position, inputSchema, outputSchema, resultData, verificationCommands, verificationChecks: checks, messages, comments, createdByTaskId, createdByAgentKey, createdByAgentName,
+    edits: raw.edits === true, commands: raw.commands === true, reviewRequired: raw.reviewRequired === true, autoApproveRun: typeof raw.autoApproveRun === 'boolean' ? raw.autoApproveRun : null, setup, teardown,
     autoRestartOnHostRestart, autoRestartAttempts,
     multiAgent: raw.multiAgent === true, multiAgentRoles, maxRunSeconds, resumeOnRateLimit,
     status, scheduledAt, resumeScheduled, sessionId, sessionWorkspaceRoot, executorReceipt, resultSummary, pendingQuestion, outputTail, usage,
@@ -401,16 +429,16 @@ function validateTaskDataflow(tasksRaw) {
 function createTask(data = {}, id = 'mux_' + require('node:crypto').randomBytes(12).toString('hex')) {
   const now = Date.now();
   return normalizeTask({
-    id, title: data.title || 'New task', goal: data.goal || '', agentId: data.agentId || '', createdByTaskId: data.createdByTaskId || '', createdByAgentKey: data.createdByAgentKey || '', createdByAgentName: data.createdByAgentName || '', priority: data.priority || 'normal', labels: data.labels || [], dueDate: data.dueDate || '', issueKey: data.issueKey || '', mode: data.mode || 'build', position: data.position,
+    id, title: data.title || 'New task', goal: data.goal || '', agentId: data.agentId || '', createdByTaskId: data.createdByTaskId || '', createdByAgentKey: data.createdByAgentKey || '', createdByAgentName: data.createdByAgentName || '', priority: data.priority || 'normal', labels: data.labels || [], dueDate: data.dueDate || '', trackerLink: data.trackerLink || null, mode: data.mode || 'build', position: data.position,
     providerId: data.providerId || 'default', modelId: data.modelId || '', executor: data.executor || 'builtin', cli: data.cli || null, setup: data.setup, teardown: data.teardown, cliMode: data.cliMode, skillNames: data.skillNames || [], sharedSkillRefs: data.sharedSkillRefs || [], toolNames: data.toolNames,
-    edits: data.edits, commands: data.commands, reviewRequired: data.reviewRequired,
+    edits: data.edits, commands: data.commands, reviewRequired: data.reviewRequired, autoApproveRun: typeof data.autoApproveRun === 'boolean' ? data.autoApproveRun : null,
     autoRestartOnHostRestart: data.autoRestartOnHostRestart, autoRestartAttempts: data.autoRestartAttempts,
     multiAgent: data.multiAgent, multiAgentRoles: data.multiAgentRoles, verificationCommands: data.verificationCommands || [],
     maxRunSeconds: data.maxRunSeconds ?? 0, resumeOnRateLimit: data.resumeOnRateLimit === undefined && data.executor === 'cli' ? false : data.resumeOnRateLimit, dependsOn: data.dependsOn || [], inputSchema: data.inputSchema || null, outputSchema: data.outputSchema || null, status: 'draft', createdAt: now, updatedAt: now,
   });
 }
 
-const TASK_TEMPLATE_FIELDS = Object.freeze(['title','goal','agentId','priority','labels','dueDate','providerId','modelId','mode','skillNames','sharedSkillRefs','toolNames','edits','commands','multiAgent','multiAgentRoles','verificationCommands','maxRunSeconds','resumeOnRateLimit','reviewRequired']);
+const TASK_TEMPLATE_FIELDS = Object.freeze(['title','goal','agentId','priority','labels','dueDate','providerId','modelId','mode','skillNames','sharedSkillRefs','toolNames','edits','commands','multiAgent','multiAgentRoles','verificationCommands','maxRunSeconds','resumeOnRateLimit','reviewRequired','autoApproveRun']);
 function normalizeTaskTemplate(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Task template must be an object.');
   const id = boundedText(raw.id, 'Task template ID', 64, true), name = boundedText(raw.name, 'Task template name', 80, true);
@@ -418,7 +446,7 @@ function normalizeTaskTemplate(raw) {
   const source = raw.task && typeof raw.task === 'object' && !Array.isArray(raw.task) ? raw.task : raw;
   boundedText(source.title, 'Task template title', 160, true); boundedText(source.goal, 'Task template goal', MAX_GOAL, true);
   const values = Object.fromEntries(TASK_TEMPLATE_FIELDS.filter(key => Object.hasOwn(source, key)).map(key => [key, source[key]]));
-  const task = createTask({ ...values, executor: 'builtin', cli: null, dependsOn: [], position: null, issueKey: '' }, 'mux_task_template');
+  const task = createTask({ ...values, executor: 'builtin', cli: null, dependsOn: [], position: null, trackerLink: null }, 'mux_task_template');
   const normalized = { id, name, ...Object.fromEntries(TASK_TEMPLATE_FIELDS.map(key => [key, task[key]])) };
   if (Buffer.byteLength(JSON.stringify(normalized), 'utf8') > 64_000) throw Error('Task template exceeds 64 KB.');
   return normalized;
@@ -460,11 +488,11 @@ function duplicateTaskSubgraph(tasksRaw, selectedIds) {
     const position = source.position ? { x: Math.min(10000, source.position.x + 40), y: Math.min(10000, source.position.y + 40) } : null;
     return createTask({
       title: (source.title.slice(0, 153) + ' (copy)').slice(0, 160), goal: source.goal,
-      agentId: source.agentId, priority: source.priority, labels: source.labels, dueDate: source.dueDate, issueKey: source.issueKey, mode: source.mode, position,
+      agentId: source.agentId, priority: source.priority, labels: source.labels, dueDate: source.dueDate, mode: source.mode, position,
       providerId: source.providerId, modelId: source.modelId, executor: source.executor, cli: source.cli, setup: source.setup, teardown: source.teardown, cliMode: source.cliMode,
       skillNames: source.skillNames, sharedSkillRefs: source.sharedSkillRefs, toolNames: source.toolNames,
       edits: source.edits, commands: source.commands, multiAgent: source.multiAgent, multiAgentRoles: source.multiAgentRoles,
-      maxRunSeconds: source.maxRunSeconds, resumeOnRateLimit: source.resumeOnRateLimit, verificationCommands: source.verificationCommands, reviewRequired: source.reviewRequired,
+      maxRunSeconds: source.maxRunSeconds, resumeOnRateLimit: source.resumeOnRateLimit, verificationCommands: source.verificationCommands, reviewRequired: source.reviewRequired, autoApproveRun: source.autoApproveRun,
       autoRestartOnHostRestart: source.autoRestartOnHostRestart,
       dependsOn: source.dependsOn.map((id) => idMap.get(id) || id),
       inputSchema, outputSchema: source.outputSchema,
@@ -478,10 +506,10 @@ function patchTask(task, patch) {
   if (task.status === 'running') throw Error('Stop the running task before editing it');
   for (const key of Object.keys(patch)) {
     if (key === 'id' && patch.id === task.id) continue;
-    if (!['title', 'goal', 'agentId', 'priority', 'labels', 'dueDate', 'providerId', 'modelId', 'executor', 'mode', 'cli', 'setup', 'teardown', 'cliMode', 'skillNames', 'sharedSkillRefs', 'toolNames', 'issueKey', 'edits', 'commands', 'reviewRequired', 'autoRestartOnHostRestart', 'multiAgent', 'multiAgentRoles', 'maxRunSeconds', 'resumeOnRateLimit', 'verificationCommands', 'dependsOn', 'position', 'inputSchema', 'outputSchema', 'archived'].includes(key)) throw Error('Task update cannot change ' + key);
+    if (!['title', 'goal', 'agentId', 'priority', 'labels', 'dueDate', 'trackerLink', 'providerId', 'modelId', 'executor', 'mode', 'cli', 'setup', 'teardown', 'cliMode', 'skillNames', 'sharedSkillRefs', 'toolNames', 'edits', 'commands', 'reviewRequired', 'autoApproveRun', 'autoRestartOnHostRestart', 'multiAgent', 'multiAgentRoles', 'maxRunSeconds', 'resumeOnRateLimit', 'verificationCommands', 'dependsOn', 'position', 'inputSchema', 'outputSchema', 'archived'].includes(key)) throw Error('Task update cannot change ' + key);
   }
   const nextExecutor = patch.executor ?? task.executor, nextCliMode = patch.cliMode ?? task.cliMode;
-  const updated = { ...task, ...patch, cliRunId: nextExecutor === 'cli' && nextCliMode === 'terminal' ? task.cliRunId : null, worktree: task.worktree, sessionWorkspaceRoot: task.sessionWorkspaceRoot, updatedAt: Math.max(Date.now(), task.updatedAt + 1) };
+  const updated = { ...task, ...patch, ...(nextExecutor === 'cli' && !Object.hasOwn(patch, 'toolNames') ? { toolNames: null } : {}), cliRunId: nextExecutor === 'cli' && nextCliMode === 'terminal' ? task.cliRunId : null, worktree: task.worktree, sessionWorkspaceRoot: task.sessionWorkspaceRoot, updatedAt: Math.max(Date.now(), task.updatedAt + 1) };
   if (Object.hasOwn(patch, 'setup') && WorktreeSetup.fingerprint(patch.setup) !== WorktreeSetup.fingerprint(task.setup) && updated.worktree) updated.worktree = { ...updated.worktree, setupReceipt: null };
   if (Object.hasOwn(patch, 'teardown') && WorktreeSetup.fingerprint(patch.teardown, 'Worktree teardown') !== WorktreeSetup.fingerprint(task.teardown, 'Worktree teardown') && updated.worktree) updated.worktree = { ...updated.worktree, teardownReceipt: null };
   if (updated.executor === 'cli' && !Object.hasOwn(patch, 'resumeOnRateLimit')) updated.resumeOnRateLimit = false;
@@ -616,128 +644,6 @@ function deliverAcceptedMessages(task, ids, delivered, now = Date.now()) {
     : message), updatedAt: now });
 }
 
-function normalizeGitSnapshot(snapshot) {
-  if (!snapshot || typeof snapshot !== 'object' || !/^[a-f0-9]{40,64}$/i.test(snapshot.commit || '')) throw Error('Invalid Git snapshot for trail export.');
-  if (!Array.isArray(snapshot.paths) || snapshot.paths.length > 100) throw Error('Git snapshot path list exceeds its limit.');
-  const paths = [...new Set(snapshot.paths.map((value) => {
-    const file = boundedText(value, 'Git snapshot path', 240, true);
-    if (file.startsWith('/') || file.includes('\\') || /^[A-Za-z]:/.test(file)
-      || /[\u0000-\u001f\u007f]/.test(file) || !file.split('/').every((part) => part && part !== '.' && part !== '..')) {
-      throw Error('Git snapshot contains an unsafe repository-relative path.');
-    }
-    return file;
-  }))];
-  const integer = (value, label) => {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000_000) throw Error('Invalid Git snapshot ' + label + '.');
-    return value;
-  };
-  const observed = Date.parse(snapshot.observedAt);
-  if (!Number.isFinite(observed)) throw Error('Git snapshot timestamp is invalid.');
-  const branch = boundedText(snapshot.branch || '', 'Git branch', 120);
-  if (/[\u0000-\u001f\u007f]/.test(branch)) throw Error('Git snapshot branch contains control characters.');
-  return {
-    commit: snapshot.commit.toLowerCase(), branch,
-    paths, omittedPaths: integer(snapshot.omittedPaths || 0, 'omitted path count'),
-    insertions: integer(snapshot.insertions || 0, 'insertion count'),
-    deletions: integer(snapshot.deletions || 0, 'deletion count'),
-    observedAt: new Date(observed).toISOString(),
-  };
-}
-
-function safeTraceEvent(event, fallbackIndex) {
-  if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
-  const index = Number.isSafeInteger(event.index) && event.index >= 0 ? event.index : fallbackIndex;
-  const kind = String(event.kind || '');
-  const value = event.value && typeof event.value === 'object' && !Array.isArray(event.value) ? event.value : {};
-  if (kind === 'assistant') {
-    const status = ['act', 'ask', 'done'].includes(value.status) ? value.status : 'unknown';
-    const step = Number.isSafeInteger(value.step) && value.step >= 0 ? value.step : null;
-    const tool = typeof value.action?.tool === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value.action.tool) ? value.action.tool : '';
-    return { index, kind, status, ...(step === null ? {} : { step }), ...(tool ? { tool } : {}) };
-  }
-  if (kind === 'observation') {
-    const result = value.result && typeof value.result === 'object' && !Array.isArray(value.result) ? value.result : {};
-    const failed = value.ok === false || value.checks?.passed === false || result.timedOut === true || result.cancelled === true || result.outputLimited === true
-      || (Number.isInteger(result.exitCode) && result.exitCode !== 0);
-    const tool = typeof value.tool === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value.tool) ? value.tool : '';
-    const callId = typeof value.id === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(value.id) ? value.id : '';
-    return { index, kind, status: failed ? 'failed' : value.ok === true ? 'passed' : 'unknown', ...(tool ? { tool } : {}), ...(callId ? { callId } : {}) };
-  }
-  if (kind === 'user') return { index, kind, status: value.status === 'follow_up' ? 'follow_up' : 'prompt' };
-  return null;
-}
-
-function normalizeSessionTrace(session) {
-  if (!session || typeof session !== 'object' || !Array.isArray(session.events)) return null;
-  const source = session.events;
-  const events = source.slice(-MAX_TRAIL_EVENTS).map((event, offset) => safeTraceEvent(event, Math.max(0, source.length - Math.min(source.length, MAX_TRAIL_EVENTS) + offset))).filter(Boolean);
-  return {
-    events,
-    omittedEvents: Math.max(0, source.length - events.length),
-    toolEvents: events.filter((event) => event.kind === 'observation').length,
-    failedEvents: events.filter((event) => event.kind === 'observation' && event.status === 'failed').length,
-    lastIndex: events.length ? events[events.length - 1].index : 0,
-  };
-}
-
-function trailBundle(tasks, gitSnapshots, sessionTraces = {}, pullRequestSnapshots = {}) {
-  if (!Array.isArray(tasks) || tasks.length > MAX_TASKS) throw Error('Invalid task board for trail export');
-  const normalized = normalizeTasks(tasks);
-  const gitForTask = (task) => {
-    const snapshotMap = gitSnapshots && typeof gitSnapshots === 'object'
-      && !Array.isArray(gitSnapshots) && !Object.hasOwn(gitSnapshots, 'commit');
-    const snapshot = snapshotMap ? gitSnapshots[task.id] : gitSnapshots;
-    return snapshot ? normalizeGitSnapshot(snapshot) : null;
-  };
-  const records = normalized.filter((task) => task.issueKey && task.sessionId).map((task) => ({
-    recordType: 'session',
-    taskId: task.id,
-    issueKey: task.issueKey,
-    sessionId: task.sessionId,
-    state: task.status,
-    updatedAt: Number.isSafeInteger(task.updatedAt) ? new Date(task.updatedAt).toISOString() : new Date(0).toISOString(),
-  }));
-  for (const task of normalized) {
-    if (!task.issueKey) continue;
-    if (task.worktree?.baseSource === 'pull-request') {
-      const pr = pullRequestSnapshots?.[task.id];
-      if (pr) records.push({
-        recordType:'pull-request', taskId:task.id, issueKey:task.issueKey,
-        pullRequestNumber:task.worktree.pullRequestNumber,
-        status:pr.status, state:pr.state, reviewDecision:pr.reviewDecision,
-        mergeable:pr.mergeable, url:pr.url, checks:pr.checks,
-        observedAt:new Date().toISOString(),
-      });
-    }
-    const git = gitForTask(task);
-    if (git) records.push({
-      recordType: 'git', taskId: task.id, issueKey: task.issueKey, sessionId: task.sessionId,
-      commit: git.commit, branch: git.branch, paths: git.paths,
-      omittedPaths: git.omittedPaths, insertions: git.insertions,
-      deletions: git.deletions, observedAt: git.observedAt,
-    });
-    if (!task.sessionId) continue;
-    const trace = normalizeSessionTrace(sessionTraces[task.sessionId]);
-    if (trace) {
-      const observedAt = new Date().toISOString();
-      records.push({ recordType: 'trace', taskId: task.id, issueKey: task.issueKey, sessionId: task.sessionId, ...trace, observedAt });
-      records.push({
-        recordType: 'checkpoint', taskId: task.id, issueKey: task.issueKey, sessionId: task.sessionId,
-        state: task.status, eventCount: trace.events.length + trace.omittedEvents, capturedEvents: trace.events.length,
-        omittedEvents: trace.omittedEvents, toolEvents: trace.toolEvents,
-        failedEvents: trace.failedEvents, lastIndex: trace.lastIndex,
-        verificationStatuses: task.verificationChecks.map((check) => check.status), observedAt,
-      });
-    }
-    for (const check of task.verificationChecks) records.push({
-      recordType: 'check', taskId: task.id, issueKey: task.issueKey, sessionId: task.sessionId,
-      checkName: check.name, status: check.status, callId: check.callId,
-      reason: check.reason, observedAt: new Date(check.capturedAt).toISOString(),
-    });
-  }
-  if (records.length > MAX_TRAIL_RECORDS) throw Error(`Trail bundle exceeds ${MAX_TRAIL_RECORDS} records. Reduce the number of issue-linked tasks or verification receipts before exporting.`);
-  return { kind: 'codingagent-trail', version: 1, origin: 'vscode-rabbithole-multiplexer', records };
-}
 
 function importMuxixBoard(bundle, { agents = [], skills = [], providers = [], existingTasks = [] } = {}) {
   if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle) || bundle.kind !== 'muxix-board' || bundle.version !== 1) throw Error('Choose a supported muxiX task board (version 1).');
@@ -784,8 +690,6 @@ function importMuxixBoard(bundle, { agents = [], skills = [], providers = [], ex
     if (source.sessionId) notes.push(`Source session ${String(source.sessionId).slice(0, 60)} belongs to muxiX and is not resumable here.`);
     if (source.status !== 'draft') notes.push(`Imported from muxiX status "${source.status}" as a draft; explicitly review and queue it in VS Code.`);
     const title = boundedText(source.title || source.goal.split(/\r?\n/, 1)[0] || 'Imported muxiX task', 'MuxiX task title', 160, true);
-    const issueKey = boundedText(source.issueKey || '', 'trackiX issue key', 24).toUpperCase();
-    if (issueKey && !/^[A-Z][A-Z0-9]{1,11}-\d+$/.test(issueKey)) throw Error('MuxiX task has an invalid trackiX issue key.');
     const sourceAgentId = boundedText(source.sourceAgentId || '', 'Source agent ID', 120);
     const sourceProviderId = boundedText(source.sourceProviderId || '', 'Source provider ID', 100);
     const sourceSessionId = boundedText(source.sourceSessionId || '', 'Source session ID', 160);
@@ -797,9 +701,9 @@ function importMuxixBoard(bundle, { agents = [], skills = [], providers = [], ex
     if (sourceProviderId && providerId === 'default') notes.push(`Original provider: ${sourceProviderId}.`);
     if (sourceSessionId) notes.push(`Source session ${sourceSessionId.slice(0, 60)} is not resumable here.`);
     const draft = createTask({
-      id, title, goal, agentId: availablePersona, priority, labels: source.labels, dueDate: source.dueDate, providerId, issueKey, skillNames,
+      id, title, goal, agentId: availablePersona, priority, labels: source.labels, dueDate: source.dueDate, providerId, skillNames,
       edits: source.mode === 'plan' ? false : source.edits === true, commands: source.mode === 'plan' ? false : source.commands === true, mode: source.mode === 'plan' ? 'plan' : 'build',
-      multiAgent: source.multiAgent === true, maxRunSeconds: source.timeoutSeconds || 0, inputSchema, outputSchema,
+      multiAgent: source.multiAgent === true, autoApproveRun: typeof source.autoApproveRun === 'boolean' ? source.autoApproveRun : null, maxRunSeconds: source.timeoutSeconds || 0, inputSchema, outputSchema,
       dependsOn: (source.dependsOn || []).map((dependency) => 'muxix_' + dependency),
     }, id);
     tasks.push(normalizeTask({ ...draft, lastMessage: [...new Set(notes)].join(' ').slice(0, 1000) }));
@@ -832,10 +736,10 @@ function muxixBoard(tasks, name = 'VS Code Agent Multiplexer') {
       if (task.commands || task.edits) notes.push('Review the imported tool and permission settings before queueing.');
       return {
         id: task.id, title: task.title, goal: task.goal, status: 'draft', agent, mode: task.mode === 'plan' ? 'plan' : 'build',
-        provider: 'default', model: '', issueKey: task.issueKey, priority: task.priority, labels: task.labels, dueDate: task.dueDate,
+        provider: 'default', model: '', priority: task.priority, labels: task.labels, dueDate: task.dueDate,
         sourceAgentId, sourceProviderId, sourceSessionId: task.sessionId,
         multiAgent: task.multiAgent, dependsOn: task.dependsOn.map((dependency) => dependency.startsWith('muxix_') ? dependency.slice(6) : dependency), inputSchema: task.inputSchema, outputSchema: task.outputSchema, skills: task.skillNames, tools: [],
-        edits: task.mode === 'plan' ? false : task.edits, commands: task.mode === 'plan' ? false : task.commands, timeoutSeconds: task.maxRunSeconds,
+        edits: task.mode === 'plan' ? false : task.edits, commands: task.mode === 'plan' ? false : task.commands, autoApproveRun: task.autoApproveRun, timeoutSeconds: task.maxRunSeconds,
         importNote: notes.join(' ').slice(0, 1000),
       };
     }),
@@ -852,9 +756,10 @@ function flowBoard(tasks, name = 'VS Code Agent Multiplexer flow') {
       id: task.id, title: task.title, goal: task.goal, agentId: task.agentId, priority: task.priority, labels: task.labels, dueDate: task.dueDate,
       providerId: task.providerId, modelId: task.modelId, executor: 'builtin', mode: task.mode,
       skillNames: task.skillNames, sharedSkillRefs: task.sharedSkillRefs, toolNames: task.toolNames,
-      issueKey: task.issueKey, dependsOn: task.dependsOn,
+      dependsOn: task.dependsOn,
       position: task.position, inputSchema: task.inputSchema, outputSchema: task.outputSchema,
       edits: task.edits, commands: task.commands, multiAgent: task.multiAgent, multiAgentRoles: task.multiAgentRoles,
+      autoApproveRun: task.autoApproveRun,
       maxRunSeconds: task.maxRunSeconds,
       ...(task.setup ? { setup: task.setup } : {}),
       ...(task.teardown ? { teardown: task.teardown } : {}),
@@ -897,10 +802,10 @@ function importFlowBoard(bundle, { existingTasks = [] } = {}) {
     const task = createTask({
       title: source.title, goal: source.goal, agentId: source.agentId, priority: source.priority || 'normal', labels: source.labels, dueDate: source.dueDate, providerId: source.providerId, modelId: source.modelId,
       mode: source.mode, skillNames: source.skillNames, sharedSkillRefs: source.sharedSkillRefs, toolNames: source.toolNames,
-      issueKey: source.issueKey, dependsOn: (source.dependsOn || []).map((id) => idMap.get(id)),
+      dependsOn: (source.dependsOn || []).map((id) => idMap.get(id)),
       position: source.position, inputSchema: remapSchema(inputSchema), outputSchema,
       edits: source.edits, commands: source.commands, multiAgent: source.multiAgent, multiAgentRoles: source.multiAgentRoles,
-      maxRunSeconds: source.maxRunSeconds, resumeOnRateLimit: source.resumeOnRateLimit !== false, verificationCommands: source.verificationCommands || [], reviewRequired: source.reviewRequired === true, setup: source.setup, teardown: source.teardown,
+      maxRunSeconds: source.maxRunSeconds, resumeOnRateLimit: source.resumeOnRateLimit !== false, verificationCommands: source.verificationCommands || [], reviewRequired: source.reviewRequired === true, autoApproveRun: source.autoApproveRun, setup: source.setup, teardown: source.teardown,
     }, idMap.get(source.id));
     const importNotes = [];
     if (source.cliConfigurationOmitted === true) importNotes.push('External CLI executable and arguments were omitted; review the executor and permissions before queueing.');
@@ -1015,4 +920,4 @@ function automatextiXWorkflow(tasks, name = 'Agent Multiplexer workflow') {
   };
 }
 
-module.exports = { MAX_TASKS, MAX_TASK_TEMPLATES, MAX_TASK_TEMPLATE_BYTES, MAX_GOAL, MAX_SKILLS, MAX_TASK_MESSAGES, MAX_TASK_COMMENTS, MAX_TASK_COMMENT_BYTES, MAX_TASK_ATTEMPTS, MAX_TASK_OUTPUT_BYTES, MAX_FLOW_BYTES, MAX_TRAIL_EVENTS, MAX_TRAIL_RECORDS, normalizeDataSchema, validateStructuredData, normalizeTaskUsage, normalizeTask, normalizeTasks, validateTaskDataflow, createTask, normalizeTaskTemplate, normalizeTaskTemplates, createTaskTemplate, createTaskFromTemplate, duplicateTaskSubgraph, patchTask, appendTaskOutput, appendTaskMessage, appendTaskComment, updateTaskMessage, deliverAcceptedMessages, setWorktree, setSessionWorkspaceRoot, queueTask, scheduleTask, scheduleQuotaResume, unscheduleTask, transition, beginTaskAttempt, recordTaskReview, recoverInterrupted, normalizeGitSnapshot, safeTraceEvent, normalizeSessionTrace, trailBundle, importMuxixBoard, muxixBoard, flowBoard, importFlowBoard, importAutomatextiXWorkflow, automatextiXWorkflow };
+module.exports = { MAX_TASKS, MAX_TASK_TEMPLATES, MAX_TASK_TEMPLATE_BYTES, MAX_GOAL, MAX_SKILLS, MAX_TASK_MESSAGES, MAX_TASK_COMMENTS, MAX_TASK_COMMENT_BYTES, MAX_TASK_ATTEMPTS, MAX_TASK_OUTPUT_BYTES, MAX_FLOW_BYTES, normalizeTrackerLink, normalizeDataSchema, validateStructuredData, normalizeTaskUsage, normalizeTask, normalizeTasks, validateTaskDataflow, createTask, normalizeTaskTemplate, normalizeTaskTemplates, createTaskTemplate, createTaskFromTemplate, duplicateTaskSubgraph, patchTask, appendTaskOutput, appendTaskMessage, appendTaskComment, updateTaskMessage, deliverAcceptedMessages, setWorktree, setSessionWorkspaceRoot, queueTask, scheduleTask, scheduleQuotaResume, unscheduleTask, transition, beginTaskAttempt, recordTaskReview, recoverInterrupted, importMuxixBoard, muxixBoard, flowBoard, importFlowBoard, importAutomatextiXWorkflow, automatextiXWorkflow };

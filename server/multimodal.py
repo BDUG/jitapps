@@ -114,7 +114,7 @@ def output(profile,data):
             if url.startswith('data:'):mime,_=inline(url);result.append(media_item({'mimeType':mime,'dataUrl':url,'name':filename},len(result)))
             else:result.append(media_item({'mimeType':mime,'url':url,'name':filename},len(result)))
         else:raise ValueError('Provider media is missing data')
-    if profile['protocol']=='gemini':
+    if profile['protocol'] in {'gemini','vertex-gemini'}:
         candidates=data.get('candidates') or [];candidate=candidates[0] if candidates and isinstance(candidates[0],dict) else {}
         for p in (candidate.get('content') or {}).get('parts') or []:
             if not isinstance(p,dict) or p.get('thought'):continue

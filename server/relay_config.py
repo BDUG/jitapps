@@ -49,7 +49,15 @@ def custom_headers(value):
 
 TEMPLATES = {
  'openai': ('OpenAI', 'openai', 'https://api.openai.com/v1/chat/completions', 'gpt-4o-mini'),
+ 'anthropic': ('Anthropic Claude', 'anthropic', 'https://api.anthropic.com/v1/messages', 'claude-sonnet-5-5'),
+ 'cohere': ('Cohere', 'cohere', 'https://api.cohere.com/v2/chat', 'command-a-plus-05-2026'),
+ 'azure-openai': ('Azure OpenAI', 'openai', 'https://your-resource.openai.azure.com/openai/v1/chat/completions', 'your-deployment'),
+ 'vertex': ('Google Vertex AI', 'vertex-gemini', 'https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:generateContent', 'gemini-3.8-flash'),
  'gemini': ('Google Gemini', 'gemini', 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', 'gemini-2.5-flash'),
+ 'mistral': ('Mistral AI', 'openai', 'https://api.mistral.ai/v1/chat/completions', 'mistral-large-latest'),
+ 'deepseek': ('DeepSeek', 'openai', 'https://api.deepseek.com/chat/completions', 'deepseek-flash'),
+ 'xai': ('xAI Grok', 'openai', 'https://api.x.ai/v1/chat/completions', 'grok-4.3'),
+ 'huggingface': ('Hugging Face Inference Providers', 'openai', 'https://router.huggingface.co/v1/chat/completions', 'deepseek-ai/DeepSeek-V4.1-Flash:fastest'),
  'litellm': ('LiteLLM', 'openai', 'http://localhost:4000/v1/chat/completions', 'gpt-4o-mini'),
  'local': ('Lighter local hosting', 'openai', 'http://127.0.0.1:1234/v1/chat/completions', 'local-model'),
  'edenai': ('Eden AI', 'openai', 'https://api.edenai.run/v3/llm/chat/completions', 'openai/gpt-4o-mini'),
@@ -70,7 +78,18 @@ def preset(provider):
     name, protocol, endpoint, model = TEMPLATES[provider]
     result=dict(id=provider, provider=provider, name=name, protocol=protocol, endpoint=endpoint, model=model, apiKey='', headers={}, parameters={}, enabled=True, upstreamProvider='openai', maxTokens=4096, tokenLimitEnabled=True, temperature=0.2,inputModalities=['text'])
     if protocol=='bedrock': result.update(awsAccessKeyId='',awsSecretAccessKey='',awsSessionToken='',awsRegion='us-east-1')
+    if protocol=='vertex-gemini': result.update(vertexProject='your-project-id',vertexLocation='us-central1',inputModalities=['text','image','file'])
+    if protocol=='anthropic': result.update(inputModalities=['text','image','file'])
+    if protocol=='cohere': result.update(inputModalities=['text','image'])
     return result
+
+def same_destination(old, profile):
+    """Credentials remain saved only while the profile still targets the same service."""
+    if not old or not all(old.get(key)==profile.get(key) for key in ('provider','endpoint','protocol')):
+        return False
+    if profile['protocol']=='vertex-gemini':
+        return all(old.get(key)==profile.get(key) for key in ('vertexProject','vertexLocation'))
+    return True
 
 def normalize(data, previous=None):
     if not isinstance(data, dict) or data.get('format') not in {'architex-relay-providers','architex-provider-configs'} or data.get('version') != 1:
@@ -87,7 +106,7 @@ def normalize(data, previous=None):
         p['enabled'] = raw.get('enabled', True)
         if type(p['enabled']) is not bool:
             raise ValueError('Provider enabled must be true or false')
-        p['inputModalities']=raw.get('inputModalities',['text'])
+        p['inputModalities']=raw.get('inputModalities',defaults['inputModalities'])
         if not isinstance(p['inputModalities'],list) or not p['inputModalities'] or any(not isinstance(m,str) or m not in {'text','image','audio','video','file'} for m in p['inputModalities']):raise ValueError('Invalid provider input modalities')
         p['inputModalities']=sorted(set(['text',*p['inputModalities']]))
         p['tokenLimitEnabled']=raw.get('tokenLimitEnabled',True)
@@ -96,8 +115,20 @@ def normalize(data, previous=None):
         for field in ['id','name','endpoint','model','protocol','upstreamProvider']:
             if not isinstance(p[field],str) or not p[field].strip() or len(p[field]) > (2000 if field=='endpoint' else 200):
                 raise ValueError('Invalid provider '+field)
-        if p['protocol'] not in {'openai','gemini','eden-v2','bedrock'} or not p['upstreamProvider'].replace('-','').replace('_','').isalnum():
+        if p['protocol'] not in {'openai','gemini','eden-v2','bedrock','anthropic','cohere','vertex-gemini'} or not p['upstreamProvider'].replace('-','').replace('_','').isalnum():
             raise ValueError('Invalid provider protocol or upstream')
+        if p['protocol']=='anthropic' and (not p['tokenLimitEnabled'] or any(m not in {'text','image','file'} for m in p['inputModalities'])):
+            raise ValueError('Anthropic Messages requires an output token limit and supports text, image and PDF input only')
+        if p['protocol']=='cohere' and any(m not in {'text','image'} for m in p['inputModalities']):
+            raise ValueError('Cohere Chat relay profiles currently support text and image input only')
+        if p['protocol']=='vertex-gemini':
+            project=p.get('vertexProject','');location=p.get('vertexLocation','')
+            if not isinstance(project,str) or not re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]',project):
+                raise ValueError('Configure a valid Google Cloud project ID for Vertex AI')
+            if not isinstance(location,str) or not (location=='global' or re.fullmatch(r'[a-z]+(?:-[a-z0-9]+)+',location)):
+                raise ValueError('Configure a valid Vertex AI location')
+            if any(m not in {'text','image','file'} for m in p['inputModalities']):
+                raise ValueError('Vertex AI Gemini relay profiles currently support text, image and PDF input only')
         if p['protocol']=='bedrock':
             for field in ('awsAccessKeyId','awsSecretAccessKey','awsSessionToken','awsRegion'):
                 if not isinstance(p.get(field),str) or len(p[field])>10000 or any(c in p[field] for c in '\r\n\0'):
@@ -109,23 +140,23 @@ def normalize(data, previous=None):
         old = next((old for old in (previous or {}).get('profiles',[]) if old['id']==p['id']),None)
         # Omission retains a stored key only for the same destination and provider.
         if 'apiKey' not in raw:
-            p['apiKey'] = old['apiKey'] if old and all(old[k]==p[k] for k in ['provider','endpoint','protocol']) else ''
+            p['apiKey'] = old['apiKey'] if same_destination(old,p) else ''
         if p['protocol']=='bedrock':
             for field in ('awsAccessKeyId','awsSecretAccessKey','awsSessionToken'):
-                if field not in raw: p[field]=old.get(field,'') if old and all(old[k]==p[k] for k in ['provider','endpoint','protocol']) else ''
+                if field not in raw: p[field]=old.get(field,'') if same_destination(old,p) else ''
             if bool(p['awsAccessKeyId']) != bool(p['awsSecretAccessKey']): raise ValueError('Configure both AWS access key ID and secret access key')
         if not isinstance(p['apiKey'],str) or len(p['apiKey'])>10000 or any(c in p['apiKey'] for c in '\r\n\0'):
             raise ValueError('Invalid API key')
         # Extra headers are credentials too: omission retains them only for an
         # unchanged destination, exactly as the API key above.
-        same_target=old and all(old[k]==p[k] for k in ['provider','endpoint','protocol'])
+        same_target=same_destination(old,p)
         if 'clearHeaders' in raw and type(raw['clearHeaders']) is not bool: raise ValueError('Invalid extra-header clearing flag')
         if raw.get('clearHeaders') is True: p['headers']={}
         elif 'headers' not in raw: p['headers']=(old.get('headers') or {}) if same_target else {}
         else: p['headers']={**((old.get('headers') or {}) if same_target else {}),**custom_headers(p['headers'] or {})}
         p['headers'] = custom_headers(p['headers'])
         if 'parameters' not in raw:
-            p['parameters'] = (old.get('parameters') or {}) if old and all(old[k]==p[k] for k in ['provider','endpoint','protocol']) else {}
+            p['parameters'] = (old.get('parameters') or {}) if same_destination(old,p) else {}
         p['parameters'] = custom_parameters(p['parameters'] or {})
         endpoint(p)
         result.append(p)
@@ -153,7 +184,14 @@ def normalize(data, previous=None):
     return dict(format='architex-relay-providers',version=1,activeProfileId=data['activeProfileId'],profiles=result,allowedOrigins=origins,agentHandoff=handoff,agentCollaboration=collaboration)
 
 def endpoint(p):
-    value=p['endpoint'].replace('{region}',p.get('awsRegion','us-east-1')).replace('{model}',urllib.parse.quote(p['model'],safe=''))
+    value=(p['endpoint'].replace('{region}',p.get('awsRegion','us-east-1'))
+           .replace('{project}',urllib.parse.quote(p.get('vertexProject',''),safe=''))
+           .replace('{location}',urllib.parse.quote(p.get('vertexLocation',''),safe=''))
+           .replace('{model}',urllib.parse.quote(p['model'],safe='')))
+    if p.get('protocol')=='vertex-gemini' and p.get('vertexLocation')=='global':
+        parsed=urllib.parse.urlsplit(value)
+        if parsed.hostname=='global-aiplatform.googleapis.com':
+            value=parsed._replace(netloc='aiplatform.googleapis.com').geturl()
     if any(c.isspace() or ord(c)<32 or ord(c)==127 for c in value):
         raise ValueError('Provider endpoint must be a plain URL without spaces or control characters')
     u=urllib.parse.urlsplit(value)
@@ -191,8 +229,11 @@ def build(p,messages,modalities=None):
         if multimodal.binary(messages):raise ValueError('This Lighter model accepts text input only')
         messages=[{**message,'content':multimodal.text(message['content'])} for message in messages]
     if modalities is not None and modalities not in (['text'],['text','image'],['text','audio']):raise ValueError('Use text, text+image or text+audio response modalities')
+    if p['protocol'] in {'anthropic','cohere'} and modalities not in (None,['text']):raise ValueError('This provider protocol supports text output only')
     if p['protocol']=='eden-v2' and (multimodal.binary(messages) or modalities not in (None,['text'])):raise ValueError('Eden v2 text chat does not support multimodal input/output. Choose the OpenAI-compatible Eden v3 protocol or another multimodal provider/model.')
     if p['protocol']=='bedrock' and (multimodal.binary(messages) or modalities not in (None,['text'])):raise ValueError('AWS Bedrock Converse relay currently supports text input and output only.')
+    if p['protocol']=='cohere' and any(part.get('type') not in {'text','image_url'} for message in messages if isinstance(message.get('content'),list) for part in message['content']):raise ValueError('Cohere Chat relay profiles currently support text and image input only')
+    if p['protocol']=='vertex-gemini' and any(part.get('type') in {'video_url','input_audio'} for message in messages if isinstance(message.get('content'),list) for part in message['content']):raise ValueError('Vertex AI Gemini relay profiles currently support text, image and PDF input only')
     if not p['apiKey'] and p['provider'] not in {'litellm','vllm','llama.cpp','ollama','openllm-local','bedrock'}:
         raise ValueError('Configure an API key in the relay provider settings')
     headers={'Content-Type':'application/json'}
@@ -207,9 +248,44 @@ def build(p,messages,modalities=None):
         body.update(custom_parameters(p.get('parameters') or {}))
         signed_payload=json.dumps(body).encode('utf-8')
         headers=_sigv4_headers(p,endpoint(p),signed_payload)
-    elif p['protocol']=='gemini':
-        headers['x-goog-api-key']=p['apiKey']
+    elif p['protocol'] in {'gemini','vertex-gemini'}:
+        if p['protocol']=='vertex-gemini':headers['Authorization']='Bearer '+p['apiKey']
+        else:headers['x-goog-api-key']=p['apiKey']
         body={**custom_parameters(p.get('parameters') or {}),**dict(systemInstruction={'parts':[{'text':'\n\n'.join(multimodal.text(m['content']) for m in messages if m['role']=='system')}]},contents=[{'role':'model' if m['role']=='assistant' else 'user','parts':multimodal.gemini_parts(m['content'])} for m in messages if m['role']!='system'],generationConfig={'temperature':p['temperature'],'maxOutputTokens':p['maxTokens']})}
+    elif p['protocol']=='anthropic':
+        headers.update({'x-api-key':p['apiKey'],'anthropic-version':'2026-10-21'})
+        system='\n\n'.join(multimodal.text(m['content']) for m in messages if m['role']=='system')
+        turns=[]
+        for message in messages:
+            if message['role']=='system':continue
+            content=message['content']
+            if isinstance(content,str):turns.append({'role':message['role'],'content':content});continue
+            parts=[]
+            for part in content:
+                if part['type']=='text':parts.append({'type':'text','text':part['text']})
+                elif part['type']=='image_url':
+                    mime,data=multimodal.inline(part['image_url']['url'],multimodal.IMAGE_TYPES)
+                    parts.append({'type':'image','source':{'type':'base64','media_type':mime,'data':data}})
+                elif part['type']=='file':
+                    mime,data=multimodal.inline(part['file']['file_data'],{'application/pdf'})
+                    parts.append({'type':'document','source':{'type':'base64','media_type':mime,'data':data}})
+                else:raise ValueError('Anthropic Messages supports text, image and PDF input only')
+            turns.append({'role':message['role'],'content':parts})
+        body={**custom_parameters(p.get('parameters') or {}),'model':p['model'],'max_tokens':p['maxTokens'],'messages':turns,'stream':False}
+        if system:body['system']=system
+    elif p['protocol']=='cohere':
+        headers['Authorization']='Bearer '+p['apiKey']
+        turns=[]
+        for message in messages:
+            content=message['content']
+            if isinstance(content,str):turns.append({'role':message['role'],'content':content});continue
+            parts=[]
+            for part in content:
+                if part['type']=='text':parts.append({'type':'text','text':part['text']})
+                elif part['type']=='image_url':parts.append({'type':'image_url','image_url':{'url':part['image_url']['url'],'detail':part['image_url'].get('detail','auto')}})
+            turns.append({'role':message['role'],'content':parts})
+        body={**custom_parameters(p.get('parameters') or {}),'model':p['model'],'messages':turns,'stream':False,'temperature':p['temperature']}
+        if p.get('tokenLimitEnabled',True):body['max_tokens']=p['maxTokens']
     elif p['protocol']=='eden-v2':
         headers['Authorization']='Bearer '+p['apiKey']
         turns=[m for m in messages if m['role']!='system']
@@ -218,7 +294,9 @@ def build(p,messages,modalities=None):
         body=dict(providers=[p['upstreamProvider']],text=multimodal.text(turns[-1]['content']),chatbot_global_action='\n\n'.join(multimodal.text(m['content']) for m in messages if m['role']=='system'),previous_history=[{'role':m['role'],'message':multimodal.text(m['content'])} for m in turns[:-1]],temperature=p['temperature'],max_tokens=p['maxTokens'],settings={p['upstreamProvider']:model})
         body.update(custom_parameters(p.get('parameters') or {}))
     else:
-        if p['apiKey']: headers['Authorization']='Bearer '+p['apiKey']
+        if p['apiKey']:
+            if p['provider']=='azure-openai':headers['api-key']=p['apiKey']
+            else:headers['Authorization']='Bearer '+p['apiKey']
         if p['provider']=='openrouter': headers['X-Title']='TLAL relay'
         body={**custom_parameters(p.get('parameters') or {}),**dict(model=p['model'],messages=messages,stream=False)}
         model_name=p['model'].lower().removeprefix('openai/')
@@ -228,14 +306,14 @@ def build(p,messages,modalities=None):
         else:
             body.update(temperature=p['temperature'],max_tokens=p['maxTokens'])
     if modalities and modalities!=['text']:
-        if p['protocol']=='gemini':body['generationConfig']['responseModalities']=['TEXT','IMAGE'] if 'image' in modalities else ['AUDIO']
+        if p['protocol'] in {'gemini','vertex-gemini'}:body['generationConfig']['responseModalities']=['TEXT','IMAGE'] if 'image' in modalities else ['AUDIO']
         elif p['protocol']=='openai':
             body['modalities']=modalities
             if 'audio' in modalities:body['audio']={'voice':'alloy','format':'wav'}
     if not p.get('tokenLimitEnabled',True):
         body.pop('max_tokens',None)
         body.pop('max_completion_tokens',None)
-        if p['protocol']=='gemini':
+        if p['protocol'] in {'gemini','vertex-gemini'}:
             body['generationConfig'].pop('maxOutputTokens',None)
     # Applied last so a gateway can override a protocol credential header;
     # body framing stays with the relay because Content-Type is forbidden.
@@ -282,6 +360,40 @@ def response_text(p, data, allow_media=False):
         parts=content.get('parts') or []
         if not isinstance(parts,list):fail('provider_response_invalid','Provider returned invalid content parts. Check the endpoint and model protocol.')
         text = '\n'.join(item['text'] for item in parts if isinstance(item, dict) and isinstance(item.get('text'), str) and not item.get('thought'))
+    elif p['protocol'] == 'vertex-gemini':
+        if (data.get('promptFeedback') or {}).get('blockReason'):
+            fail('provider_blocked', 'Provider blocked the request. Revise the prompt or supplied app content.')
+        candidates=data.get('candidates') or []
+        if not isinstance(candidates,list) or candidates and not isinstance(candidates[0],dict):fail('provider_response_invalid','Provider returned invalid candidate data. Check endpoint and model protocol.')
+        candidate=candidates[0] if candidates and isinstance(candidates[0],dict) else {}
+        if candidate.get('finishReason') in {'MAX_TOKENS','MODEL_CONTEXT_WINDOW_EXCEEDED'}:
+            fail('provider_output_limit','Provider reached its context or output token limit. Increase Max tokens in relay settings or request a smaller app or change.')
+        if candidate.get('finishReason') in {'SAFETY','RECITATION','BLOCKLIST','PROHIBITED_CONTENT','SPII'}:
+            fail('provider_blocked','Provider blocked the response. Revise the prompt or supplied app content.')
+        content=candidate.get('content') or {}
+        if not isinstance(content,dict):fail('provider_response_invalid','Provider returned invalid content data. Check endpoint and model protocol.')
+        parts=content.get('parts') or []
+        if not isinstance(parts,list):fail('provider_response_invalid','Provider returned invalid content parts. Check endpoint and model protocol.')
+        text='\n'.join(item['text'] for item in parts if isinstance(item,dict) and isinstance(item.get('text'),str) and not item.get('thought'))
+    elif p['protocol'] == 'anthropic':
+        reason=data.get('stop_reason')
+        if reason in {'max_tokens','model_context_window_exceeded'}:
+            fail('provider_output_limit','Anthropic reached its context or output token limit. Increase Max tokens in relay settings or request a smaller app or change.')
+        if reason=='refusal':fail('provider_blocked','Anthropic declined the response. Revise the prompt or supplied app content.')
+        content=data.get('content') or []
+        if not isinstance(content,list):fail('provider_response_invalid','Anthropic returned invalid message content. Check endpoint and model protocol.')
+        text='\n'.join(block['text'] for block in content if isinstance(block,dict) and block.get('type')=='text' and isinstance(block.get('text'),str))
+    elif p['protocol'] == 'cohere':
+        reason=str(data.get('finish_reason') or '').lower()
+        if reason=='max_tokens':fail('provider_output_limit','Cohere reached its context or output token limit. Increase Max tokens in relay settings or request a smaller app or change.')
+        if reason=='error':fail('provider_error','Cohere reported an inference error. Check the selected model, credentials and quota.')
+        if reason=='tool_call':fail('provider_response_invalid','Cohere returned a tool call, but the relay chat request has no tool handler.')
+        message=data.get('message') or {}
+        if not isinstance(message,dict):fail('provider_response_invalid','Cohere returned invalid message data. Check endpoint and model protocol.')
+        content=message.get('content') or []
+        if isinstance(content,str):text=content
+        elif isinstance(content,list):text='\n'.join(block['text'] for block in content if isinstance(block,dict) and block.get('type')=='text' and isinstance(block.get('text'),str))
+        else:fail('provider_response_invalid','Cohere returned invalid message content. Check endpoint and model protocol.')
     elif p['protocol'] == 'eden-v2':
         result = data.get(p['upstreamProvider']) or {}
         if not isinstance(result, dict):
@@ -325,8 +437,10 @@ def response_content(p,data):
         if not media:raise limit
         if p['protocol']=='bedrock':
             message=((data.get('output') or {}).get('message') or {});partial='\n'.join(x.get('text','') for x in message.get('content',[]) if isinstance(x,dict) and isinstance(x.get('text'),str))
-        elif p['protocol']=='gemini':
+        elif p['protocol'] in {'gemini','vertex-gemini'}:
             candidate=(data.get('candidates') or [{}])[0];partial='\n'.join(x.get('text','') for x in (candidate.get('content') or {}).get('parts',[]) if isinstance(x,dict) and isinstance(x.get('text'),str) and not x.get('thought'))
+        elif p['protocol']=='anthropic':
+            partial='\n'.join(x.get('text','') for x in data.get('content',[]) if isinstance(x,dict) and x.get('type')=='text' and isinstance(x.get('text'),str))
         else:
             message=(data.get('choices') or [{}])[0].get('message') or {};partial=message.get('content') or ''
             if isinstance(partial,list):partial='\n'.join(x.get('text','') for x in partial if isinstance(x,dict) and isinstance(x.get('text'),str) and x.get('type')=='text')
@@ -334,15 +448,18 @@ def response_content(p,data):
     if not text.strip() and not media:response_text(p,data)
     raw_usage=data.get('usage') if isinstance(data.get('usage'),dict) else data.get('usageMetadata',{})
     if not isinstance(raw_usage,dict):raw_usage={}
+    if p['protocol']=='cohere' and isinstance(raw_usage.get('tokens'),dict):raw_usage={**raw_usage,**raw_usage['tokens']}
     usage={}
     for key,aliases in [('prompt_tokens',('prompt_tokens','input_tokens','inputTokens','promptTokenCount')),('completion_tokens',('completion_tokens','output_tokens','outputTokens','candidatesTokenCount')),('total_tokens',('total_tokens','totalTokens','totalTokenCount'))]:
         value=next((raw_usage[name] for name in aliases if type(raw_usage.get(name)) is int and raw_usage[name]>=0),None)
         if value is not None:usage[key]=value
+    if 'total_tokens' not in usage and 'prompt_tokens' in usage and 'completion_tokens' in usage:
+        usage['total_tokens']=usage['prompt_tokens']+usage['completion_tokens']
     return {'text':text,**({'media':media} if media else {}),**({'usage':usage} if usage else {})}
 
 def profile_identity(profile):
     import hashlib
-    keys=('id','endpoint','model','protocol','awsRegion','inputModalities','temperature','tokenLimitEnabled','maxTokens','upstreamProvider','parameters','enabled')
+    keys=('id','endpoint','model','protocol','awsRegion','vertexProject','vertexLocation','inputModalities','temperature','tokenLimitEnabled','maxTokens','upstreamProvider','parameters','enabled')
     revision=hashlib.sha256(json.dumps({key:profile.get(key) for key in keys},sort_keys=True).encode()).hexdigest()
     return profile['id']+'@'+revision
 

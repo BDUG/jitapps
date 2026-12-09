@@ -170,7 +170,7 @@ Tests use fixture secrets and disposable homes/profiles, never the real user's
 settings. Current evidence is in [the status report](../specs/APPS-STATUS-REPORT.md).
 Linux x64 Chrome/VS Code checks do not establish other platform WebView portability.
 
-The [local inference launcher](../LOCALRELAYINFERENCE.md) offers a named archive
+The [local inference launcher](LOCALRELAYINFERENCE.md) offers a named archive
 before adapting relay/editor settings. Its private `localrelayinference.json` report
 is collected alongside the selected provider configuration (including custom paths).
 

@@ -29,10 +29,10 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
     return memorySet(key, value);
   };
   const messages = [];
-  const exportPath = path.join(root || os.tmpdir(), 'codingagent-trail-fixture.json');
+  const exportPath = path.join(root || os.tmpdir(), 'multiplexer-export-fixture.json');
   let onMessage = null, onDispose = null; const workspaceFolderListeners = [];
   const workspaceFolders = dialogs.workspaceFolders || workspaceChoices.map(item => ({ name: item.name, uri: { scheme: 'file', fsPath: item.root } }));
-  const vscode = { Uri: { file: (fsPath) => ({ scheme: 'file', fsPath }), joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }) }, workspace: { workspaceFolders, onDidChangeWorkspaceFolders: listener => { workspaceFolderListeners.push(listener); return { dispose() {} }; }, updateWorkspaceFolders: (start, removeCount, ...additions) => { workspaceFolders.splice(start, removeCount, ...additions); workspaceChoices.splice(start, removeCount, ...additions.map(item => ({ name: item.name, root: item.uri.fsPath }))); for (const listener of workspaceFolderListeners) listener({}); return true; } }, window: { showWarningMessage: async (...args) => { dialogs.warningCalls?.push(args); return dialogs.warningAnswers?.length ? dialogs.warningAnswers.shift() : dialogs.warningAnswer || 'Prepare worktree'; }, showInputBox: async options => { dialogs.inputCalls?.push(options); return dialogs.inputAnswers?.length ? dialogs.inputAnswers.shift() : dialogs.inputAnswer; }, showSaveDialog: async (options) => ({ fsPath: options.saveLabel === 'Export muxiX board' ? dialogs.muxixPath : options.saveLabel === 'Export flow JSON' ? dialogs.flowPath : exportPath }), showOpenDialog: async () => dialogs.addFolder ? [dialogs.addFolder] : dialogs.openPath ? [{ scheme: 'file', fsPath: dialogs.openPath }] : undefined, showQuickPick: async items => dialogs.quickPickChoice || items[0] } };
+  const vscode = { Uri: { file: (fsPath) => ({ scheme: 'file', fsPath }), joinPath: (base, ...parts) => ({ fsPath: path.join(base.fsPath, ...parts) }) }, workspace: { workspaceFolders, onDidChangeWorkspaceFolders: listener => { workspaceFolderListeners.push(listener); return { dispose() {} }; }, updateWorkspaceFolders: (start, removeCount, ...additions) => { workspaceFolders.splice(start, removeCount, ...additions); workspaceChoices.splice(start, removeCount, ...additions.map(item => ({ name: item.name, root: item.uri.fsPath }))); for (const listener of workspaceFolderListeners) listener({}); return true; } }, window: { showWarningMessage: async (...args) => { dialogs.warningCalls?.push(args); return dialogs.warningAnswers?.length ? dialogs.warningAnswers.shift() : dialogs.warningAnswer || 'Prepare worktree'; }, showInformationMessage: async (...args) => { dialogs.informationCalls?.push(args); return dialogs.informationAnswers?.length ? dialogs.informationAnswers.shift() : dialogs.informationAnswer; }, showInputBox: async options => { dialogs.inputCalls?.push(options); return dialogs.inputAnswers?.length ? dialogs.inputAnswers.shift() : dialogs.inputAnswer; }, showSaveDialog: async (options) => ({ fsPath: options.saveLabel === 'Export muxiX board' ? dialogs.muxixPath : options.saveLabel === 'Export flow JSON' ? dialogs.flowPath : exportPath }), showOpenDialog: async () => dialogs.addFolder ? [dialogs.addFolder] : dialogs.openPath ? [{ scheme: 'file', fsPath: dialogs.openPath }] : undefined, showQuickPick: async items => dialogs.quickPickChoice || items[0] } };
   const view = {
     webview: {
       cspSource: 'vscode-webview://fixture',
@@ -57,7 +57,7 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
     getRunOwnerId: dialogs.getRunOwnerId,
     closeBrowserTask: dialogs.closeBrowserTask,
     stopCliTask: dialogs.stopCliTask,
-    readTrailSessions: dialogs.readTrailSessions, approveCli: async () => dialogs.cliApproved === true, worktrees: dialogs.worktrees,
+    approveCli: async () => dialogs.cliApproved === true, worktrees: dialogs.worktrees,
     discoverTools: dialogs.discoverTools,
     runTask: async (task, options) => { runnerCalls.push({ task, options }); return runner(task, options, provider); },
     stopTask: async () => { runnerCalls.push({ stop: true }); },
@@ -65,7 +65,7 @@ function host(root, storage = new Map(), runner = async () => ({ status: 'comple
     openChat: () => { runnerCalls.push({ openChat: true }); }, openTaskFile: dialogs.openTaskFile,
     openSession: async (id, task) => { runnerCalls.push({ openSession: id, sessionWorkspaceRoot: task?.sessionWorkspaceRoot }); },
   });
-  return { provider, view, messages, runnerCalls, storage, exportPath, dispatch: (message) => onMessage?.(message), dispose: () => onDispose?.() };
+  return { provider, view, messages, runnerCalls, storage, dispatch: (message) => onMessage?.(message), dispose: () => onDispose?.() };
 }
 
 test('relay profile migration previews, confirms, maps tasks and clears old model overrides',async(t)=>{
@@ -77,6 +77,88 @@ test('relay profile migration previews, confirms, maps tasks and clears old mode
  await h.provider.save();await h.provider.receive({command:'migrateRelayProfiles'});
  assert.equal(h.provider.tasks[0].providerId,profile.id);assert.equal(h.provider.tasks[0].modelId,'');
  assert.ok(h.messages.some(message=>message.text?.includes('Migrated 1 built-in task')));
+});
+
+test('quick task discard confirmation uses a native modal and returns an explicit outcome', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-quick-task-discard-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dialogs = { warningAnswers: ['Discard task', undefined], warningCalls: [] };
+  const h = host(root, new Map(), undefined, [], dialogs);
+  await h.provider.resolveWebviewView(h.view);
+  await h.provider.receive({ command: 'confirmDiscardQuickTask', requestId: 'discard-1' });
+  assert.deepEqual(h.messages.at(-1), { kind: 'quickTaskDiscardConfirmed', requestId: 'discard-1', confirmed: true });
+  await h.provider.receive({ command: 'confirmDiscardQuickTask', requestId: 'discard-2' });
+  assert.deepEqual(h.messages.at(-1), { kind: 'quickTaskDiscardConfirmed', requestId: 'discard-2', confirmed: false });
+  assert.equal(dialogs.warningCalls.length, 2);
+  assert.deepEqual(dialogs.warningCalls[0].slice(0, 2), ['Discard this unsaved quick task?', { modal: true, detail: 'The task title, outcome, and selected options will be cleared.' }]);
+});
+
+test('auto-approve setting persists per workspace and is passed only to built-in task launches', async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'multiplexer-auto-approve-'));
+  const root = path.join(parent, 'repo'); await fs.mkdir(root);
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const storage = new Map(), h = host(root, storage, async () => ({ status: 'complete' }));
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  await h.provider.receive({ command: 'setAutoApproveRuns', enabled: true });
+  assert.equal(storage.get('codingagent.multiplexer.autoApproveRuns')?.[root], true);
+  const task = Model.queueTask(Model.createTask({ title: 'Run without start prompt', goal: 'Inspect the repository' }, 'mux_auto_approve'));
+  h.provider.tasks = [task]; await h.provider.save();
+  await h.provider.startTask(task.id);
+  assert.equal(h.runnerCalls[0].options.autoApproveRun, true);
+  const reopened = host(root, storage);
+  await reopened.provider.resolveWebviewView(reopened.view); await reopened.provider.receive({ command: 'ready' });
+  assert.equal(reopened.messages.filter(message => message.kind === 'multiplexerState').at(-1).autoApproveRuns, true);
+  await reopened.provider.receive({ command: 'setAutoApproveRuns', enabled: false });
+  assert.equal(storage.get('codingagent.multiplexer.autoApproveRuns')?.[root], false);
+  h.dispose(); reopened.dispose();
+});
+
+test('permission scopes persist and flow into new task drafts with workspace inheritance', async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'multiplexer-permission-scopes-'));
+  const root = path.join(parent, 'repo'), otherRoot = path.join(parent, 'other-repo');
+  await fs.mkdir(root); await fs.mkdir(otherRoot);
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const storage = new Map(), h = host(root, storage);
+  await h.provider.resolveWebviewView(h.view); await h.provider.receive({ command: 'ready' });
+
+  for (const [field, enabled] of [['edits', true], ['commands', true], ['autoApproveRun', false]]) {
+    await h.provider.receive({ command: 'setPermissionSetting', scope: 'global', field, enabled });
+  }
+  for (const [field, enabled] of [['edits', false], ['commands', true], ['autoApproveRun', true]]) {
+    await h.provider.receive({ command: 'setPermissionSetting', scope: 'workspace', field, enabled });
+  }
+  for (const [field, enabled] of [['edits', true], ['commands', false], ['autoApproveRun', false]]) {
+    await h.provider.receive({ command: 'setPermissionSetting', scope: 'newTask', field, enabled });
+  }
+
+  assert.deepEqual(storage.get('codingagent.multiplexer.globalTaskPermissionDefaults'), { edits: true, commands: true });
+  assert.deepEqual(storage.get('codingagent.multiplexer.workspaceTaskPermissionOverrides')?.[root], { edits: false, commands: true });
+  assert.deepEqual(storage.get('codingagent.multiplexer.autoApproveRuns')?.[root], true);
+  assert.deepEqual(storage.get('codingagent.multiplexer.newTaskPermissionOverrides')?.[root], { edits: true, commands: false, autoApproveRun: false });
+
+  await h.provider.receive({ command: 'newTask' });
+  const draft = h.provider.tasks[0];
+  assert.equal(draft.edits, true); assert.equal(draft.commands, false); assert.equal(draft.autoApproveRun, false);
+  assert.deepEqual(draft.toolNames, []);
+  await h.provider.receive({ command: 'setPermissionSetting', scope: 'task', id: draft.id, field: 'commands', enabled: true });
+  await h.provider.receive({ command: 'setPermissionSetting', scope: 'task', id: draft.id, field: 'autoApproveRun', enabled: null });
+  assert.equal(h.provider.tasks[0].commands, true); assert.equal(h.provider.tasks[0].toolNames, null);
+  assert.equal(h.provider.tasks[0].autoApproveRun, null, 'a task can clear its approval override to inherit from the workspace');
+
+  const reopened = host(root, storage);
+  await reopened.provider.resolveWebviewView(reopened.view); await reopened.provider.receive({ command: 'ready' });
+  const reopenedState = reopened.messages.filter(message => message.kind === 'multiplexerState').at(-1);
+  assert.equal(reopenedState.newTaskDefaults.edits, true);
+  assert.equal(reopenedState.newTaskDefaults.commands, false);
+  assert.equal(reopenedState.newTaskDefaults.autoApproveRun, false);
+
+  const other = host(otherRoot, storage);
+  await other.provider.resolveWebviewView(other.view); await other.provider.receive({ command: 'ready' });
+  const otherState = other.messages.filter(message => message.kind === 'multiplexerState').at(-1);
+  assert.equal(otherState.workspacePermissionDefaults.edits, true, 'another workspace inherits the global edit default');
+  assert.equal(otherState.workspacePermissionDefaults.commands, true, 'another workspace inherits the global command default');
+  assert.equal(otherState.workspacePermissionDefaults.autoApproveRun, false, 'another workspace inherits the global approval default');
+  h.dispose(); reopened.dispose(); other.dispose();
 });
 
 test('global queue execution settings persist across multiplexer views', async (t) => {
@@ -204,6 +286,7 @@ test('multiplexer view persists task configuration and launches only on explicit
   });
   await h.provider.resolveWebviewView(h.view);
   assert.match(h.view.webview.html, /Agent Multiplexer/);
+  assert.doesNotMatch(h.view.webview.html, /id="open-chat"|>Start<\/button>/);
   assert.match(h.view.webview.html, /Content-Security-Policy/);
   assert.match(h.view.webview.html, /id="review-diffs"/);
   assert.match(h.view.webview.html, /id="diff-files"/);
@@ -221,7 +304,7 @@ test('multiplexer view persists task configuration and launches only on explicit
   assert.equal(runs, 0, 'opening task configuration never launches work');
   await h.provider.receive({ command: 'saveAndQueueTask', task: {
     id: draft.id, title: 'Review API', goal: 'Inspect the API migration', agentId: 'reviewer',
-    providerId: 'relay', issueKey: 'TEAM-42', skillNames: ['audit'], edits: false, commands: true, multiAgent: true, maxRunSeconds: 30, verificationCommands: [{ name: 'unit', command: 'npm', args: ['test'], cwd: '.', timeout: 5000 }],
+    providerId: 'relay', skillNames: ['audit'], edits: false, commands: true, multiAgent: true, maxRunSeconds: 30, verificationCommands: [{ name: 'unit', command: 'npm', args: ['test'], cwd: '.', timeout: 5000 }],
   } });
   assert.equal(h.provider.tasks[0].status, 'queued');
   assert.equal(h.storage.get(rootKey)[0].providerId, 'relay');
@@ -241,20 +324,13 @@ test('multiplexer view persists task configuration and launches only on explicit
   await h.provider.receive({ command: 'inspectTask', id: completed.id });
   assert.ok(h.runnerCalls.some((call) => call.openSession === 'session-task-1'));
   assert.equal(h.runnerCalls.find((call) => call.openSession === 'session-task-1').sessionWorkspaceRoot, completed.sessionWorkspaceRoot);
-  await h.provider.receive({ command: 'exportTrail' });
-  const trail = JSON.parse(await fs.readFile(h.exportPath, 'utf8'));
-  assert.equal(trail.kind, 'codingagent-trail');
-  assert.deepEqual(trail.records.map((record) => record.recordType), ['session', 'check']);
-  assert.equal(trail.records[1].status, 'passed');
-  assert.doesNotMatch(JSON.stringify(trail), /verysensitivevalue/);
-  assert.doesNotMatch(JSON.stringify(trail), /Inspect the API migration|Review API/);
   h.dispose();
 });
 
 test('agent questions pause a task, surface in Fleet, and resume only after an explicit answer', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-task-question-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const attempts = [], storage = new Map(), dialogs = { inputAnswers: ['Inspect src/main.c'], inputCalls: [] };
+  const attempts = [], storage = new Map(), dialogs = { inputAnswers: ['Inspect src/main.c'], inputCalls: [], informationCalls: [], informationAnswer: 'Resume run' };
   const h = host(root, storage, async (task, options) => {
     attempts.push({ task, options });
     if (!options.resume) return { status: 'waiting', question: 'Which file should I inspect?', sessionId: 'question-session' };
@@ -281,6 +357,26 @@ test('agent questions pause a task, surface in Fleet, and resume only after an e
   assert.equal(h.provider.task(task.id).pendingQuestion, '');
   assert.equal(dialogs.inputCalls.length, 1);
   assert.match(dialogs.inputCalls[0].prompt, /Which file/);
+  assert.ok(dialogs.informationCalls.some(args => args[0] === 'Resume this agent run with your answer?'));
+  h.dispose();
+});
+
+test('declining the resume prompt keeps the answered task paused', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-task-question-decline-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const attempts = [], dialogs = { inputAnswer: 'Use src/main.c', informationAnswer: undefined };
+  const h = host(root, new Map(), async (task, options) => {
+    attempts.push(options);
+    return options.resume ? { status: 'complete', sessionId: 'question-session' } : { status: 'waiting', question: 'Which file?', sessionId: 'question-session' };
+  }, [], dialogs);
+  await h.provider.load();
+  const task = Model.queueTask(Model.createTask({ title: 'Question task', goal: 'Inspect implementation' }, 'mux_question_decline'));
+  h.provider.tasks = [task]; await h.provider.save(); await h.provider.startTask(task.id);
+  const result = await h.provider.answerTask(task.id);
+  assert.equal(result.status, 'not_started');
+  assert.equal(attempts.length, 1);
+  assert.equal(h.provider.task(task.id).status, 'paused');
+  assert.equal(h.provider.task(task.id).pendingQuestion, 'Which file?');
   h.dispose();
 });
 
@@ -452,7 +548,7 @@ test('wmux-style task hunk review publishes current worktree diffs and applies o
     parseHunks: (patch, taskId) => [{ path: taskId + '.txt', hunks: [{ id: taskId + ':0:0', header: '@@ -1 +1 @@', lines: ['@@ -1 +1 @@', '-old', '+new'] }] }],
     applySelected: async (_root, entries, selected) => { applied.push({ entries, selected }); return { selectedHunks: selected.length, files: ['mux_review.txt'] }; },
   };
-  const h = host(root, new Map(), undefined, [], { worktrees, warningAnswer: 'Apply selected hunks' });
+  const h = host(root, new Map(), undefined, [], { worktrees, warningAnswer: 'Apply selected changes' });
   await h.provider.resolveWebviewView(h.view); await h.provider.receive({ command: 'ready' });
   h.provider.tasks = [Model.normalizeTask({ id: 'mux_review', title: 'Review', goal: 'Review task', status: 'completed', worktree: { branch: 'rabbithole/mux_review', baseCommit: 'a'.repeat(40), baseBranch: 'main', status: 'ready' } })];
   await h.provider.receive({ command: 'reviewTaskDiffs' });
@@ -462,7 +558,7 @@ test('wmux-style task hunk review publishes current worktree diffs and applies o
   await h.provider.receive({ command: 'adoptDiffHunks', selection });
   assert.deepEqual(applied[0].selected, selection);
   assert.equal(applied[0].entries[0].patch, 'patch-mux_review');
-  assert.ok(h.messages.some((item) => item.kind === 'status' && /Adopted 1 selected diff hunks/.test(item.text)));
+  assert.ok(h.messages.some((item) => item.kind === 'status' && /Applied 1 selected change/.test(item.text)));
   h.dispose();
 });
 
@@ -518,6 +614,29 @@ test('agent task handoffs persist across projects and accept-and-run preserves t
   h.dispose();
 });
 
+test('Kanban inbox decisions announce their outcome without starting the task', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-inbox-ux-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const recipient = Model.normalizeTask({ id: 'mux_inbox_recipient', title: 'Review API', goal: 'Review the API', status: 'queued' });
+  const h = host(root);
+  await h.provider.writeLocalBoard(root, [recipient]);
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  h.provider.replace(Model.appendTaskMessage(h.provider.task(recipient.id), { id: 'msg_accept', kind: 'handoff', senderTaskId: 'mux_sender', senderTitle: 'Planner', text: 'Please inspect endpoint behavior.' }));
+  await h.provider.save();
+  await h.provider.receive({ command: 'acceptTaskMessage', id: recipient.id, messageId: 'msg_accept' });
+  assert.ok(h.messages.some((item) => item.kind === 'status' && /Accepted handoff from “Planner” for a later explicit run.*has not started/.test(item.text)));
+  assert.equal(h.runnerCalls.length, 0);
+  h.dispose();
+
+  const dismissed = host(root);
+  await dismissed.provider.resolveWebviewView(dismissed.view); await dismissed.provider.load();
+  dismissed.provider.replace(Model.appendTaskMessage(dismissed.provider.task(recipient.id), { id: 'msg_dismiss', kind: 'status_request', senderTaskId: 'mux_sender', senderTitle: 'Planner', text: 'Please send a status update.' }));
+  await dismissed.provider.save();
+  await dismissed.provider.receive({ command: 'dismissTaskMessage', id: recipient.id, messageId: 'msg_dismiss' });
+  assert.ok(dismissed.messages.some((item) => item.kind === 'status' && /Dismissed status request from “Planner”.*Task status is unchanged/.test(item.text)));
+  dismissed.dispose();
+});
+
 test('task queue orders prerequisite graphs and refuses dependent tasks after a failure', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-graph-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -535,6 +654,22 @@ test('task queue orders prerequisite graphs and refuses dependent tasks after a 
   assert.deepEqual(calls, [first.id]);
   assert.equal(h.provider.task(second.id).status, 'queued');
   await assert.rejects(h.provider.startTask(second.id), /has not completed/);
+  h.dispose();
+});
+
+test('queue all pending and run queues every draft before starting in prerequisite order', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-queue-all-pending-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const calls = [];
+  const h = host(root, new Map(), async task => { calls.push(task.id); return { status: 'complete' }; });
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  const first = Model.createTask({ title: 'First', goal: 'Inspect the source' }, 'mux_queue_all_first');
+  const second = Model.createTask({ title: 'Second', goal: 'Use the source result', dependsOn: [first.id] }, 'mux_queue_all_second');
+  h.provider.tasks = [second, first]; await h.provider.save();
+  await h.provider.receive({ command: 'queueAllPendingAndRun' });
+  assert.deepEqual(calls, [first.id, second.id]);
+  assert.ok(h.provider.tasks.every(task => task.status === 'completed'));
+  assert.match(h.messages.findLast(message => message.kind === 'status').text, /starting the queue/i);
   h.dispose();
 });
 
@@ -557,7 +692,7 @@ test('remove all tasks clears dependent task records and closes their browser co
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-remove-all-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const closed = [];
-  const h = host(root, new Map(), undefined, [], { closeBrowserTask: async id => { closed.push(id); return true; } });
+  const h = host(root, new Map(), undefined, [], { warningAnswer: 'Remove all tasks', closeBrowserTask: async id => { closed.push(id); return true; } });
   await h.provider.resolveWebviewView(h.view); await h.provider.load();
   const first = Model.createTask({ title: 'Prerequisite', goal: 'Prepare result' }, 'mux_remove_all_first');
   const second = Model.createTask({ title: 'Dependent', goal: 'Use result', dependsOn: [first.id] }, 'mux_remove_all_second');
@@ -567,7 +702,26 @@ test('remove all tasks clears dependent task records and closes their browser co
   await h.provider.receive({ command: 'removeAllTasks', expectedTaskIds: [first.id, second.id] });
   assert.deepEqual(h.provider.tasks, []);
   assert.deepEqual(closed.sort(), [first.id, second.id]);
-  assert.match(h.messages.at(-1).text, /Removed 2 task records/);
+  assert.match(h.messages.at(-1).text, /Removed 2 tasks/);
+  assert.match(h.messages.at(-1).text, /run histories/);
+  h.dispose();
+});
+
+test('reset workspace clears its task board and followups but keeps project files', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-reset-workspace-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const storage = new Map(), closed = [];
+  const h = host(root, storage, undefined, [], { warningAnswer: 'Reset workspace', closeBrowserTask: async id => { closed.push(id); return true; } });
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  const task = Model.createTask({ title: 'Reset me', goal: 'Discard old workspace task' }, 'mux_reset_me');
+  h.provider.tasks = [task]; await h.provider.save();
+  const retained = path.join(root, 'keep.txt'); await fs.writeFile(retained, 'keep');
+  await assert.rejects(h.provider.receive({ command: 'resetWorkspace', expectedTaskIds: [] }), /board changed/);
+  await h.provider.receive({ command: 'resetWorkspace', expectedTaskIds: [task.id] });
+  assert.deepEqual(h.provider.tasks, []);
+  assert.deepEqual(closed, [task.id]);
+  assert.equal((await fs.readFile(retained, 'utf8')), 'keep');
+  assert.ok(h.messages.some(message => message.kind === 'resetWorkspace' && message.workspaceRoot === root));
   h.dispose();
 });
 
@@ -868,8 +1022,13 @@ test('multi-root boards select the <default> project and cannot switch during a 
   await h.provider.receive({ command: 'newTask' });
   const task = h.provider.tasks[0];
   await h.provider.receive({ command: 'saveAndQueueTask', task: { id: task.id, title: 'Project B task', goal: 'Inspect this project', providerId: 'default' } });
-  const running = h.provider.startTask(task.id);
-  while (!finishRun) await new Promise((resolve) => setTimeout(resolve, 1));
+  let runError = null;
+  const running = h.provider.startTask(task.id).catch((error) => { runError = error; });
+  const launchDeadline = Date.now() + 3000;
+  while (!finishRun && !runError && h.provider.task(task.id).status !== 'failed' && Date.now() < launchDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  assert.equal(typeof finishRun, 'function', `task runner did not start: ${runError?.message || h.provider.task(task.id).lastMessage || 'launch timed out'}`);
   await assert.rejects(h.provider.receive({ command: 'selectWorkspace', root: one }), /active task runs/);
   finishRun({ status: 'complete', sessionId: 'project-b-session' });
   await running;
@@ -887,7 +1046,7 @@ test('muxiX board interchange imports bounded drafts and exports explicit review
   await fs.writeFile(openPath, JSON.stringify({
     kind: 'muxix-board', version: 1, name: 'Source board', tasks: [{
       id: 'mux-task-7', title: 'Review API', goal: 'Inspect the API', status: 'completed', agent: 'reviewer', mode: 'review',
-      provider: 'relay', model: 'profile-7', issueKey: 'TEAM-7', sourceAgentId: 'reviewer',
+      provider: 'relay', model: 'profile-7', sourceAgentId: 'reviewer',
       sourceProviderId: 'relay', sourceSessionId: 'mux-session-7', multiAgent: true,
       skills: ['audit'], tools: ['read_file'], edits: true, commands: false, timeoutSeconds: 30,
       sessionId: 'mux-session-7', importNote: 'Imported source mapping note sk-interchange-secret-123.',
@@ -900,7 +1059,6 @@ test('muxiX board interchange imports bounded drafts and exports explicit review
   assert.equal(imported.id, 'muxix_mux-task-7');
   assert.equal(imported.status, 'draft');
   assert.equal(imported.title, 'Review API');
-  assert.equal(imported.issueKey, 'TEAM-7');
   assert.equal(imported.providerId, 'relay');
   assert.deepEqual(imported.skillNames, []);
   assert.equal(imported.sessionId, '');
@@ -924,7 +1082,7 @@ test('native flow JSON file actions preserve the design and create drafts withou
   const source = Model.createTask({ title: 'Source', goal: 'Make a typed value', position: { x: 240, y: 120 }, outputSchema: { type: 'object', properties: { value: { type: 'number' } }, required: ['value'] } }, 'mux_native_flow_source');
   const target = Model.createTask({ title: 'Target', goal: 'Use the typed value', dependsOn: [source.id], position: { x: 500, y: 120 }, inputSchema: { type: 'object', properties: { [source.id]: { type: 'object', properties: { value: { type: 'number' } }, required: ['value'] } }, required: [source.id] } }, 'mux_native_flow_target');
   const inbound = path.join(root, 'incoming-flow.json'), outbound = path.join(root, 'outgoing-flow.json');
-  await fs.writeFile(inbound, JSON.stringify(Model.flowBoard([source, target], 'Typed design')));
+  await fs.writeFile(inbound, '\uFEFF' + JSON.stringify(Model.flowBoard([source, target], 'Typed design')));
   const h = host(root, new Map(), async () => { throw Error('import must never launch'); }, [], { openPath: inbound, flowPath: outbound });
   await h.provider.resolveWebviewView(h.view);
   await h.provider.receive({ command: 'ready' });
@@ -942,99 +1100,6 @@ test('native flow JSON file actions preserve the design and create drafts withou
   assert.deepEqual(h.provider.tasks[1].dependsOn, [h.provider.tasks[0].id]);
   assert.equal(h.runnerCalls.length, 0);
   assert.ok(h.messages.some((message) => message.kind === 'status' && /fresh drafts/.test(message.text)));
-  h.dispose();
-});
-
-test('trackiX trail export adds a bounded read-only Git snapshot without source contents or workspace paths', async (t) => {
-  try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { t.skip('Git is not installed.'); return; }
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-git-trail-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const git = (args) => execFileSync('git', args, { cwd: root, stdio: 'ignore' });
-  git(['init', '-q']); git(['config', 'user.name', 'Trail Fixture']); git(['config', 'user.email', 'trail@example.invalid']);
-  await fs.writeFile(path.join(root, 'tracked.txt'), 'committed text\n');
-  git(['add', 'tracked.txt']); git(['commit', '-qm', 'fixture baseline']);
-  await fs.writeFile(path.join(root, 'tracked.txt'), 'changed tracked text\n');
-  await fs.writeFile(path.join(root, 'new-file.txt'), 'private source content must not be exported\n');
-  await fs.writeFile(path.join(root, 'secret-sk-testtoken_12345678901234567890.txt'), 'secret path fixture\n');
-
-  const h = host(root);
-  await h.provider.resolveWebviewView(h.view);
-  await h.provider.receive({ command: 'ready' });
-  const draft = Model.createTask({ title: 'Link Git evidence', goal: 'Capture the repository state', issueKey: 'TEAM-12' }, 'mux_git_task');
-  h.provider.tasks = [Model.normalizeTask({ ...draft, status: 'completed', sessionId: 'native_session_12' })];
-  await h.provider.save();
-  await h.provider.receive({ command: 'exportTrail' });
-  const bundle = JSON.parse(await fs.readFile(h.exportPath, 'utf8'));
-  const gitRecord = bundle.records.find((record) => record.recordType === 'git');
-  assert.ok(gitRecord);
-  assert.equal(gitRecord.issueKey, 'TEAM-12');
-  assert.equal(gitRecord.sessionId, 'native_session_12');
-  assert.equal(typeof gitRecord.branch, 'string');
-  assert.ok(gitRecord.branch.length <= 120);
-  assert.deepEqual(gitRecord.paths, ['new-file.txt', 'secret-[REDACTED].txt', 'tracked.txt']);
-  assert.ok(gitRecord.insertions >= 1);
-  assert.doesNotMatch(JSON.stringify(bundle), /private source content|mux-git-trail-|testtoken_12345678901234567890/);
-  assert.match(gitRecord.commit, /^[a-f0-9]{40,64}$/);
-  h.dispose();
-});
-
-test('trackiX export reads native sessions and keeps prompts, paths and tool output out of trace records', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-native-trace-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  let readerArgs;
-  const h = host(root, new Map(), undefined, [], {
-    readTrailSessions: async (ids, selectedRoot) => {
-      readerArgs = { ids, selectedRoot };
-      return { sessions: { native_session_22: { events: [
-        { index: 0, kind: 'user', value: { status: 'start', text: 'private user prompt' } },
-        { index: 1, kind: 'assistant', value: { status: 'act', step: 1, plan: 'private model plan', action: { tool: 'read_file', args: { path: 'src/private.js' } } } },
-        { index: 2, kind: 'observation', value: { id: 'call:22', tool: 'read_file', ok: true, result: { content: 'private source contents' } } },
-      ] } }, unavailable: ['native_missing_22'] };
-    },
-  });
-  await h.provider.resolveWebviewView(h.view);
-  await h.provider.receive({ command: 'ready' });
-  const draft = Model.createTask({ title: 'Link native trace', goal: 'Export a safe task trace', issueKey: 'TEAM-22' }, 'mux_trace_task');
-  h.provider.tasks = [
-    Model.normalizeTask({ ...draft, status: 'completed', sessionId: 'native_session_22' }),
-    Model.normalizeTask({ ...draft, id: 'mux_missing_task', title: 'Linked missing session', sessionId: 'native_missing_22' }),
-  ];
-  await h.provider.save();
-  await h.provider.receive({ command: 'exportTrail' });
-  const bundle = JSON.parse(await fs.readFile(h.exportPath, 'utf8'));
-  const trace = bundle.records.find(record => record.recordType === 'trace');
-  const checkpoint = bundle.records.find(record => record.recordType === 'checkpoint');
-  assert.deepEqual(readerArgs, { ids: ['native_session_22', 'native_missing_22'], selectedRoot: root });
-  assert.ok(trace);
-  assert.equal(trace.events.length, 3);
-  assert.equal(trace.events[1].tool, 'read_file');
-  assert.equal(trace.events[2].status, 'passed');
-  assert.equal(checkpoint.state, 'completed');
-  assert.match(h.messages.filter(item => item.kind === 'status').at(-1).text, /1 bounded session trace and 1 checkpoint/);
-  assert.match(h.messages.filter(item => item.kind === 'status').at(-1).text, /1 linked session was unavailable/);
-  assert.equal(bundle.records.filter(record => record.recordType === 'trace').length, 1);
-  assert.doesNotMatch(JSON.stringify(bundle), /private user prompt|private model plan|src\/private\.js|private source contents/);
-  h.dispose();
-});
-
-test('trackiX trail export refuses JSON larger than the app import limit', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-large-trail-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const h = host(root);
-  await h.provider.resolveWebviewView(h.view);
-  await h.provider.receive({ command: 'ready' });
-  h.provider.tasks = Array.from({ length: 100 }, (_, index) => Model.normalizeTask({
-    ...Model.createTask({ goal: 'Export a bounded Git snapshot' }, 'mux_large_' + index),
-    issueKey: 'TEAM-23',
-  }));
-  h.provider.gitTrailSnapshot = async () => ({
-    commit: 'b'.repeat(40), branch: 'large-snapshot',
-    paths: Array.from({ length: 100 }, (_, index) => `d${index}/` + 'x'.repeat(230)),
-    omittedPaths: 0, insertions: 1, deletions: 1, observedAt: new Date().toISOString(),
-  });
-  await h.provider.save();
-  await assert.rejects(h.provider.receive({ command: 'exportTrail' }), /1 MB import limit/);
-  await assert.rejects(fs.access(h.exportPath), { code: 'ENOENT' });
   h.dispose();
 });
 
@@ -1448,4 +1513,136 @@ test('built-in progress is debounced to the board and pushed into the live Fleet
   assert.match(progress.item.lastMessage, /npm test/);
   await h.provider.flushProgressPersistence();
   assert.match(h.storage.get(h.provider.storageKey(root))[0].lastMessage, /npm test/);
+});
+
+test('external tracker sync imports drafts, merges remote-only edits, and preserves two-sided conflicts', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-tracker-sync-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const h = host(root, new Map(), undefined, [], { inputAnswer: 'secret-token' });
+  const configKey = 'codingagent.multiplexer.trackerSync:v1';
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  await h.provider.saveTrackerSource(root, { provider: 'linear', target: 'team-1' });
+  const remote = { id: 'issue-1', remoteKey: 'ENG-1', summary: 'Remote title v1', description: 'Remote goal v1', status: 'In Progress', labels: ['api'] };
+  const requests = [];
+  h.provider.fetchImpl = async (url, options) => {
+    requests.push({ url: String(url), options });
+    return new Response(JSON.stringify({ issues: [remote] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  await h.provider.syncTrackerSource();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'http://127.0.0.1:8000/api/trackers');
+  assert.equal(requests[0].options.redirect, 'error');
+  assert.equal(requests[0].options.headers['x-architex-request'], '1');
+  assert.equal(JSON.parse(requests[0].options.body).token, 'secret-token');
+  assert.doesNotMatch(JSON.stringify(h.storage.get(configKey)), /secret-token/);
+  assert.equal(h.provider.tasks.length, 1);
+  assert.equal(h.provider.tasks[0].status, 'draft');
+  assert.equal(h.provider.tasks[0].trackerLink.remoteStatus, 'In Progress');
+  assert.equal(h.provider.tasks[0].title, 'Remote title v1');
+  assert.equal(h.provider.trackerSourceFor(path.join(root, 'another-workspace')), null);
+
+  const imported = h.provider.tasks[0];
+  h.provider.tasks = [Model.normalizeTask({ ...imported, title: 'Local title edit' })];
+  await h.provider.save();
+  remote.summary = 'Remote title v2';
+  remote.description = 'Remote goal v2';
+  await h.provider.syncTrackerSource();
+  assert.equal(h.provider.tasks[0].title, 'Local title edit', 'conflicting title changes are not overwritten');
+  assert.equal(h.provider.tasks[0].goal, 'Remote goal v2', 'a remote-only description change is refreshed');
+  assert.equal(h.provider.tasks[0].status, 'draft', 'external lifecycle status never queues a local task');
+  assert.match(h.messages.filter(message => message.kind === 'status').at(-1).text, /conflicting local and remote edits/);
+  h.dispose();
+});
+
+test('tracker configuration requires the Jira site URL and keeps credentials out of workspace state', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-tracker-config-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dialogs = {
+    inputAnswers: ['https://example.atlassian.net', 'PROJECT', '', '', 'agent@example.test', 'Task'],
+    inputCalls: [],
+  };
+  const h = host(root, new Map(), undefined, [], dialogs);
+  const configKey = 'codingagent.multiplexer.trackerSync:v1';
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  await h.provider.configureTrackerSource();
+  const source = h.provider.trackerSourceFor(root);
+  assert.equal(source.provider, 'jira');
+  assert.equal(source.baseUrl, 'https://example.atlassian.net');
+  assert.equal(source.target, 'PROJECT');
+  assert.equal(source.jiraVersion, '3');
+  assert.equal(source.jiraUser, 'agent@example.test');
+  assert.equal(dialogs.inputCalls[0].validateInput(''), 'Provider site or API base URL is required.');
+  assert.equal(Object.hasOwn(source, 'token'), false);
+  assert.doesNotMatch(JSON.stringify(h.storage.get(configKey)), /secret-token/);
+  assert.equal(h.provider.trackerSourceFor(path.join(root, 'another-workspace')), null);
+  h.dispose();
+});
+
+test('tracker publish requires confirmation, saves the remote reference, and never retries a failed write', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-tracker-publish-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dialogs = { inputAnswer: 'secret-token', warningAnswer: 'Create remote issue', warningCalls: [] };
+  const h = host(root, new Map(), undefined, [], dialogs);
+  const configKey = 'codingagent.multiplexer.trackerSync:v1';
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  await h.provider.saveTrackerSource(root, { provider: 'linear', target: 'team-1' });
+  const task = Model.createTask({ title: 'Ship the feature', goal: 'Implement and verify it' }, 'mux_tracker_publish');
+  h.provider.tasks = [task]; await h.provider.save();
+  let calls = 0, request;
+  h.provider.fetchImpl = async (url, options) => {
+    calls++;
+    request = { url: String(url), body: JSON.parse(options.body) };
+    return new Response(JSON.stringify({ id: 'issue-2', remoteKey: 'ENG-2', url: 'https://linear.app/team/ENG-2', status: 'Open' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  await h.provider.syncTaskWithTracker(task.id);
+  assert.equal(calls, 1);
+  assert.equal(request.url, 'http://127.0.0.1:8000/api/trackers');
+  assert.deepEqual(request.body.issue, { summary: 'Ship the feature', description: 'Implement and verify it' });
+  assert.equal(request.body.token, 'secret-token');
+  assert.equal(h.provider.task(task.id).trackerLink.remoteKey, 'ENG-2');
+  assert.doesNotMatch(JSON.stringify(h.storage.get(configKey)), /secret-token/);
+  assert.equal(dialogs.warningCalls.length, 1);
+  assert.equal(dialogs.warningCalls[0][1].modal, true);
+
+  dialogs.warningAnswer = 'Update remote issue';
+  h.provider.fetchImpl = async () => { calls++; throw new TypeError('connection reset'); };
+  await assert.rejects(() => h.provider.syncTaskWithTracker(task.id), /inspect the destination before retrying/i);
+  assert.equal(calls, 2, 'one explicit action makes one request even when its outcome is uncertain');
+  assert.equal(h.provider.task(task.id).trackerLink.remoteKey, 'ENG-2');
+  h.dispose();
+});
+
+test('tracker sync refuses a non-loopback Suite server before contacting it', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-tracker-origin-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const h = host(root, new Map(), undefined, [], { inputAnswer: 'secret-token' });
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  await h.provider.saveTrackerSource(root, { provider: 'github', target: 'owner/repo' });
+  h.provider.getSuiteServerUrl = () => 'https://example.test';
+  let calls = 0;
+  h.provider.fetchImpl = async () => { calls++; throw new Error('must not fetch'); };
+  await assert.rejects(() => h.provider.syncTrackerSource(), /loopback HTTP/);
+  assert.equal(calls, 0);
+  h.dispose();
+});
+
+test('tracker sync rejects a changed task board instead of replacing concurrent local edits', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-tracker-race-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const h = host(root, new Map(), undefined, [], { inputAnswer: 'secret-token' });
+  await h.provider.resolveWebviewView(h.view); await h.provider.load();
+  await h.provider.saveTrackerSource(root, { provider: 'linear', target: 'team-1' });
+  h.provider.tasks = [Model.createTask({ title: 'Before list', goal: 'Keep my local edit' }, 'mux_tracker_race')];
+  await h.provider.save();
+  h.provider.fetchImpl = async () => {
+    const changed = [Model.normalizeTask({ ...h.provider.tasks[0], title: 'Concurrent local title' })];
+    await fs.writeFile(h.provider.storageKey(root), JSON.stringify(changed, null, 2) + '\n');
+    return new Response(JSON.stringify({ issues: [{ id: 'issue-3', remoteKey: 'ENG-3', summary: 'Remote title', description: '' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  await assert.rejects(() => h.provider.syncTrackerSource(), /task board changed while tracker sync was running/i);
+  assert.equal(h.provider.tasks[0].title, 'Concurrent local title');
+  assert.equal(h.provider.tasks[0].trackerLink, null, 'the stale import is not written over the external edit');
+  h.dispose();
 });

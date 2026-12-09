@@ -9,7 +9,7 @@ vm.runInNewContext(
   context,
 );
 const apps = context.window.SuiteApps;
-assert.equal(apps.length, 26);
+assert.equal(apps.length, 20);
 for (const app of apps) {
   const recipes = C.starters(app.id);
   assert.equal(recipes.length, 3, app.id);
@@ -38,10 +38,10 @@ for (const app of apps) {
 }
 assert.equal(C.starters("shelliX")[0].mode, "plan");
 assert.ok(
-  C.brief("codeiX", C.starters("codeiX")[0]).includes("reusable definitions"),
+  C.brief("codeiX", C.starters("codeiX")[0]).includes("current app schema and supported editing protocol"),
 );
 assert.deepEqual(C.starters("__proto__"), []);
 assert.equal(C.starters("sketchiX shape editor").length, 3);
 console.log(
-  "PASS: three actionable native starting points for each of 26 apps, explicit success criteria, immutable recipes, shell planning default and mockiX design/flow guidance.",
+  "PASS: three actionable native starting points for each of 20 apps, explicit success criteria, immutable recipes, shell planning default and mockiX design/flow guidance.",
 );

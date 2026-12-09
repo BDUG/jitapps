@@ -165,7 +165,7 @@ const assert = require("node:assert/strict"),
       assert.equal(aiCalls, 0);
     }
     // codeiX exclusion metadata blocks both AI preparation paths.
-    await page.goto(base + "/codeiX/");
+    await page.goto(base + "/webapps/codeiX/");
     await page.waitForFunction(() => window.SuiteWorkspaceAdapter?.snapshot);
     await page.locator("#suite-review-open").click();
     await page.waitForFunction(() =>

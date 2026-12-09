@@ -39,7 +39,7 @@ def search(query,config,opener=None):
     key=config.get('apiKey','');engine=config.get('engineId','')
     if not key or not engine:raise ValueError('Google search requires an API key and Programmable Search engine ID. Configure them in Search settings.')
     url='https://customsearch.googleapis.com/customsearch/v1?'+urllib.parse.urlencode({'key':key,'cx':engine,'q':query,'num':10})
-    request=urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'reportiX/1.0'})
+    request=urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'webapps/reportiX/1.0'})
     try:
         with (opener or urllib.request.urlopen)(request,timeout=12) as response:
             raw=response.read(1_000_001)

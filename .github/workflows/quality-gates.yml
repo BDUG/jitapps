@@ -57,6 +57,92 @@ jobs:
       - name: Verify desktop staging
         run: python desktop-tauri/scripts/test_prepare.py
 
+  independent-protocols:
+    name: Independent protocol SDK interoperability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: qualification/protocols/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned independent protocol clients
+        run: |
+          python -m pip install -r qualification/protocols/requirements.txt
+          npm ci --prefix qualification/protocols
+          npm audit --prefix qualification/protocols
+      - name: Record source and tool identity
+        run: |
+          mkdir -p artifacts
+          python qualification/protocols/source_digest.py artifacts/protocol-source.json
+          { node --version; npm --version; python --version; } > artifacts/protocol-tool-versions.txt
+      - name: Qualify independent MCP client and SDK transports
+        run: PYTHONPATH=. python qualification/protocols/mcp_interop.py artifacts/mcp-interop.json
+      - name: Qualify independent A2A clients and server
+        run: PYTHONPATH=. python qualification/protocols/a2a_interop.py artifacts/a2a-interop.json
+      - name: Qualify independent ACP client against Python and JavaScript adapters
+        run: node qualification/protocols/acp-interop.mjs artifacts/acp-interop.json
+      - name: Qualify independent MCP client against Agent Multiplexer board
+        run: node qualification/protocols/multiplexer-mcp-interop.mjs artifacts/multiplexer-mcp-interop.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: protocol-interoperability-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
+  docker-sandbox-boundary:
+    name: Pinned Docker sandbox boundary and host-crash cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record source identity and build the reviewed sandbox image
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          python qualification/protocols/source_digest.py artifacts/sandbox-source.json
+          # Debian bookworm-slim linux/amd64 manifest, pinned by SHA-256.
+          docker build --build-arg BASE_IMAGE=debian@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f \
+            --tag tlal-extension-sandbox:qualification codingagentlib/extension_pack/sandbox-image
+          docker image inspect --format='{{.Id}}' tlal-extension-sandbox:qualification > artifacts/sandbox-image-id.txt
+          read -r image_id < artifacts/sandbox-image-id.txt
+          if [[ ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Built sandbox image did not resolve to an immutable local image ID: $image_id" >&2
+            exit 1
+          fi
+          echo "TLAL_EXTENSION_SANDBOX_IMAGE=$image_id" >> "$GITHUB_ENV"
+          { python --version; docker version --format '{{.Client.Version}} / {{.Server.Version}}'; uname -sm; } > artifacts/sandbox-tool-versions.txt
+      - name: Qualify container isolation, no credential/socket mounts, browser action, and host SIGKILL cleanup
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest -v \
+            codingagentlib.test_extension_pack.ProtocolAndSandboxTests.test_real_sandbox_and_code_action_round_trip_reduction \
+            codingagentlib.test_extension_pack.ProtocolAndSandboxTests.test_sandbox_deadline_survives_host_sigkill \
+            codingagentlib.test_extension_pack.ProtocolAndSandboxTests.test_real_browser_navigation_form_dom_and_trace_export \
+            2>&1 | tee artifacts/sandbox-boundary-tests.log
+      - name: Confirm no qualification containers remain
+        if: always()
+        run: |
+          docker ps -a --format '{{.ID}} {{.Names}}' | awk '/ (tlal-ext-|suite-agent-)/' > artifacts/sandbox-containers-left.txt
+          test ! -s artifacts/sandbox-containers-left.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docker-sandbox-boundary-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
   rust:
     name: Rust SDK gate
     runs-on: ubuntu-latest
@@ -131,6 +217,9 @@ jobs:
       - name: Install Linux virtual display
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes xvfb
+      - name: Download VS Code test host
+        run: node scripts/download-vscode-test.cjs
+        working-directory: codingagentlib/vscode
       - name: Qualify installed codeiX, Tab, worktree and TRAILS paths
         shell: bash
         run: |

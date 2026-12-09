@@ -4,7 +4,9 @@
   function mount(shell, { docked = false } = {}) {
     if (shell.dataset.agentResizable) return;
     shell.dataset.agentResizable = "true";
-    const key = "suite-agent-window-v1:" + location.pathname,
+    const pathParts = location.pathname.split("/").filter(Boolean),
+      stablePath = pathParts[0] === "webapps" && pathParts[1] ? "/" + pathParts[1] + "/" : location.pathname,
+      key = "suite-agent-window-v1:" + stablePath,
       main = docked ? document.querySelector("main") : null,
       head = shell.querySelector(".sai-head,.panel-head");
     let floating = false,

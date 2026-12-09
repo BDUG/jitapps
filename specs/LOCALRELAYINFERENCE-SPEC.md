@@ -22,7 +22,7 @@ aborts configuration changes. Explicit noninteractive options remain available.
   persist a credential-free launch report for inspection and subsequent backups.
 - Test prompts/filenames, backup-before-mutation/failure, route/settings changes,
   subprocess cleanup, a real pinned-model relay request and actual editor settings.
-- `LOCALRELAYINFERENCE.md` documents every launcher and adapted editor parameter,
+- `docs/LOCALRELAYINFERENCE.md` documents every launcher and adapted editor parameter,
   with actual VS Code screenshots and captions identifying the tested setup.
   Screenshots use disposable profiles and fixture settings, never live API keys.
 - Maintain configuration inventory, SDK documentation and observed status evidence.

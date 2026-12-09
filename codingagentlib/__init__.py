@@ -37,7 +37,7 @@ from .python.tool_library import ToolLibrary
 from .python.mosaic import create_model_mosaic
 from .python.graph_query import query_graph
 from .python.mcp_transports import ShellMCP, RPCTransport, HttpMCPTransport
-from .python.a2a import A2AServer, A2AClient, agent_card, a2a_delegation_tool
+from .python.a2a import A2AServer, A2AClient, agent_card, agent_card_v1, a2a_delegation_tool
 from .python.streaming import ACPServer, SSEStreamBridge, ag_ui_events, format_sse
 from .python.otel_genai import GenAITracer, ReactOtelObserver, TraceContext
 from .python.embedded import EmbeddedAgent
@@ -47,10 +47,14 @@ from .python.contracts_data import ModelRequest, ModelResponse, ToolDefinition, 
 from .python.adapters import from_embedded
 from .python.runtime_tools import runtime_tools, script_tools, program_tools, script_library_tools
 from .python.core import create_agent, CoreAgent, MemorySessionStore, capabilities, replay
+from .python.guardrails import PHASES as GUARDRAIL_PHASES, redact_secrets, redact_value, check_destructive_action
+from .python.wisper import FORMAT as WISPER_FORMAT, validate as validate_wisper_conversation, from_legacy as import_wisper_conversation, from_session as export_wisper_session
 __version__ = '0.1.0'
-__all__ = ['Database','DatabaseClient','DatabaseConflict','create_model_mosaic','query_graph','ProjectKnowledge','ToolLibrary','PythonEnvironments','ScriptLibrary','MemoryManager','UnifiedMemorySuite','StructMemStore','EggentEpisodicGraph','AMemNetwork','MagmaMultiGraph','GamMemoryEngine','ReactAgent','TreeSearchAgent','CodeActAgent','CodeActREPL','AgentlessPipeline','StateGraph','END','PlannerExecutorAgent','HybridPlanReflexionAgent','MultiAgentOrchestrator','ReflexionLoop','build_decision_request','consult_decision_model','normalize_decision','build_judge_request','deterministic_precheck','evaluate_result','normalize_judgment','resolve_judge_mode','DockerSandbox','build_docker_args','docker_sandbox_tool','ResearchError','run_research','summarize_research','rag_search','RAG_PROVIDERS','RAG_SEARCH_MODES','DEFAULT_RESEARCH_CONFIG','normalize_research_config','redact_research_config','ShellMCP','RPCTransport','HttpMCPTransport','A2AServer','A2AClient','agent_card','a2a_delegation_tool','ACPServer','SSEStreamBridge','ag_ui_events','format_sse','GenAITracer','ReactOtelObserver','TraceContext','ModelRequest', 'ModelResponse', 'ToolDefinition', 'ToolResult', 'AgentEvent', 'AgentError', 'from_embedded', 'runtime_tools', 'script_tools', 'program_tools', 'script_library_tools', 'create_agent', 'CoreAgent', 'MemorySessionStore', 'capabilities', 'replay', 'Runtime', 'TOOLS', 'Agent', 'EmbeddedAgent', 'ContextRegistry', 'ModelHandoff']
+__all__ = ['Database','DatabaseClient','DatabaseConflict','create_model_mosaic','query_graph','ProjectKnowledge','ToolLibrary','PythonEnvironments','ScriptLibrary','MemoryManager','UnifiedMemorySuite','StructMemStore','EggentEpisodicGraph','AMemNetwork','MagmaMultiGraph','GamMemoryEngine','ReactAgent','TreeSearchAgent','CodeActAgent','CodeActREPL','AgentlessPipeline','StateGraph','END','PlannerExecutorAgent','HybridPlanReflexionAgent','MultiAgentOrchestrator','ReflexionLoop','build_decision_request','consult_decision_model','normalize_decision','build_judge_request','deterministic_precheck','evaluate_result','normalize_judgment','resolve_judge_mode','DockerSandbox','build_docker_args','docker_sandbox_tool','ResearchError','run_research','summarize_research','rag_search','RAG_PROVIDERS','RAG_SEARCH_MODES','DEFAULT_RESEARCH_CONFIG','normalize_research_config','redact_research_config','ShellMCP','RPCTransport','HttpMCPTransport','A2AServer','A2AClient','agent_card','agent_card_v1','a2a_delegation_tool','ACPServer','SSEStreamBridge','ag_ui_events','format_sse','GenAITracer','ReactOtelObserver','TraceContext','ModelRequest', 'ModelResponse', 'ToolDefinition', 'ToolResult', 'AgentEvent', 'AgentError', 'from_embedded', 'runtime_tools', 'script_tools', 'program_tools', 'script_library_tools', 'create_agent', 'CoreAgent', 'MemorySessionStore', 'capabilities', 'replay', 'Runtime', 'TOOLS', 'Agent', 'EmbeddedAgent', 'ContextRegistry', 'ModelHandoff']
 
 from .python.database import Database, DatabaseClient, DatabaseConflict
 
 from .python.config_toml import load_config_toml, get_tool_approval_reviewer, review_tool_call
 __all__ += ['load_config_toml','get_tool_approval_reviewer','review_tool_call']
+__all__ += ['WISPER_FORMAT','validate_wisper_conversation','import_wisper_conversation','export_wisper_session']
+__all__ += ['GUARDRAIL_PHASES','redact_secrets','redact_value','check_destructive_action']

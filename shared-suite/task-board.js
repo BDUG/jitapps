@@ -5,7 +5,7 @@
     C = SuiteTaskBoardCore,
     apps = SuiteApps,
     current = apps.find((a) =>
-      location.pathname.startsWith(new URL(a.id + "/", base).pathname),
+      location.pathname.startsWith(new URL("webapps/" + a.id + "/", base).pathname),
     );
   let data = { books: [], errors: [] },
     rows = [],

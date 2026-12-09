@@ -2,6 +2,20 @@
 /* The desktop already has a prominent disk card; the floating dock is for editors. */
 #suite-tools{display:none}
 
+.desktop-search-wrap{display:grid;grid-template-columns:1fr auto;gap:6px 9px;align-items:center}
+.desktop-search-label{grid-column:1/-1;color:#786582;font-size:12px;font-weight:600}
+#desktop-search{width:min(310px,60vw)}
+#desktop-clear-search{border:0;background:transparent;color:#705189;text-decoration:underline;padding:8px;cursor:pointer}
+.desktop-catalog-tools{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:-8px 0 17px}
+.desktop-categories{display:flex;gap:8px;flex-wrap:wrap}
+.desktop-category-filter{border:1px solid #e4dceb;border-radius:999px;background:#fff;color:#705d7c;padding:6px 12px;font-size:12px}
+.desktop-category-filter[aria-pressed="true"]{background:#705189;border-color:#705189;color:white}
+#desktop-results{margin:0;color:#786582;font-size:12px}
+#desktop-empty{padding:24px;border:1px dashed #d9cce3;border-radius:12px;background:#fff;color:#705d7c}
+.desktop-custom{position:relative}.desktop-custom-settings{position:absolute;right:9px;top:9px;border:1px solid #e4dceb;border-radius:7px;background:#fff;color:#705189;padding:5px 8px;font-size:11px}
+.desktop-category-filter:focus-visible,#desktop-clear-search:focus-visible,.desktop-custom-settings:focus-visible{outline:2px solid #9b7abd;outline-offset:2px}
+@media(max-width:760px){.desktop-search-wrap{width:100%}#desktop-search{width:100%}.desktop-catalog-tools{align-items:flex-start;flex-direction:column;margin-top:0}}
+
 .desktop-header-links button{border:0;background:none;color:inherit;padding:0}
 #desktop-relay-dialog{max-width:560px;width:calc(100% - 36px);border:1px solid #e4dceb;border-radius:16px;padding:26px;color:#594361}
 #desktop-relay-dialog::backdrop{background:#30213f66}

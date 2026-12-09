@@ -3,7 +3,7 @@
   if (window.SuiteCatalogue) return;
   const base = new URL("../../", document.currentScript.src),
     app = SuiteApps.find((a) =>
-      location.pathname.startsWith(new URL(a.id + "/", base).pathname),
+      location.pathname.startsWith(new URL("webapps/" + a.id + "/", base).pathname),
     ),
     C = SuiteNativeCatalogue,
     P = SuiteCataloguePreferences,

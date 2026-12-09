@@ -16,6 +16,9 @@ if(request.goal==='Review current workspace with read access'){const observed=re
 t.after(async()=>{global.fetch=previous;await module.exports.deactivate();await new Promise(resolve=>relayServer.close(resolve));await fs.rm(workspace,{recursive:true,force:true});});
 module.exports.activate(context);await viewProviders.get('codingagent.chatView').resolveWebviewView(hostView('chat'));await commands.get('codingagent.open')();receive({command:'ready'});
 assert.ok(commands.size >= 14);
+assert.ok(commands.has('codingagent.revealChat'));
+await commands.get('codingagent.revealChat')();
+assert.ok(calls.some(call=>Array.isArray(call)&&call[0]==='codingagent.chatView.focus'),'Reveal Chat View should focus the registered chat view');
 assert.ok(viewProviders.has('codingagent.multiplexerView'));
 assert.ok(commands.has('codingagent.openMultiplexer'));
 await viewProviders.get('codingagent.multiplexerView').resolveWebviewView(hostView('mux'));

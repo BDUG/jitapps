@@ -18,3 +18,15 @@ The background refresh retries on the server and reports its actual status.
 Resolved directory skills stay in the local database and keep their upstream
 URLs and content hashes. Their own upstream licenses apply; they are not
 redistributed as part of this seed.
+
+## Broader agentic resource sources
+
+The [default agentic resource source list](../agentic_resource_sources.md)
+contains the supplied 100-source discovery list, including skill collections,
+persona prompts and workflow builders. During online refresh, the shared skill
+catalog indexes matching `SKILL.md` files from the skill category. The relay's
+agentic resource catalog indexes matching persona and workflow files from their
+categories; workflow definitions stay inert. Framework and reference entries
+remain metadata-only. Indexing does not enable a skill in an app profile or
+activate a persona or workflow. Contents, licenses and current availability
+remain attributed to their listed sources and are not independently certified.

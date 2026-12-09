@@ -10,9 +10,7 @@ This document summarizes the TLAL OS local-first application suite and the agent
 | --- | --- | --- |
 | `markiX` | Markdown & reStructuredText | Visual Markdown/RST authoring with source-preserving blocks and reviewed AI editing |
 | `formiX` | Mathematics & formulas | LaTeX formula notebooks with live vector previews, SVG/LaTeX export, and AI proposals |
-| `trackiX` | Issue & sprint tracking | Local epics, stories, bugs, sprints, and Kanban boards with reviewed AI triage |
 | `cncfiX` | Cloud native & architecture | CNCF landscape diagrams with YAML/SVG export and reviewed AI proposals |
-| `schematiX` | Schemas & knowledge | Schema derivation, ontology/knowledge-graph editing, and AI enrichment |
 | `mergiX` | Compare & merge | File/folder comparison, three-way merge hunks, and semantic AI comparisons |
 | `shelliX` | AI shell | Workspace command execution, output inspection, and goal-oriented AI chat |
 | `colabriX` | Collaborative whiteboard | Sticky notes, diagrams, frames, and local master-led collaboration |
@@ -141,24 +139,22 @@ Each browser app exposes its native document structure via `SuiteAgentAdapter.sn
 
 | App | Schema / Snapshot Source | Top-Level Data Structure |
 | --- | --- | --- |
-| `markiX` | [markiX/model.js](../markiX/model.js) | `{ format: "markix-project", version: 1, name, syntax, source }` |
-| `formiX` | [formiX/model.js](../formiX/model.js) | `{ format: "formix-project", version: 1, name, activeId, formulas: [...], settings }` |
-| `trackiX` | [trackiX/model.js](../trackiX/model.js) | `{ kind, version, name, projectKey, sprints: [{ id, name, state, ... }], issues: [{ id, key, type, summary, status, priority, comments?, ... }] }` |
-| `cncfiX` | [cncfiX/model.js](../cncfiX/model.js) | `{ format, version, name, categories: [{ id, name, color }], subcategories: [{ id, categoryId, name }], items: [{ id, name, categoryId, subcategoryId, maturity, oss?, homepage?, repo?, description?, notes? }], settings }` |
-| `schematiX` | [schematiX/ai-adapter.js](../schematiX/ai-adapter.js) | `{ format: "schematix-project", version: 1, name, sources: [...], schemas: [...], ontology, nodes: [...], edges: [...] }` |
-| `mergiX` | [mergiX/ai-adapter.js](../mergiX/ai-adapter.js) | `{ format: "mergix-...", version, name, mode, labels, sides, results }` with file entries `{ path, sourcePath?, kind: "text"\|"binary"\|"deleted", content?, data?, resolved?, accepted?, origin?, choices? }` |
-| `shelliX` | [shelliX/app.js](../shelliX/app.js) | Command-driven agent loop over relay session state (`environment: { commands, commandPolicy, cwd, timeout, shell, interactive }`), no document schema |
-| `colabriX` | [colabriX/model.js](../colabriX/model.js) | `{ version: 1, id, name, background, ...collections (notes/cards/frames/connectors/comments), voting, timer }` |
-| `designiX` | [designiX/model.js](../designiX/model.js) | `{ version: 1, name, width, height, pages: [...], assets: [...], brand }` |
-| `photiX` | [photiX/app.js](../photiX/app.js) | `{ version: 1, name, width, height, image, operations: [...] }` |
-| `vidiX` | [vidiX/model.js](../vidiX/model.js) | `{ name, width, height, fps, duration, background, clips: [...] }` |
-| `graphiX` | [graphiX/ai-adapter.js](../graphiX/ai-adapter.js) | `{ name, svg }` (static sanitized SVG document) |
-| `textiX` | [textiX/ai-adapter.js](../textiX/ai-adapter.js) | `{ name, html, embeds? / embeddedReferences? }` (sanitized rich-text HTML body) |
-| `sheetiX` | [sheetiX/ai-adapter.js](../sheetiX/ai-adapter.js) | `{ name, sheets: [{ id, name, rows, cols, cells: { [ref]: { value, formula?, style?, ... } } }] }` |
-| `codeiX` | [codeiX/app.js](../codeiX/app.js) | `{ project: { files: [{ path, content, ... }], ... }, active, tabs: [...] }`; `apply_project` accepts `{ changes: [{ path, action: "write"\|"delete", content? }] }` |
-| `automatextiX` | [automatextiX/engine.js](../automatextiX/engine.js) | `{ version: 1, name, nodes: [{ id, type, name, x, y, config }], edges: [{ id, source, target, port: "out"\|"true"\|"false" }] }` |
-| `reportiX` | [reportiX/ai-adapter.js](../reportiX/ai-adapter.js) | `{ report: { title, subtitle, executiveSummary, sections, visuals, limitations, conclusion } }` (plus snapshot context `{ query, researchQuestion, brief, sources, ... }`) |
-| `presentiX` | [presentiX/project.js](../presentiX/project.js) | `{ name, width, height, slides: [...], appearanceImport? }` |
-| `sketchiX` | [sketchiX/model.js](../sketchiX/model.js) | `{ name, width, height, nodes: [...], edges: [...] }` |
-| `mindiX` | [mindiX/model.js](../mindiX/model.js) | `{ name, layout, nodes: [...], relationships?: [{ id, source, target, label, ... }] }` |
-| `projectiX` | [projectiX/model.js](../projectiX/model.js) | `{ name, start, tasks: [...] }` |
+| `markiX` | [webapps/markiX/model.js](../webapps/markiX/model.js) | `{ format: "markix-project", version: 1, name, syntax, source }` |
+| `formiX` | [webapps/formiX/model.js](../webapps/formiX/model.js) | `{ format: "formix-project", version: 1, name, activeId, formulas: [...], settings }` |
+| `cncfiX` | [webapps/cncfiX/model.js](../webapps/cncfiX/model.js) | `{ format, version, name, categories: [{ id, name, color }], subcategories: [{ id, categoryId, name }], items: [{ id, name, categoryId, subcategoryId, maturity, oss?, homepage?, repo?, description?, notes? }], settings }` |
+| `mergiX` | [webapps/mergiX/ai-adapter.js](../webapps/mergiX/ai-adapter.js) | `{ format: "mergix-...", version, name, mode, labels, sides, results }` with file entries `{ path, sourcePath?, kind: "text"\|"binary"\|"deleted", content?, data?, resolved?, accepted?, origin?, choices? }` |
+| `shelliX` | [webapps/shelliX/app.js](../webapps/shelliX/app.js) | Command-driven agent loop over relay session state (`environment: { commands, commandPolicy, cwd, timeout, shell, interactive }`), no document schema |
+| `colabriX` | [webapps/colabriX/model.js](../webapps/colabriX/model.js) | `{ version: 1, id, name, background, ...collections (notes/cards/frames/connectors/comments), voting, timer }` |
+| `designiX` | [webapps/designiX/model.js](../webapps/designiX/model.js) | `{ version: 1, name, width, height, pages: [...], assets: [...], brand }` |
+| `photiX` | [webapps/photiX/app.js](../webapps/photiX/app.js) | `{ version: 1, name, width, height, image, operations: [...] }` |
+| `vidiX` | [webapps/vidiX/model.js](../webapps/vidiX/model.js) | `{ name, width, height, fps, duration, background, clips: [...] }` |
+| `graphiX` | [webapps/graphiX/ai-adapter.js](../webapps/graphiX/ai-adapter.js) | `{ name, svg }` (static sanitized SVG document) |
+| `textiX` | [webapps/textiX/ai-adapter.js](../webapps/textiX/ai-adapter.js) | `{ name, html, embeds? / embeddedReferences? }` (sanitized rich-text HTML body) |
+| `sheetiX` | [webapps/sheetiX/ai-adapter.js](../webapps/sheetiX/ai-adapter.js) | `{ name, sheets: [{ id, name, rows, cols, cells: { [ref]: { value, formula?, style?, ... } } }] }` |
+| `codeiX` | [webapps/codeiX/app.js](../webapps/codeiX/app.js) | `{ project: { files: [{ path, content, ... }], ... }, active, tabs: [...] }`; `apply_project` accepts `{ changes: [{ path, action: "write"\|"delete", content? }] }` |
+| `automatextiX` | [webapps/automatextiX/engine.js](../webapps/automatextiX/engine.js) | `{ version: 1, name, nodes: [{ id, type, name, x, y, config }], edges: [{ id, source, target, port: "out"\|"true"\|"false" }] }` |
+| `reportiX` | [webapps/reportiX/ai-adapter.js](../webapps/reportiX/ai-adapter.js) | `{ report: { title, subtitle, executiveSummary, sections, visuals, limitations, conclusion } }` (plus snapshot context `{ query, researchQuestion, brief, sources, ... }`) |
+| `presentiX` | [webapps/presentiX/project.js](../webapps/presentiX/project.js) | `{ name, width, height, slides: [...], appearanceImport? }` |
+| `sketchiX` | [webapps/sketchiX/model.js](../webapps/sketchiX/model.js) | `{ name, width, height, nodes: [...], edges: [...] }` |
+| `mindiX` | [webapps/mindiX/model.js](../webapps/mindiX/model.js) | `{ name, layout, nodes: [...], relationships?: [{ id, source, target, label, ... }] }` |
+| `projectiX` | [webapps/projectiX/model.js](../webapps/projectiX/model.js) | `{ name, start, tasks: [...] }` |

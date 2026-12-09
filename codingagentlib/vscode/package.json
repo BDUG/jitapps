@@ -33,7 +33,9 @@
   "activationEvents": [
     "onStartupFinished",
     "onCommand:codingagent.open",
+    "onCommand:codingagent.revealChat",
     "onCommand:codingagent.openMultiplexer",
+    "onCommand:codingagent.openRagIntegrations",
     "onCommand:codingagent.configureMultiplexerMcp",
     "onCommand:codingagent.revokeMultiplexerMcp",
     "onCommand:codingagent.reviewMultiplexerMcpReceipts",
@@ -49,6 +51,7 @@
     "onCommand:codingagent.attachSelection",
     "onView:codingagent.chatView",
     "onView:codingagent.multiplexerView",
+    "onView:codingagent.ragIntegrationsView",
     "onUri",
     "onCommand:codingagent.inspectOutput"
   ],
@@ -59,8 +62,16 @@
         "title": "RabbitHole: Open Chat"
       },
       {
+        "command": "codingagent.revealChat",
+        "title": "RabbitHole: Reveal Chat View"
+      },
+      {
         "command": "codingagent.openMultiplexer",
         "title": "RabbitHole: Open Agent Multiplexer"
+      },
+      {
+        "command": "codingagent.openRagIntegrations",
+        "title": "RabbitHole: Open RAG Integrations"
       },
       {
         "command": "codingagent.configureMultiplexerMcp",
@@ -168,6 +179,11 @@
           "icon": "media/multiplexer.svg"
         },
         {
+          "id": "codingagentRag",
+          "title": "RAG Integrations",
+          "icon": "media/rag.svg"
+        },
+        {
           "id": "rabbithole",
           "title": "RabbitHole",
           "icon": "media/rabbithole.svg"
@@ -182,6 +198,13 @@
           "name": "Agent Multiplexer"
         }
       ],
+      "codingagentRag": [
+        {
+          "type": "webview",
+          "id": "codingagent.ragIntegrationsView",
+          "name": "RAG Integrations"
+        }
+      ],
       "rabbithole": [
         {
           "type": "webview",
@@ -192,6 +215,11 @@
     },
     "menus": {
       "view/title": [
+        {
+          "command": "codingagent.revealChat",
+          "when": "view == codingagent.chatView",
+          "group": "navigation"
+        },
         {
           "command": "codingagent.settings",
           "when": "view == codingagent.chatView",
@@ -830,7 +858,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Optional API key for the configured RAG database."
+          "description": "Legacy optional API key for the configured RAG database. Prefer the RAG Integrations view; view-managed keys use SecretStorage and this setting is cleared when a provider profile is activated."
         },
         "codingagent.judgeMode": {
           "type": "string",
@@ -1021,6 +1049,9 @@
               },
               "reviewRequired": {
                 "type": "boolean"
+              },
+              "autoApproveRun": {
+                "type": ["boolean", "null"]
               }
             }
           }
@@ -1030,7 +1061,7 @@
   },
   "scripts": {
     "build:native": "node scripts/build-native.cjs",
-    "test": "node --test --test-concurrency=4 test/*.test.cjs --test-skip-pattern=multiplexer-browser.test.cjs",
+    "test": "node scripts/run-tests.cjs",
     "verify": "npm run build:native && npm test",
     "package": "npm run build:native && vsce package",
     "test:installed-flow": "node scripts/test-installed-flow.cjs",

@@ -89,7 +89,7 @@ const assert = require("node:assert/strict"),
         },
       });
     });
-    await page.goto(base + "/codeiX/");
+    await page.goto(base + "/webapps/codeiX/");
     await page.waitForFunction(() => window.SuiteCodingAgent);
     await page.evaluate(() => SuiteCodingAgent.open());
     await page.locator("#ag-task-mode").selectOption("plan");

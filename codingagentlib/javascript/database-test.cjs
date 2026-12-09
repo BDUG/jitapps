@@ -24,7 +24,7 @@ const {DatabaseClient}=require('./database.js');
   const path=require('node:path'),root=path.resolve(__dirname,'../..'),registry={window:{}};
   vm.runInNewContext(fs.readFileSync(path.join(root,'shared-suite/apps.js'),'utf8'),registry);
   for(const app of registry.window.SuiteApps){
-    assert.ok(fs.readFileSync(path.join(root,app.id,'index.html'),'utf8').includes('../codingagentlib/javascript/database.js'),app.id+' must load the database client');
+    assert.ok(fs.readFileSync(path.join(root,'webapps',app.id,'index.html'),'utf8').includes('../codingagentlib/javascript/database.js'),app.id+' must load the database client');
   }
   assert.match(fs.readFileSync(path.join(root,'shared-agent/ui.js'),'utf8'),/const PLAN_READS=new Set\(\['database_query'/);
   console.log('SuiteDB app entry wiring: '+registry.window.SuiteApps.length+' registered apps');

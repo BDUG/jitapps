@@ -28,7 +28,7 @@ The web identity APIs may be unavailable in embedded WebViews or restricted brow
 
 ## Drive remains a separate consent
 
-Choose **Connect Google Drive** to authorize file operations using the existing GIS OAuth token client. Sign-in alone never requests Drive scopes. Drive and Docs APIs must be enabled separately when using those features. See [Drive setup](../shared-suite/GOOGLE-DRIVE.md) and [colabriX collaboration](../colabriX/README.md).
+Choose **Connect Google Drive** to authorize file operations using the existing GIS OAuth token client. Sign-in alone never requests Drive scopes. Drive and Docs APIs must be enabled separately when using those features. See [Drive setup](../shared-suite/GOOGLE-DRIVE.md) and [colabriX collaboration](../webapps/colabriX/README.md).
 
 **Sign out of this app** clears the page's account state and disables Google's automatic account selection. It does not sign you out of Google globally or revoke a separately granted Drive token. Use **Disconnect** in the Drive dialog to manage that connection. Reloading the page clears the app account state; sign in again using Google's account chooser or One Tap.
 

@@ -4,7 +4,7 @@
     C = SuiteHubCore,
     apps = window.SuiteApps || [],
     current = apps.find((a) =>
-      location.pathname.startsWith(new URL(a.id + "/", base).pathname),
+      location.pathname.startsWith(new URL("webapps/" + a.id + "/", base).pathname),
     ),
     KEY = "suite-navigation-preferences-v1";
   let prefs = C.preferences(),
@@ -74,7 +74,7 @@
       const row = document.createElement("div");
       row.className = "hub-app";
       const link = document.createElement("a");
-      link.href = new URL(app.id + "/", base).href;
+      link.href = new URL("webapps/" + app.id + "/", base).href;
       if (app.id === current?.id) link.setAttribute("aria-current", "page");
       const icon = document.createElement("img");
       icon.src = new URL(

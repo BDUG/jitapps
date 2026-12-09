@@ -19,6 +19,7 @@ htmlcov/
 
 # Rust build output (keep Cargo.lock tracked)
 /codingagentlib/rust/target/
+/mcp-server/target/
 /desktop-tauri/src-tauri/target/
 /tools/rabbithole-config/target/
 

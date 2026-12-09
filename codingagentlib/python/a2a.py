@@ -35,6 +35,112 @@ def agent_card(*, name='CodingAgent', description='TLAL OS ReAct Coding Agent', 
     }
 
 
+def agent_card_v1(*, name='CodingAgent', description='TLAL OS ReAct Coding Agent', url='http://127.0.0.1:8000/api/a2a/v1', version='1.0.0', skills=()):
+    """Build an A2A 1.0 AgentCard with versioned supported interfaces."""
+    legacy = agent_card(name=name, description=description, url=url, version=version, skills=skills, streaming=False)
+    return {
+        'name': legacy['name'],
+        'description': legacy['description'],
+        'supportedInterfaces': [{'url': url, 'protocolBinding': 'JSONRPC', 'protocolVersion': '1.0'}],
+        'version': legacy['version'],
+        'capabilities': {
+            'streaming': False,
+            'pushNotifications': False,
+        },
+        'defaultInputModes': legacy['defaultInputModes'],
+        'defaultOutputModes': legacy['defaultOutputModes'],
+        'skills': legacy['skills'],
+    }
+
+
+_A2A_V1_STATES = {
+    'submitted': 'TASK_STATE_SUBMITTED',
+    'working': 'TASK_STATE_WORKING',
+    'completed': 'TASK_STATE_COMPLETED',
+    'failed': 'TASK_STATE_FAILED',
+    'canceled': 'TASK_STATE_CANCELED',
+    'input-required': 'TASK_STATE_INPUT_REQUIRED',
+    'rejected': 'TASK_STATE_REJECTED',
+    'auth-required': 'TASK_STATE_AUTH_REQUIRED',
+}
+
+
+def _v1_message_to_legacy(message):
+    if not isinstance(message, dict):
+        raise ValueError('Invalid A2A message')
+    role = {'ROLE_USER': 'user', 'ROLE_AGENT': 'agent', 'ROLE_UNSPECIFIED': 'user'}.get(message.get('role'), message.get('role'))
+    parts = []
+    for part in message.get('parts') or ():
+        if not isinstance(part, dict):
+            continue
+        if isinstance(part.get('text'), str):
+            parts.append({'kind': 'text', 'text': part['text']})
+        elif isinstance(part.get('data'), dict):
+            parts.append({'kind': 'data', 'data': part['data']})
+        elif isinstance(part.get('url'), str):
+            parts.append({'kind': 'file', 'file': {'fileWithUri': part['url'], 'mimeType': part.get('mediaType', '')}})
+        elif isinstance(part.get('raw'), str):
+            parts.append({'kind': 'file', 'file': {'fileWithBytes': part['raw'], 'mimeType': part.get('mediaType', '')}})
+    result = {'role': role, 'messageId': message.get('messageId') or uuid.uuid4().hex, 'parts': parts}
+    for key in ('contextId', 'taskId', 'metadata', 'extensions', 'referenceTaskIds'):
+        if key in message:
+            result[key] = message[key]
+    return result
+
+
+def _legacy_part_to_v1(part):
+    if not isinstance(part, dict):
+        return None
+    kind = part.get('kind', part.get('type', 'text'))
+    if kind == 'text' and isinstance(part.get('text'), str):
+        return {'text': part['text'], 'mediaType': 'text/plain'}
+    if kind == 'data' and isinstance(part.get('data'), dict):
+        return {'data': part['data'], 'mediaType': 'application/json'}
+    file_value = part.get('file') if isinstance(part.get('file'), dict) else {}
+    if isinstance(file_value.get('fileWithUri'), str):
+        return {'url': file_value['fileWithUri'], 'mediaType': file_value.get('mimeType', 'application/octet-stream')}
+    if isinstance(file_value.get('fileWithBytes'), str):
+        return {'raw': file_value['fileWithBytes'], 'mediaType': file_value.get('mimeType', 'application/octet-stream')}
+    return None
+
+
+def _legacy_message_to_v1(message):
+    if not isinstance(message, dict):
+        return None
+    role = {'user': 'ROLE_USER', 'agent': 'ROLE_AGENT'}.get(message.get('role'), 'ROLE_UNSPECIFIED')
+    result = {
+        'messageId': message.get('messageId') or uuid.uuid4().hex,
+        'role': role,
+        'parts': [value for part in (message.get('parts') or ()) if (value := _legacy_part_to_v1(part)) is not None],
+    }
+    for key in ('contextId', 'taskId', 'metadata', 'extensions', 'referenceTaskIds'):
+        if key in message:
+            result[key] = message[key]
+    return result
+
+
+def _legacy_task_to_v1(task):
+    result = {key: value for key, value in task.items() if key not in ('sessionId', 'kind', 'status', 'history', 'artifacts')}
+    result['contextId'] = task.get('contextId') or task.get('sessionId') or ''
+    old_status = task.get('status') if isinstance(task.get('status'), dict) else {}
+    state = old_status.get('state', 'submitted')
+    result['status'] = {
+        'state': _A2A_V1_STATES.get(state, 'TASK_STATE_UNSPECIFIED'),
+        **({'timestamp': old_status['timestamp']} if old_status.get('timestamp') else {}),
+        **({'message': _legacy_message_to_v1(old_status['message'])} if isinstance(old_status.get('message'), dict) else {}),
+    }
+    result['history'] = [value for item in (task.get('history') or ()) if (value := _legacy_message_to_v1(item)) is not None]
+    result['artifacts'] = []
+    for artifact in task.get('artifacts') or ():
+        if not isinstance(artifact, dict):
+            continue
+        entry = {key: value for key, value in artifact.items() if key not in ('parts', 'artifactId')}
+        entry['artifactId'] = artifact.get('artifactId') or uuid.uuid4().hex
+        entry['parts'] = [value for part in (artifact.get('parts') or ()) if (value := _legacy_part_to_v1(part)) is not None]
+        result['artifacts'].append(entry)
+    return result
+
+
 def _extract_text(message):
     if isinstance(message, str):
         return message
@@ -44,7 +150,7 @@ def _extract_text(message):
 
 
 class A2AServer:
-    """In-process A2A JSON-RPC 2.0 server supporting tasks/send, tasks/get, tasks/cancel, and message/send."""
+    """In-process A2A JSON-RPC server for v0.3 and synchronous v1.0 task methods."""
 
     def __init__(self, *, card=None, handler=None):
         self.card = card or agent_card()
@@ -137,17 +243,55 @@ class A2AServer:
 
         return {'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32601, 'message': f'Unsupported A2A method: {method}'}}
 
+    def handle_v1(self, frame):
+        """Handle the non-streaming A2A 1.0 JSON-RPC task methods."""
+        if not isinstance(frame, dict) or frame.get('jsonrpc') != '2.0' or not isinstance(frame.get('method'), str):
+            return {'jsonrpc': '2.0', 'id': frame.get('id') if isinstance(frame, dict) else None, 'error': {'code': -32600, 'message': 'Invalid A2A JSON-RPC request'}}
+        method = frame['method']
+        params = frame.get('params') or {}
+        if not isinstance(params, dict):
+            return {'jsonrpc': '2.0', 'id': frame.get('id'), 'error': {'code': -32602, 'message': 'A2A params must be an object'}}
+        if method == 'SendStreamingMessage' or method == 'SubscribeToTask':
+            return {'jsonrpc': '2.0', 'id': frame.get('id'), 'error': {'code': -32004, 'message': 'A2A streaming is not supported'}}
+        legacy_method = {'SendMessage': 'message/send', 'GetTask': 'tasks/get', 'CancelTask': 'tasks/cancel', 'GetExtendedAgentCard': 'agent/authenticatedExtendedCard'}.get(method)
+        if legacy_method is None:
+            return {'jsonrpc': '2.0', 'id': frame.get('id'), 'error': {'code': -32601, 'message': f'Unsupported A2A method: {method}'}}
+        legacy_params = dict(params)
+        if method == 'SendMessage':
+            try:
+                legacy_params['message'] = _v1_message_to_legacy(params.get('message'))
+            except ValueError as error:
+                return {'jsonrpc': '2.0', 'id': frame.get('id'), 'error': {'code': -32602, 'message': str(error)}}
+        legacy = self.handle({'jsonrpc': '2.0', 'id': frame.get('id'), 'method': legacy_method, 'params': legacy_params})
+        if 'error' in legacy:
+            return legacy
+        result = legacy.get('result')
+        if method == 'GetExtendedAgentCard':
+            card = self.card
+            if card.get('supportedInterfaces'):
+                result = card
+            else:
+                result = agent_card_v1(name=card.get('name', 'CodingAgent'), description=card.get('description', ''), url=card.get('url', 'http://127.0.0.1:8000/api/a2a/v1'), version=card.get('version', '1.0.0'), skills=card.get('skills') or ())
+        elif isinstance(result, dict) and 'status' in result:
+            result = _legacy_task_to_v1(result)
+            if method == 'SendMessage':
+                result = {'task': result}
+        return {'jsonrpc': '2.0', 'id': frame.get('id'), 'result': result}
+
 
 class A2AClient:
-    """A2A JSON-RPC client for delegating tasks to remote or in-process A2A agents."""
+    """A2A JSON-RPC client; protocol_version selects v0.3 (default) or v1.0."""
 
-    def __init__(self, endpoint, *, request=None, headers=None):
+    def __init__(self, endpoint, *, request=None, headers=None, protocol_version='0.3'):
         url = urlsplit(endpoint)
         local = url.scheme == 'http' and url.hostname in ('localhost', '127.0.0.1', '::1')
         if (url.scheme != 'https' and not local) or not url.hostname:
             raise ValueError('Invalid A2A endpoint')
         self.endpoint = endpoint
         self.headers = dict(headers or {})
+        if protocol_version not in ('0.3', '0.3.0', '1.0'):
+            raise ValueError('A2A protocol version must be 0.3 or 1.0')
+        self.protocol_version = '1.0' if protocol_version == '1.0' else '0.3'
         self._request = request or self._default_request
         self._next_id = 0
 
@@ -158,11 +302,21 @@ class A2AClient:
 
     def call(self, method, params):
         self._next_id += 1
-        frame = {'jsonrpc': '2.0', 'id': self._next_id, 'method': method, 'params': params}
-        reply = self._request(self.endpoint, frame, {'Content-Type': 'application/json', 'A2A-Version':'0.3', **self.headers})
+        actual_method = method
+        actual_params = dict(params or {})
+        if self.protocol_version == '1.0':
+            actual_method = {'tasks/send': 'SendMessage', 'message/send': 'SendMessage', 'tasks/get': 'GetTask', 'tasks/cancel': 'CancelTask'}.get(method, method)
+            if actual_method == 'SendMessage' and isinstance(actual_params.get('message'), dict):
+                actual_params['message'] = _legacy_message_to_v1(actual_params['message'])
+        frame = {'jsonrpc': '2.0', 'id': self._next_id, 'method': actual_method, 'params': actual_params}
+        version = '1.0' if self.protocol_version == '1.0' else '0.3'
+        reply = self._request(self.endpoint, frame, {'Content-Type': 'application/json', **self.headers, 'A2A-Version': version})
         if 'error' in reply:
             raise RuntimeError(f"A2A error {reply['error'].get('code')}: {reply['error'].get('message')}")
-        return reply.get('result')
+        result = reply.get('result')
+        if self.protocol_version == '1.0' and actual_method == 'SendMessage' and isinstance(result, dict):
+            return result.get('task') or result.get('message')
+        return result
 
     def send_task(self, goal, *, task_id=None, session_id=None, metadata=None):
         params = {'message': {'role': 'user', 'kind':'message', 'messageId':uuid.uuid4().hex, 'parts': [{'kind': 'text', 'text': goal}]}}

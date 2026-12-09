@@ -46,10 +46,20 @@ class UnifiedServerTest(unittest.TestCase):
                 self.assertEqual(hidden.exception.code, 404)
                 self.assertIn('profiles', json.loads(get('/api/admin/config', {'X-Architex-Admin':'1'})[0]))
                 self.assertIn('configured', json.loads(get('/api/research/settings', {'X-Architex-Request':'1'})[0]))
-                for tool in ['schematiX','mergiX','graphiX','textiX','sheetiX','codeiX','automatextiX','reportiX','presentiX','sketchiX','mindiX','projectiX']:
+                for tool in ['mergiX','graphiX','textiX','sheetiX','codeiX','automatextiX','reportiX','presentiX','sketchiX','mindiX','projectiX']:
                     self.assertIn(b'<html', get('/'+tool+'/')[0].lower())
+                for app_path in sorted((ROOT/'webapps').iterdir()):
+                    if not app_path.is_dir() or not app_path.name.endswith('iX') or not (app_path/'index.html').is_file():
+                        continue
+                    canonical = '/webapps/'+app_path.name+'/'
+                    with urllib.request.urlopen(base+canonical, timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertIn(b'<html', response.read().lower())
+                    with urllib.request.urlopen(base+'/'+app_path.name+'/', timeout=5) as response:
+                        self.assertEqual(response.geturl(), base+canonical)
+                        self.assertIn(b'<html', response.read().lower())
                 for editor in ['sketch','shape']:
-                    self.assertIn(b'artwork.js', get('/sketchiX/'+editor+'.html')[0])
+                    self.assertIn(b'artwork.js', get('/webapps/sketchiX/'+editor+'.html')[0])
                 self.assertIn(b'TLAL OS', get('/')[0])
                 self.assertIn(b'projectiX', get('/shared-suite/apps.js')[0])
                 self.assertIn(b'<svg', get('/assets/icons/projectiX.svg')[0])

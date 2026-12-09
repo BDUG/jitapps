@@ -8,11 +8,17 @@ import unittest
 from .python.core import create_agent
 from .python.sqlite_store import SQLiteSessionStore
 from .python.coding import Runtime as CodingRuntime
+from codingagentlib import agent_card_v1
 
 ROOT=Path(__file__).parent
 
 
 class PackageTests(unittest.TestCase):
+    def test_root_exports_a2a_v1_agent_card(self):
+        card = agent_card_v1(name='TestA2A')
+        self.assertEqual(card['name'], 'TestA2A')
+        self.assertEqual(card['supportedInterfaces'][0]['protocolVersion'], '1.0')
+
     def test_coding_adapter_locks_workspace_until_close(self):
         with tempfile.TemporaryDirectory() as temporary:
             first=CodingRuntime(temporary)
@@ -34,14 +40,22 @@ class PackageTests(unittest.TestCase):
             environment={**os.environ,'PYTHONPATH':os.pathsep.join(str(destination/name) for name in ('codingagentcore','codingagentextensions','codingagentprotocols','codingagentstore','codingagentproviders','codingagentmemory','codingagenttools'))}
             code="""
 import sys
-from codingagentcore import create_agent
+from codingagentcore import create_agent, WISPER_FORMAT, validate_wisper_conversation, export_wisper_session
+import codingagentcore
+import json, pathlib
+assert WISPER_FORMAT == 'wisper-conversation/v1'
+document = json.loads(pathlib.Path(codingagentcore.__file__).with_name('wisper.schema.json').read_text())
+assert document['properties']['format']['const'] == WISPER_FORMAT
+archive = export_wisper_session({'id':'session','goal':'Inspect','events':[]})
+assert validate_wisper_conversation(archive)['messages'][0]['content'][0]['text'] == 'Inspect'
 from codingagentextensions import delegation_tool, ShellMCP, RPCTransport, HttpMCPTransport, create_model_mosaic
-from codingagentprotocols import A2AServer, A2AClient, agent_card, SSEStreamBridge, GenAITracer
+from codingagentprotocols import A2AServer, A2AClient, agent_card, agent_card_v1, SSEStreamBridge, GenAITracer
 from codingagentstore import SQLiteSessionStore
 from codingagentproviders import openai_model, tool_schemas
 from codingagentmemory import ProjectKnowledge, Memory, query_graph
 from codingagenttools import ToolLibrary
 assert agent_card(name='Isolated')['name']=='Isolated'
+assert agent_card_v1(name='Isolated')['supportedInterfaces'][0]['protocolVersion']=='1.0'
 assert len(GenAITracer().export_otlp_json()['resourceSpans'])==1
 a=create_agent(model=lambda r:dict(sessionId=r['sessionId'],step=r['step'],status='done',plan='Complete',action=None,summary='Isolated package'))
 assert a.run('No workspace required')['status']=='complete'
@@ -49,7 +63,8 @@ assert 'codingagentlib' not in sys.modules
 """
             subprocess.run([sys.executable,'-S','-c',code],cwd=temporary,env=environment,check=True)
             javascript="""
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');const core=require('./agent-core');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');const core=require('./agent-core'),w=core.wisper;
+assert.equal(w.format,'wisper-conversation/v1');assert.equal(JSON.parse(fs.readFileSync('agent-core/wisper.schema.json','utf8')).properties.format.const,w.format);assert.equal(w.validate(w.fromSession({id:'session',goal:'Inspect',events:[]})).messages[0].content[0].text,'Inspect');
 fs.mkdirSync('node_modules/@tlal',{recursive:true});for(const name of ['agent-core','agent-extensions','agent-memory','agent-protocols'])fs.symlinkSync(path.resolve(name),'node_modules/@tlal/'+name,'dir');
 const {createModelMosaic}=require('@tlal/agent-extensions'),{ProjectGraphMemory}=require('@tlal/agent-memory'),{a2a,streaming,otelGenai}=require('@tlal/agent-protocols');
 assert.equal(a2a.agentCard({name:'Isolated'}).name,'Isolated');

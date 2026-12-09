@@ -200,13 +200,13 @@ const assert = require("node:assert/strict"),
       );
       assert.equal(aiCalls, 0);
     }
-    await page.goto(base + "/textiX/");
+    await page.goto(base + "/webapps/textiX/");
     await notebook();
     await page.locator("#nb-notes").fill("Keep this conflicting draft");
     await waitDraft("textiX");
     await page.locator("#nb-close").click();
     const other = await context.newPage();
-    await other.goto(base + "/textiX/");
+    await other.goto(base + "/webapps/textiX/");
     assert.equal(
       await other.evaluate(() =>
         sessionStorage.getItem("suite-notebook-draft-v1:textiX"),
@@ -299,13 +299,13 @@ const assert = require("node:assert/strict"),
     });
     // Navigation keeps drafts scoped to their app in the same tab.
     await page.locator("#nb-notes").fill("Recover after app switch");
-    await page.goto(base + "/codeiX/");
+    await page.goto(base + "/webapps/codeiX/");
     await notebook();
     assert.notEqual(
       await page.locator("#nb-notes").inputValue(),
       "Recover after app switch",
     );
-    await page.goto(base + "/textiX/");
+    await page.goto(base + "/webapps/textiX/");
     await notebook();
     assert.equal(
       await page.locator("#nb-notes").inputValue(),

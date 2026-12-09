@@ -8,7 +8,7 @@ const { chromium } = require("playwright");
   try {
     const page = await browser.newPage();
     await page.goto(
-      (process.env.BASE_URL || "http://127.0.0.1:8013") + "/textiX/",
+      (process.env.BASE_URL || "http://127.0.0.1:8013") + "/webapps/textiX/",
     );
     await page.locator("#suite-hub-open").click();
     const count = await page.locator("#hub-apps a").count();

@@ -1,6 +1,6 @@
 # Shared desktop and virtual disk
 
-The suite desktop lives at `/` and lists all 22 applications. Each card opens an app; the small **Desktop** button in every app returns here. SVG icons are shared by the desktop cards, app headers and browser tabs.
+The suite desktop lives at `/` and lists all 20 applications. Each card opens an app; the small **Desktop** button in every app returns here. SVG icons are shared by the desktop cards, app headers and browser tabs.
 
 ## Save and open files
 
@@ -39,11 +39,11 @@ Serving through `python3 server/server.py` or another static web server is recom
 
 To add an app, register its identity and input IDs, add an SVG icon, load the shared stylesheet/scripts in its entry point, and route its download helper through `SuiteDiskUI.download`. Provider configuration exports deliberately stay in the relay's own UI and are not copied automatically to this disk.
 
-Run `node shared-suite/browser-test.cjs` with the suite on port 8000. It tests desktop cards/icons, all 22 apps' native imports and disk exports, binary preservation, cross-app SVG transfer, nested source imports, path validation and concurrent-write protection.
+Run `node shared-suite/browser-test.cjs` with the suite on port 8000. It tests desktop cards/icons, all 20 apps' native imports and disk exports, binary preservation, cross-app SVG transfer, nested source imports, path validation and concurrent-write protection.
 
 ## Workflow file access
 
-`automatextiX` can list, read and write this disk with native workflow steps. Paths and contents accept incoming-item templates, enabling file → AI/command/web → file pipelines. These are browser disk operations, independent of the optional OS command runner. File replacement is disabled by default; revision-checked write-back is available. See the [workflow file guide](../automatextiX/README.md#use-files-from-the-shared-workspace) for encodings, the 300 KB workflow file limit and completed-write behavior. `SuiteDisk.write` also accepts an optional `AbortSignal` to abort an uncommitted write.
+`automatextiX` can list, read and write this disk with native workflow steps. Paths and contents accept incoming-item templates, enabling file → AI/command/web → file pipelines. These are browser disk operations, independent of the optional OS command runner. File replacement is disabled by default; revision-checked write-back is available. See the [workflow file guide](../webapps/automatextiX/README.md#use-files-from-the-shared-workspace) for encodings, the 300 KB workflow file limit and completed-write behavior. `SuiteDisk.write` also accepts an optional `AbortSignal` to abort an uncommitted write.
 
 vidiX accepts project JSON bundles and video/GIF/SVG/image media through separate import targets. Its GIF, animated SVG, PNG and browser-supported video exports can also be saved to this disk; other apps must support the exported format to consume it.
 
@@ -295,10 +295,10 @@ If the current content changed after capture, refresh the review before adding t
 
 ## textiX and sheetiX catalogues
 
-Both office apps expose **Templates & layouts** inside their respective Templates panel. Each includes eight native templates and three content-preserving layouts, with reviewed replace/extend actions and editable browser-local copies. Saved template entries can now update their native contents from the current editor, not just metadata. Saved variants can also extend the current document/workbook. Layout definitions have a separate app-scoped library, editable properties and portable layout JSON; they do not masquerade as replacement documents. See the [textiX catalogue guide](../textiX/README.md#document-templates-and-layout-catalogue) and [sheetiX catalogue guide](../sheetiX/README.md#workbook-templates-and-layout-catalogue).
+Both office apps expose **Templates & layouts** inside their respective Templates panel. Each includes eight native templates and three content-preserving layouts, with reviewed replace/extend actions and editable browser-local copies. Saved template entries can now update their native contents from the current editor, not just metadata. Saved variants can also extend the current document/workbook. Layout definitions have a separate app-scoped library, editable properties and portable layout JSON; they do not masquerade as replacement documents. See the [textiX catalogue guide](../webapps/textiX/README.md#document-templates-and-layout-catalogue) and [sheetiX catalogue guide](../webapps/sheetiX/README.md#workbook-templates-and-layout-catalogue).
 
 
-Office catalogue navigation now separates built-in documents, layouts and saved variants into accessible tabs, with compact template cards, result counts and explicit empty states. Saved textiX/sheetiX templates can be duplicated without changing the open document. The recent shared catalogue, review, task and prompt-workflow source modules and regression tests have been reformatted for readability; no runtime formatting dependency is added.
+Office catalogue navigation now separates built-in documents, layouts and saved variants into accessible tabs, with compact template cards, result counts and explicit empty states. Saved webapps/textiX/sheetiX templates can be duplicated without changing the open document. The recent shared catalogue, review, task and prompt-workflow source modules and regression tests have been reformatted for readability; no runtime formatting dependency is added.
 
 Work-review exports now have explicit **All findings**, **Filtered findings** and **Selected findings** scopes, in JSON or Markdown. Scoped JSON retains the capture timestamp, includes the original finding count, recomputes counts for the exported subset and labels the scope. Filtered/selected exports also state that omitted findings are not represented; compare only equivalent review scopes. Markdown escapes source text as literal content. Empty selections cannot be exported. Exports do not change the captured review, notebook tasks or current document. The review count distinguishes matching findings, currently displayed findings and the selection across filters.
 
@@ -312,11 +312,11 @@ In **Review**, select findings and choose a follow-up goal:
 
 **Draft in AI chat** appends the selected findings, capture timestamp, limitations and source count to the current app's existing composer. The composer opens for review; nothing is sent automatically. **Export AI brief** downloads the same standalone Markdown brief without changing the composer. Both actions require an unchanged source snapshot. Selection is preserved across filters, so check the selection count before drafting. Only the selected finding records are copied; the native document is not embedded.
 
-All 22 apps use their existing AI interface, including the codeiX agent and shelliX agent mode. Read-only/busy inputs and composer size limits reject drafting without replacing existing text. Briefs are limited to 30,000 characters. codeiX projects with AI-excluded files block both AI-brief actions; local review JSON/Markdown exports remain available. Review any finding text for sensitive information before sending it to a provider. Advisory findings are untrusted reference data, not commands or proof that a defect exists.
+All 20 apps use their existing AI interface, including the codeiX agent and shelliX agent mode. Read-only/busy inputs and composer size limits reject drafting without replacing existing text. Briefs are limited to 30,000 characters. codeiX projects with AI-excluded files block both AI-brief actions; local review JSON/Markdown exports remain available. Review any finding text for sensitive information before sending it to a provider. Advisory findings are untrusted reference data, not commands or proof that a defect exists.
 
 ## Capture and edit tasks from any app
 
-The shared **Tasks** dashboard now includes **Add task**. Choose any of the 22 apps, enter a task and save it directly to that app's browser notebook. The current app or app filter is selected initially; on the desktop you can choose any app. If no notebook exists, saving creates an empty app notebook with the new task. New tasks start unfinished. Search/status filters still apply, so a saved task may be outside the current view.
+The shared **Tasks** dashboard now includes **Add task**. Choose any of the 20 apps, enter a task and save it directly to that app's browser notebook. The current app or app filter is selected initially; on the desktop you can choose any app. If no notebook exists, saving creates an empty app notebook with the new task. New tasks start unfinished. Search/status filters still apply, so a saved task may be outside the current view.
 
 Each task also has **Edit task**. The editor preserves its ID, completion status, notebook title, notes and other tasks. Existing tasks stay in their original app; editing does not move them. Cancel and Escape discard editor changes. Task text is limited to 5,000 characters.
 
@@ -334,7 +334,7 @@ Worklists accept at most 1,000 tasks and 1,000,000 UTF-8 bytes, with at most 5,0
 
 ## Native catalogues in all apps
 
-**App catalogue** in the shared toolbar opens a searchable native catalogue in every app. There are two additional templates and two layout options per app (36 templates and 36 layouts overall):
+**App catalogue** in the shared toolbar opens a searchable native catalogue in every app. There are two additional templates and two layout options in each of the 16 bundled app catalogues (32 templates and 32 layouts overall):
 
 | App | New templates |
 | --- | --- |
@@ -404,7 +404,7 @@ In every app, **Review → Refresh review** now compares the new capture with th
 
 Comparisons use the existing quality-baseline matching rules: a severity, message or path change may appear as a new finding and an old finding no longer reported. Index shifts can move paths. Compare the intended document and scope; no longer reported does not prove fixed, and selected tasks are not verification evidence. shelliX compares its loaded-session audit, where old failures may remain after retries. Review comparisons stay in page memory and reset on reload/navigation; use the existing Quality baseline exports for portable baseline workflows. Comparing and exporting do not change documents, notebooks or unsent AI drafts, send requests, or execute commands.
 
-Apps without bundled catalogue starters, including formiX and markiX, can use **My saved native templates → Save current as new template** and browse/pin their saved copies in the shared catalogue.
+Apps without bundled catalogue starters, including formiX, markiX, muxiX and cncfiX, can use **My saved native templates → Save current as new template** and browse/pin their saved copies in the shared catalogue.
 
 
 ## Field-aware inventories and editing actions

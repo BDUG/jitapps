@@ -100,7 +100,7 @@ const fs = require('node:fs/promises'), fsSync = require('node:fs'), os = requir
       await page.close();
     }
     const shell = await context.newPage(), shellErrors = [];
-    shell.on('pageerror', error => shellErrors.push(error.message)); await shell.goto(base + '/shelliX/');
+    shell.on('pageerror', error => shellErrors.push(error.message)); await shell.goto(base + '/webapps/shelliX/');
     await shell.waitForSelector('#history-inventory');
     await shell.evaluate(() => {
       window.inventoryAudit = {sessionId: 'test', events: Array.from({length: 35}, (_, i) => [

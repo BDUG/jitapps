@@ -56,6 +56,27 @@ async function openDisclosure(frame, selector) {
   const disclosure = frame.locator(selector);
   if (!(await disclosure.evaluate(node => node.open))) await disclosure.locator('summary').first().click();
 }
+async function openQuickTask(frame) {
+  const quickTask = frame.locator('#guided-setup');
+  await quickTask.scrollIntoViewIfNeeded();
+  await quickTask.click();
+  await frame.locator('#quick-title').waitFor({state: 'visible'});
+}
+async function openTaskEditor(frame, title) {
+  const card = frame.locator('.kanban-task').filter({hasText: title});
+  await waitFor(() => card.count().then(count => count === 1), `Task card was not rendered: ${title}`);
+  await card.getByRole('button', {name: `Edit task configuration for ${title}`, exact: true}).click();
+  await openDisclosure(frame, '#task-advanced-meta');
+  const agent = frame.locator('#task-config-dialog[open] #agent');
+  await agent.scrollIntoViewIfNeeded();
+  await agent.waitFor({state: 'visible'});
+}
+
+async function closeTaskEditor(frame) {
+  const dialog = frame.locator('#task-config-dialog[open]');
+  await dialog.getByRole('button', {name: 'Close task configuration'}).click();
+  await dialog.waitFor({state: 'hidden'});
+}
 
 exports.run = async config => {
   if (!config.executable || !config.cli) throw Error('Set VSCODE_EXECUTABLE (Electron) and VSCODE_CLI (code launcher).');
@@ -70,6 +91,7 @@ exports.run = async config => {
   environment.XDG_CONFIG_HOME = path.join(environment.HOME, '.config');
   environment.XDG_DATA_HOME = path.join(environment.HOME, '.local', 'share');
   environment.XDG_CACHE_HOME = path.join(environment.HOME, '.cache');
+  environment.PLAYWRIGHT_BROWSERS_PATH ||= path.join(os.homedir(), '.cache', 'ms-playwright');
   const record = name => {checks.push({name, passed: true}); console.log('PASS installed VSIX: ' + name);};
   const stopEditor = async () => {
     await browser?.close().catch(() => {}); browser = null;
@@ -104,6 +126,11 @@ exports.run = async config => {
     await fs.writeFile(path.join(workspace, 'reference.txt'), 'A'.repeat(12000) + 'B'.repeat(12000) + 'C'.repeat(12000));
     server = http.createServer(async (request, response) => {
       try {
+        if (request.method === 'GET' && request.url === '/api/health') {
+          response.writeHead(200, {'Content-Type': 'application/json'});
+          response.end(JSON.stringify({modelProfiles: [{id: 'installed-profile-revision', profileId: 'installed-profile', name: 'Installed fixture', modalities: ['text'], enabled: true}], activeProfileId: 'installed-profile'}));
+          return;
+        }
         let raw = ''; for await (const chunk of request) raw += chunk;
         const body = JSON.parse(raw), content = body.messages.at(-1).content;
         const r = JSON.parse(typeof content === 'string' ? content : content.find(p => p.type === 'text').text);
@@ -136,7 +163,9 @@ exports.run = async config => {
         if (action) state = 'act';
         const value = {sessionId: r.sessionId, step: r.step, status: state, plan: 'Installed package workflow qualification', action, summary: 'Observed installed workflow', ...(question ? {question} : {})};
         response.writeHead(200, {'Content-Type': 'application/json'});
-        response.end(JSON.stringify({choices: [{message: {role: 'assistant', content: JSON.stringify(value)}, finish_reason: 'stop'}], usage: {prompt_tokens: 10, completion_tokens: 5}}));
+        response.end(request.url === '/api/chat'
+          ? JSON.stringify({text: JSON.stringify(value), usage: {prompt_tokens: 10, completion_tokens: 5}})
+          : JSON.stringify({choices: [{message: {role: 'assistant', content: JSON.stringify(value)}, finish_reason: 'stop'}], usage: {prompt_tokens: 10, completion_tokens: 5}}));
       } catch (error) {response.writeHead(500); response.end(JSON.stringify({error: {message: error.message}}));}
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -148,7 +177,8 @@ exports.run = async config => {
     const settings = {'window.dialogStyle': 'custom', 'files.simpleDialog.enable': true, 'workbench.startupEditor': 'none',
       'extensions.autoUpdate': false, 'chat.disableAIFeatures': true, 'security.workspace.trust.enabled': false,
       'codingagent.parallelReviewer': 'off',
-      'codingagent.endpoint': 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions', 'codingagent.model': 'installed-fixture',
+      'codingagent.transport': 'openai', 'codingagent.endpoint': 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions', 'codingagent.model': 'installed-fixture',
+      'codingagent.skillsCatalogUrl': 'http://127.0.0.1:' + server.address().port,
       'codingagent.allowedCommands': [process.execPath], 'codingagent.maxSteps': 12,
       'codingagent.verificationCommands': [{name: 'Addition', command: process.execPath, args: ['-e', script], cwd: '.'}]};
     await fs.writeFile(path.join(profile, 'User/settings.json'), JSON.stringify(settings));
@@ -157,11 +187,14 @@ exports.run = async config => {
     assert.equal(installed.status, 0, installed.stderr + installed.stdout);
     record('exact VSIX installed into a disposable profile');
     let frame = await startEditor();
+    await waitFor(async () => frame.locator('#welcome-title').isVisible(), 'RabbitHole welcome content remained hidden after opening the sidebar');
+    assert.equal(await frame.locator('#goal').isVisible(), true, 'RabbitHole composer should be visible before a run starts');
+    record('RabbitHole shows its welcome screen and composer in the installed sidebar');
     const callsBeforeMultiplexer = calls;
     await command(page, 'RabbitHole: Open Agent Multiplexer');
     const mux = await multiplexerFrame(page);
     await waitFor(async () => (await mux.locator('#workspace').textContent()).includes(path.basename(workspace)), 'Multiplexer did not bind the installed fixture workspace');
-    await mux.locator('#new-task').click();
+    await openQuickTask(mux);
     await mux.locator('#quick-title').fill('Installed flow node');
     await mux.locator('#quick-goal').fill('Review the isolated API change');
     assert.equal(await mux.locator('#quick-title').inputValue(), 'Installed flow node');
@@ -169,8 +202,12 @@ exports.run = async config => {
     await mux.locator('#wizard-save').click();
     await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0,
       `Multiplexer quick draft was not created (status=${await mux.locator('#status').textContent()}, title=${await mux.locator('#quick-title').inputValue()}, goal=${await mux.locator('#quick-goal').inputValue()})`);
+    await openTaskEditor(mux, 'Installed flow node');
     await mux.locator('#agent').selectOption('reviewer');
-    await mux.locator('#provider').selectOption('default');
+    const providerId = await mux.locator('#provider option').evaluateAll(options => options.find(option => option.value)?.value || '');
+    assert.ok(providerId, 'Installed task provider choices did not include a usable profile');
+    await mux.locator('#provider').selectOption(providerId);
+    await mux.locator('#model').fill('installed-fixture');
     await openDisclosure(mux, '#task-skills-config');
     await mux.locator('#skills input').check();
     await openDisclosure(mux, '#task-permissions-config');
@@ -183,6 +220,7 @@ exports.run = async config => {
     await mux.locator('#tool-restrict').check();
     await mux.locator('#tool-names').selectOption('read_file');
     await mux.locator('#save-task').click();
+    await closeTaskEditor(mux);
     const installedKanbanCard = mux.locator('.kanban-task').filter({hasText: 'Installed flow node'});
     await waitFor(() => installedKanbanCard.count().then(count => count === 1), 'Installed task did not render on the Kanban board');
     const installedOwner = installedKanbanCard.locator('.kanban-task-owner .party-avatar');
@@ -192,19 +230,22 @@ exports.run = async config => {
     await mux.locator('#flow-view-button').click();
     await waitFor(() => mux.locator('.task-node text').filter({hasText: 'Installed flow node'}).count().then(count => count === 1), 'Installed task did not render on the flow canvas');
     const installedNode = mux.locator('.task-node[aria-label*="Installed flow node"]');
-    await waitFor(() => installedNode.getAttribute('aria-label').then(label => label?.includes('agent reviewer') && label.includes('skills installed-audit') && label.includes('tools read_file')), 'Installed graph node omitted its selected agent, skill, or tool policy');
+    await waitFor(() => installedNode.getAttribute('aria-label').then(label => label?.includes('agent reviewer') && label.includes('installed-fixture') && label.includes('skills installed-audit') && label.includes('tools read_file')), 'Installed graph node omitted its selected agent, model, skill, or tool policy');
     assert.equal(calls, callsBeforeMultiplexer, 'opening and configuring the multiplexer must not call a model');
     record('installed multiplexer opens, persists a rich task draft, and renders its graph node without inference');
-    await mux.locator('#new-task').click();
+    await openQuickTask(mux);
     await mux.locator('#quick-title').fill('Installed browser approval');
     await mux.locator('#quick-goal').fill('Installed browser task: navigate to the local fixture and report its title.');
     await mux.locator('#wizard-save').click();
     await waitFor(async () => (await mux.locator('#task-id').inputValue()).length > 0, 'Browser quick draft was not created');
     browserTaskId = await mux.locator('#task-id').inputValue();
+    await mux.locator('#kanban-view-button').click();
+    await openTaskEditor(mux, 'Installed browser approval');
     await mux.locator('#tool-restrict').check();
     await mux.locator('#tool-names').selectOption('browser_navigate');
     assert.deepEqual(await mux.locator('#tool-names').evaluate(element => [...element.selectedOptions].map(option => option.value)), ['browser_navigate'], 'browser tool selection must be present in the task form');
     await mux.locator('#save-task').click();
+    await closeTaskEditor(mux);
     await mux.locator('#kanban-view-button').click();
     const browserTaskCardBeforeQueue = mux.locator(`.kanban-task[data-task-id="${browserTaskId}"]`);
     await waitFor(() => browserTaskCardBeforeQueue.count().then(count => count === 1), 'Saved browser task did not render on the Kanban board');
@@ -301,12 +342,11 @@ exports.run = async config => {
     `Browser task configuration was not loaded before run (id=${await browserMux.locator('#task-id').inputValue()}, goal=${await browserMux.locator('#goal').inputValue()})`);
     const callsBeforeBrowserTask = calls;
     await browserMux.locator('#run-task').click();
-    try { await approval(page, true); } catch (error) {
-      const taskStatus = await browserMux.locator('#status').textContent().catch(() => 'unavailable');
-      const taskCard = await queuedBrowserTask.innerText().catch(() => 'unavailable');
-      throw Error(`Browser task run approval did not appear: ${error.message}; status=${taskStatus}; card=${taskCard.slice(0, 1000)}`);
-    }
     const browserApproval = page.getByRole('button', {name: 'Run browser action', exact: true});
+    const runApproval = page.getByRole('button', {name: 'Start run', exact: true});
+    await waitFor(async () => await runApproval.isVisible().catch(() => false) || await browserApproval.isVisible().catch(() => false),
+      'Neither task-run approval nor browser-action approval appeared');
+    if (await runApproval.isVisible().catch(() => false)) await runApproval.click();
     await browserApproval.waitFor({state: 'visible', timeout: 30000}).catch(() => {
       throw Error(`Installed browser approval did not appear (model calls=${calls}, browser turns=${browserModelCalls}, receipt=${browserResultObserved}, task=${browserTaskId}).`);
     });
@@ -325,7 +365,10 @@ exports.run = async config => {
       ...(source ? {source} : {}), ...(artifact ? {artifact} : {}), checks, error: error.message,
       diagnostics: {modelCalls: calls, browserModelCalls, browserResultObserved, browserTaskId}, workspace: temporary};
     if (page) await page.screenshot({path: path.join(temporary, 'failure.png')}).catch(() => {});
-    if (page) await fs.writeFile(path.join(temporary, 'inputs.json'), JSON.stringify(await page.locator('input').evaluateAll(nodes => nodes.map(n => ({value:n.value,placeholder:n.placeholder,aria:n.getAttribute('aria-label')}))))).catch(() => {});
+    if (page) {
+      const inputs = await page.locator('input').evaluateAll(nodes => nodes.map(n => ({value:n.value,placeholder:n.placeholder,aria:n.getAttribute('aria-label')}))).catch(() => []);
+      await fs.writeFile(path.join(temporary, 'inputs.json'), JSON.stringify(inputs)).catch(() => {});
+    }
     await fs.writeFile(path.join(temporary, 'editor.log'), processLog);
     throw error;
   } finally {

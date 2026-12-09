@@ -2,6 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const Guardrails = require('./guardrails.cjs');
 
 const MAX_SKILL_BYTES = 64 * 1024;
 const MAX_SKILLS = 50;
@@ -34,32 +35,7 @@ const BUILTIN_AGENTS = [
   },
 ];
 
-const DESTRUCTIVE_PATTERNS = [
-  { name: 'root_wipe', regex: /(?:^|\s|;|&|\|)rm\s+-[^\n]*r[^\n]*f[^\n]*\s+(?:\/|~|\$HOME)(?:\s|$)/i },
-  { name: 'filesystem_format', regex: /(?:^|\s|;|&|\|)(?:mkfs(?:\.[a-z0-9]+)?|wipefs)\s+/i },
-  { name: 'raw_disk_write', regex: /(?:^|\s|;|&|\|)dd\s+[^\n]*of=\/dev\//i },
-  { name: 'fork_bomb', regex: /:\(\)\s*\{\s*:\|:&\s*\}\s*;/ },
-  { name: 'git_force_push', regex: /(?:^|\s|;|&|\|)git\s+push\b[^\n]*(?:--force|-f)(?:\s|$)/i },
-  { name: 'git_hard_reset', regex: /(?:^|\s|;|&|\|)git\s+reset\s+--hard\b/i },
-  { name: 'chmod_root_777', regex: /(?:^|\s|;|&|\|)chmod\s+-R\s+777\s+\/(?:\s|$)/i },
-];
-
-const SECRET_PATTERNS = [
-  /\bsk-[A-Za-z0-9_-]{16,}\b/g,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-];
-
-function redactSecrets(text) {
-  if (typeof text !== 'string' || !text) return text;
-  let out = text;
-  for (const pattern of SECRET_PATTERNS) {
-    out = out.replace(pattern, '[REDACTED]');
-  }
-  return out;
-}
+const redactSecrets = Guardrails.redactSecrets;
 
 function parseFrontmatter(raw) {
   const text = String(raw || '');
@@ -326,26 +302,9 @@ function selectAgent(agents, { requestedName = null, executionMode = 'build', go
 }
 
 function checkDestructiveAction(candidate) {
-  if (!candidate || typeof candidate !== 'object') return null;
-  if (!['run_command', 'run_script'].includes(candidate.tool)) return null;
-  const args = candidate.args || {};
-  const cmdParts = [];
-  if (typeof args.command === 'string') cmdParts.push(args.command);
-  if (Array.isArray(args.args)) cmdParts.push(args.args.map(String).join(' '));
-  if (typeof args.script === 'string') cmdParts.push(args.script);
-  if (typeof args.code === 'string') cmdParts.push(args.code);
-  const combined = cmdParts.join(' ');
-  for (const rule of DESTRUCTIVE_PATTERNS) {
-    if (rule.regex.test(combined)) {
-      return {
-        blocked: true,
-        rule: rule.name,
-        tool: candidate.tool,
-        message: `Guardrail blocked potentially destructive ${candidate.tool} proposal (${rule.name}). Review and use a safer scoped command.`,
-      };
-    }
-  }
-  return null;
+  const finding = Guardrails.checkDestructiveAction(candidate);
+  if (!finding) return null;
+  return { blocked: true, rule: finding.id, tool: finding.tool, message: `Guardrail blocked potentially destructive ${finding.tool} proposal (${finding.id}). Review and use a safer scoped command.` };
 }
 
 async function discoverProjectRules(workspaceRoot) {

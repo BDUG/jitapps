@@ -5,15 +5,10 @@ const cases = [
   [
     "codeiX",
     {
-      metamodel: {
-        name: "X",
-        components: [
-          { name: "Same", description: "A" },
-          { name: "same", description: "B" },
-        ],
-      },
+      name: "X",
+      files: [{ path: "empty.js", content: "" }],
     },
-    "repeated-component-name",
+    "empty-file",
   ],
   [
     "sheetiX",
@@ -121,13 +116,9 @@ const cases = [
     "codeiX",
     {
       name: "X",
-      screens: [
-        { id: "a", elements: [{ type: "button", text: "" }] },
-        { id: "b", elements: [] },
-      ],
-      flow: { nodes: [{ id: "d", type: "decision" }], edges: [] },
+      files: [{ path: "src.js", content: "// TODO: add implementation" }],
     },
-    "decision-missing-branches",
+    "unfinished-marker",
   ],
   [
     "shelliX",
@@ -205,15 +196,9 @@ console.log(
 );
 const exportSource = C.report("codeiX", {
   name: "X",
-  screens: [
-    {
-      id: "a",
-      elements: [
-        { type: "button", text: "" },
-        { type: "text", fontSize: 8, text: "Small" },
-      ],
-    },
-    { id: "b", elements: [] },
+  files: [
+    { path: "empty.js", content: "" },
+    { path: "src.js", content: "// TODO: finish" },
   ],
 });
 const originalExport = JSON.stringify(exportSource);

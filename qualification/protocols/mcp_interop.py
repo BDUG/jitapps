@@ -45,7 +45,7 @@ async def main():
             async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=5)) as session:
                 protocol = await exercise(session, folder)
                 results.append({'transport': 'stdio', 'protocolVersion': protocol, 'passed': True})
-        child = subprocess.Popen([sys.executable, '-u', 'server/server.py', '--port', '0', '--skills-offline',
+        child = subprocess.Popen([sys.executable, '-u', '-m', 'server.server', '--port', '0', '--skills-offline',
             '--config', str(folder / 'providers.json'), '--search-config', str(folder / 'search.json'),
             '--agent-workspace', str(folder), '--agent-state-dir', str(folder / 'state')],
             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)

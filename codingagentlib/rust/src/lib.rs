@@ -11,6 +11,7 @@ pub mod contracts_data;
 pub use contracts_data::{ModelRequest, ModelResponse, ToolDefinition, ToolResult, AgentEvent, AgentError};
 pub mod contracts;
 pub mod core;
+pub mod guardrails;
 pub mod mosaic;
 pub mod graph_memory;
 pub mod extensions;
@@ -22,8 +23,10 @@ pub mod research;
 pub mod providers;
 pub mod a2a;
 pub mod streaming;
+pub mod wisper;
 pub mod otel_genai;
 pub use core::{create_agent, CoreAgent, CoreOptions};
+pub use guardrails::{Guardrail, GuardrailDecision};
 mod integration;
 pub use integration::ContextRegistry;
 #[cfg(feature = "coding")]

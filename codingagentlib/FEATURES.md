@@ -70,6 +70,18 @@ prepackage check rejects a stale helper; installed code no longer depends on a
 JavaScript file outside the extension.
 Python coding packages retain their declared full `codingagentlib` dependency.
 
+## Cross-runtime guardrails
+
+Portable SDK agents in JavaScript, Python and Rust accept host-defined checks at
+the `input`, `model_output`, `tool_call`, `tool_result` and `completion` phases.
+Checks only restrict, fail closed for errors or ambiguous results, and record
+denials in session events. Built-ins block a bounded set of known destructive
+command forms and redact common secret formats and credential-named fields from
+provider-facing requests.
+VS Code uses the same JavaScript rules for command proposals and also redacts
+model traffic and notifications. This is supplementary policy: tool permissions,
+allowlists, approvals and verification remain authoritative. See [SDK guardrails](SDK.md#guardrails).
+
 ## Tool-specific approval reviewers
 
 Python hosts can now configure the actual execution boundary explicitly:

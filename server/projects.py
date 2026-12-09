@@ -10,7 +10,7 @@ import threading
 import uuid
 from contextlib import contextmanager
 
-APPS = {'schematiX', 'mergiX'}
+APPS = {'mergiX'}
 
 class Conflict(ValueError):
     pass
@@ -172,7 +172,7 @@ class Projects:
 
     def dispatch(self, data):
         if not isinstance(data, dict) or data.get('app') not in APPS:
-            raise ValueError('Select schematiX or mergiX')
+            raise ValueError('Select mergiX')
         with self.exclusive():
             action, app = data.get('action'), data['app']
             if action == 'list':

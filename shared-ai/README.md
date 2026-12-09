@@ -2,7 +2,7 @@
 
 Architex-style, relay-based chat for graphiX, textiX, sheetiX, automatextiX, reportiX, appiX, presentiX, sketchiX, mindiX and projectiX. codeiX keeps its existing integrated agent and now supports the same uniquely named reference attachments.
 
-Click **AI chat** at the bottom right of a tool. Its panel is foldable and resizable, keeps a conversation for the page session, and supports questions or document editing requests. The current document is included by default; uncheck the context option for general questions. Earlier conversation turns remain included until New conversation is used. Attach images, WAV/MP3 audio, PDFs or UTF-8 text without application file-count or size limits; duplicate names receive unique suffixes. Attachments remain in the chat panel until removed or the page reloads, and are not automatically inserted into the document.
+Click **AI chat** at the bottom right of a tool. Its panel is foldable and resizable, keeps the full visible conversation for the page session, and supports questions or document editing requests. The current document is included by default; uncheck the context option for general questions. Provider requests use a bounded projection of earlier visible messages, while the panel and Wisper export retain the full transcript. Attach images, WAV/MP3 audio, PDFs or UTF-8 text without application file-count or size limits; duplicate names receive unique suffixes. Attachments remain in the chat panel until removed or the page reloads, and are not automatically inserted into the document.
 
 ## Relay
 
@@ -68,9 +68,15 @@ Chat result handling preserves the assistant's answer even when an edit is inval
 Run `node shared-ai/results-browser-test.cjs` against the suite on port 8000 to check highlighted validation feedback, follow-up corrections, wrapped JSON, reviewed updates and identifier rejection.
 
 
-The default **Questions & proposals** mode supports a continuous discussion: ask questions, request changes, ask about an unapplied proposal, then refine it. **Ask a question** forbids edits; tool-specific edit modes remain available. Full successful conversation history is retained until **New conversation**. Provider context capacity still applies.
+The default **Questions & proposals** mode supports a continuous discussion: ask questions, request changes, ask about an unapplied proposal, then refine it. **Ask a question** forbids edits; tool-specific edit modes remain available. The chat keeps the full successful transcript until **New conversation**; provider requests use the bounded history projection described below. Provider context capacity still applies.
+
+Conversation tools export the visible chat as a portable `wisper-conversation/v1` archive. It retains stable message IDs, media references, submitted answers and proposal/feedback status while omitting hidden provider request bodies and full document snapshots. The loader also accepts legacy `suite-conversation/v1` exports; imported interactions remain reference data and never apply an edit.
 
 Every request contains conversation metadata identifying pending, applied, undone, superseded and stale proposals. The latest valid pending proposal is supplied separately from the actual document, so an assistant can refine it without claiming it was applied. A new valid proposal supersedes older pending proposals; questions preserve them. Applying or undoing a proposal updates its status in subsequent requests. Changing the document-context checkbox starts a new conversation to avoid carrying excluded content in history.
+
+Earlier provider turns use their visible text and interaction summaries, not the stored request body or raw response JSON. This prevents old document snapshots and full proposals from being resent on every turn. History is capped at 16,000 characters: the eight newest messages are retained with clipping when needed, and older excerpts are marked partial. On the first provider call, the relay also applies a 4,096-token history cap when optional `tiktoken==0.14.0` is installed and `cl100k_base` is available. The chat status tooltip shows the history estimate and clipping. This budget excludes the current request, document, schemas, attachments, and relay-added skills; repair calls keep their full repair context. Wisper archives remain full fidelity, including supported imported interactions and opaque content; opaque blocks and native SDK event payloads are not added to model history.
+
+Enable token-counted history on the relay with `python3 -m pip install -r server/requirements-tokenizer.txt`, then restart the relay. On first use, `tiktoken` may need network access to download and cache the `cl100k_base` vocabulary. If the encoding is unavailable, the relay keeps the browser's character-bounded history unchanged.
 
 Run `node shared-ai/multiturn-browser-test.cjs` with the suite on port 8000 to verify discussion, proposal refinement, apply/undo state and reset for textiX, architex and appiX.
 

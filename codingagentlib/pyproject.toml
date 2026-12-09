@@ -20,4 +20,4 @@ packages = ["codingagentlib", "codingagentlib.python", "codingagentlib.extension
 package-dir = {codingagentlib = "."}
 
 [tool.setuptools.package-data]
-codingagentlib = ["protocol.json", "integration-context.schema.json", "javascript/*.js", "javascript/package.json", "python/code-navigation/*.cjs", "python/code-navigation/*.json", "extension_pack/agents/*.md", "extension_pack/policies/*.json", "extension_pack/skills/*/SKILL.md", "extension_pack/sandbox-image/Dockerfile", "extension_pack/README.md"]
+codingagentlib = ["protocol.json", "integration-context.schema.json", "wisper.schema.json", "javascript/*.js", "javascript/*.d.ts", "javascript/package.json", "python/code-navigation/*.cjs", "python/code-navigation/*.json", "extension_pack/agents/*.md", "extension_pack/policies/*.json", "extension_pack/skills/*/SKILL.md", "extension_pack/sandbox-image/Dockerfile", "extension_pack/README.md"]

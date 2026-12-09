@@ -152,7 +152,7 @@ filters, stable tuple ordering and bounded keyset cursors. `unlink` atomically
 removes one exact labeled relationship, participates in batch rollback and retains
 node records. JavaScript methods/types, Python and Rust agent discovery/permissions,
 MCP query tools and ASGI namespace ceilings are wired. Real Chrome checks passed
-all 22 apps; native Worker and independent MCP SDK checks passed. Edge operations
+all registered apps at that time; native Worker and independent MCP SDK checks passed. Edge operations
 reject document `expectedRevision` rather than silently implying a concurrency
 guard. Live cursor pages are not a multi-page snapshot; edge CAS is not claimed.
 

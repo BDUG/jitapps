@@ -1,4 +1,4 @@
-(function(){'use strict';const script=document.currentScript,base=new URL('../',script.src),apps=window.SuiteApps||[],app=apps.find(a=>location.pathname.startsWith(new URL(a.id+'/',base).pathname)),D=SuiteDisk;
+(function(){'use strict';const script=document.currentScript,base=new URL('../',script.src),apps=window.SuiteApps||[],app=apps.find(a=>location.pathname.startsWith(new URL('webapps/'+a.id+'/',base).pathname)),D=SuiteDisk;
 const el=(tag,attrs={},text)=>{const n=document.createElement(tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;};let destination='computer',folder='',mode='browse',pending=null,selected=new Set(),refreshId=0,diskReading=false,downloading=false,deleting=false,pickerInput=null,localInput=null;
 try{destination=localStorage.getItem('suite-export-destination-'+(app?.id||'desktop'))||'computer';}catch{}
 if(!['computer','disk'].includes(destination))destination='computer';

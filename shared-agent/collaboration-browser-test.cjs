@@ -188,7 +188,7 @@ const { agentControl } = require("./browser-tools.cjs");
         },
       });
     });
-    await page.goto(base + "/codeiX/");
+    await page.goto(base + "/webapps/codeiX/");
     await page.evaluate(() => {
       SuiteChatPaging.configure({ mode: "off" });
       SuiteCodingAgent.open();

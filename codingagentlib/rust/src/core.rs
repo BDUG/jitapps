@@ -118,6 +118,7 @@ pub struct CoreOptions {
     pub tools: Vec<CoreTool>,
     pub context_providers: Vec<ContextProvider>,
     pub policy: Option<Policy>,
+    pub guardrails: Vec<crate::guardrails::Guardrail>,
     pub session_store: Arc<dyn SessionStore>,
     pub on_event: Option<EventHook>,
     pub budgets: Value,
@@ -140,6 +141,7 @@ impl CoreOptions {
             tools: vec![],
             context_providers: vec![],
             policy: None,
+            guardrails: vec![],
             session_store: Arc::new(MemorySessionStore::default()),
             on_event: None,
             budgets: json!({}),
@@ -157,7 +159,7 @@ pub struct CoreAgent {
     slice_stop: Option<u64>,
 }
 pub fn capabilities() -> Value {
-    json!({"protocol":contracts::PROTOCOL,"contractVersion":1,"toolContractVersions":[1],"features":["result-judge","host-tools","context-providers","policy","session-store","tenant-isolation","lease","budgets","preflight","streaming-buffer","replay","mcp-transport","mcp-rpc","mcp-shell","delegation"],"codingGuarantees":[]})
+    json!({"protocol":contracts::PROTOCOL,"contractVersion":1,"toolContractVersions":[1],"features":["result-judge","host-tools","context-providers","policy","guardrails","secret-redaction","destructive-command-blocker","session-store","tenant-isolation","lease","budgets","preflight","streaming-buffer","replay","mcp-transport","mcp-rpc","mcp-shell","delegation"],"codingGuarantees":[]})
 }
 pub fn create_agent(options: CoreOptions) -> Result<CoreAgent> {
     use crate::result_judge::JudgeMode;
@@ -196,6 +198,8 @@ impl CoreAgent {
         if self.options.tenant.trim().is_empty() {
             return Err("tenant must be nonempty".into());
         }
+        let guardrail_issues = crate::guardrails::validate(&self.options.guardrails);
+        if !guardrail_issues.is_empty() { return Err(guardrail_issues.join("; ").into()); }
         let mut names = std::collections::BTreeSet::new();
         for tool in &self.options.tools {
             contracts::contract("ToolDefinition", &tool.definition)?;
@@ -276,6 +280,35 @@ impl CoreAgent {
             None => Ok(true),
         }
     }
+    fn check_guardrails(&mut self, phase: &str, value: &Value) -> Option<Value> {
+        if phase == "tool_call" {
+            if let Some((id, tool)) = crate::guardrails::check_destructive_action(value) {
+                return Some(json!({"id":id,"phase":phase,"tool":tool,"reason":format!("Potentially destructive {tool} proposal was blocked ({id}).")}));
+            }
+        }
+        let safe_value = crate::guardrails::redact_value(value);
+        let safe_state = crate::guardrails::redact_value(&self.state);
+        for guardrail in &mut self.options.guardrails {
+            if !guardrail.phases.iter().any(|item| item == phase) { continue; }
+            match (guardrail.check)(phase, &safe_value, &safe_state) {
+                Ok(decision) if decision.allowed => {}
+                Ok(decision) => {
+                    let reason = decision.reason.unwrap_or_else(||"Guardrail denied this operation.".into());
+                    let reason = crate::guardrails::redact_secrets(&reason).chars().take(512).collect::<String>();
+                    return Some(json!({"id":guardrail.id,"phase":phase,"reason":reason}));
+                }
+                Err(error) => {
+                    let reason = crate::guardrails::redact_secrets(&format!("Guardrail check failed: {error}")).chars().take(512).collect::<String>();
+                    return Some(json!({"id":guardrail.id,"phase":phase,"reason":reason}));
+                }
+            }
+        }
+        None
+    }
+    fn record_guardrail_denial(&mut self, finding: Value) -> Result<()> {
+        let reason = finding["reason"].as_str().map(crate::guardrails::redact_secrets).unwrap_or_else(|| "Guardrail denied this operation.".into());
+        self.emit("guardrail_denied", json!({"id":finding["id"],"phase":finding["phase"],"tool":finding["tool"],"reason":reason}))
+    }
     fn with_lease<F>(&mut self, id: &str, action: F) -> Result<Value>
     where
         F: FnOnce(&mut Self) -> Result<Value>,
@@ -308,7 +341,7 @@ impl CoreAgent {
         self.set_slice(options, 0)?;
         let id = identity();
         self.cancel.0.store(false, Ordering::SeqCst);
-        self.with_lease(&id,|a|{a.elapsed_base=0;a.state=json!({"format":"codingagentlib/sdk-session-v1","tenant":a.options.tenant,"id":id,"revision":0,"goal":goal,"step":0,"status":"running","events":[],"permissions":{"edits":options.allow_edits,"commands":options.allow_commands},"usage":{"modelCalls":0,"toolCalls":0,"elapsedMs":0},"usedCallIds":[],"pending":null,"invalid":0});if !a.policy("preflight",&Value::Null)?{return Err("Host preflight denied".into());}a.save()?;a.drive()})
+        self.with_lease(&id,|a|{a.elapsed_base=0;a.state=json!({"format":"codingagentlib/sdk-session-v1","tenant":a.options.tenant,"id":id,"revision":0,"goal":goal,"step":0,"status":"running","events":[],"permissions":{"edits":options.allow_edits,"commands":options.allow_commands},"usage":{"modelCalls":0,"toolCalls":0,"elapsedMs":0},"usedCallIds":[],"pending":null,"invalid":0});if !a.policy("preflight",&Value::Null)?{return Err("Host preflight denied".into());}if let Some(finding)=a.check_guardrails("input",&json!({"source":"goal","text":goal})){a.record_guardrail_denial(finding.clone())?;return a.finish("paused",json!({"reason":"guardrail_denied","guardrail":finding["id"]}));}a.save()?;a.drive()})
     }
     pub fn resume(&mut self, id: &str, answer: &str, options: &RunOptions) -> Result<Value> {
         self.cancel.0.store(false, Ordering::SeqCst);
@@ -343,6 +376,7 @@ impl CoreAgent {
             a.state["status"] = json!("running");
             a.state["invalid"] = json!(0);
             if !answer.is_empty() {
+                if let Some(finding)=a.check_guardrails("input",&json!({"source":"followup","text":answer})){a.record_guardrail_denial(finding.clone())?;return a.finish("paused",json!({"reason":"guardrail_denied","guardrail":finding["id"]}));}
                 a.emit("user", json!({"text":answer}))?;
             }
             a.drive()
@@ -365,6 +399,7 @@ impl CoreAgent {
             {
                 return Err("Pending identity mismatch".into());
             }
+            let result = if let Some(finding)=a.check_guardrails("tool_result", &result) { a.record_guardrail_denial(finding)?; json!({"callId":result["callId"],"tool":result["tool"],"ok":false,"error":{"code":"guardrail_denied","message":"Tool result was withheld by a guardrail.","retryable":false}}) } else { result };
             a.emit("tool_result", result)?;
             a.state["pending"] = Value::Null;
             a.finish("paused", json!({}))
@@ -460,6 +495,7 @@ impl CoreAgent {
                     )?;
                 }
             }
+            request = crate::guardrails::redact_value(&request);
             contracts::contract("ModelRequest", &request)?;
             self.state["usage"]["modelCalls"] =
                 json!(self.state["usage"]["modelCalls"].as_u64().unwrap() + 1);
@@ -479,6 +515,7 @@ impl CoreAgent {
                 } else {
                     raw.clone()
                 };
+                let response = crate::guardrails::redact_value(&response);
                 contracts::contract("ModelResponse", &response)?;
                 if response["sessionId"] != self.state["id"]
                     || response["step"].as_f64() != Some(step as f64)
@@ -487,7 +524,7 @@ impl CoreAgent {
                 }
                 Ok(response)
             })();
-            self.emit("model_response", json!({"step":step,"response":raw}))?;
+            self.emit("model_response", json!({"step":step,"response":crate::guardrails::redact_value(&raw)}))?;
             let response = match validated {
                 Ok(value) => value,
                 Err(e) => {
@@ -499,6 +536,14 @@ impl CoreAgent {
                     continue;
                 }
             };
+            if let Some(finding) = self.check_guardrails("model_output", &response) {
+                self.record_guardrail_denial(finding)?;
+                self.state["invalid"] = json!(self.state["invalid"].as_u64().unwrap() + 1);
+                if self.state["invalid"].as_u64().unwrap() >= 3 {
+                    return self.finish("waiting", json!({"reason":"guardrail_denied"}));
+                }
+                continue;
+            }
             if self.elapsed() >= self.limits["elapsedMs"].as_u64().unwrap() {
                 return self.finish("paused", json!({"reason":"elapsed_budget"}));
             }
@@ -521,6 +566,14 @@ impl CoreAgent {
                 return self.finish("waiting", json!({"question":response["question"]}));
             }
             if response["status"] == "done" {
+                if let Some(finding) = self.check_guardrails("completion", &response) {
+                    self.record_guardrail_denial(finding)?;
+                    self.state["invalid"] = json!(self.state["invalid"].as_u64().unwrap() + 1);
+                    if self.state["invalid"].as_u64().unwrap() >= 3 {
+                        return self.finish("waiting", json!({"reason":"guardrail_denied"}));
+                    }
+                    continue;
+                }
                 let mut completion_judgment=None;
                 if self.options.result_judge.is_some() && self.options.judge_mode!=crate::result_judge::JudgeMode::Off {
                     let precheck=if self.options.judge_precheck {crate::result_judge::deterministic_precheck(&request,&response)}else{None};
@@ -618,11 +671,16 @@ impl CoreAgent {
                 }
                 Ok(index)
             })();
-            let result = match approved {
-                Err(e) => {
+            let guardrail_finding = if approved.is_ok() { self.check_guardrails("tool_call", action) } else { None };
+            if let Some(finding) = &guardrail_finding { self.record_guardrail_denial(finding.clone())?; }
+            let result = match (approved, guardrail_finding) {
+                (Ok(_), Some(finding)) => {
+                    json!({"callId":call,"tool":name,"ok":false,"error":{"code":"guardrail_denied","message":finding["reason"],"retryable":false}})
+                }
+                (Err(e), _) => {
                     json!({"callId":call,"tool":name,"ok":false,"error":{"code":"tool_denied","message":e.to_string(),"retryable":false}})
                 }
-                Ok(index) => {
+                (Ok(index), None) => {
                     if self.cancel.is_cancelled() {
                         return self.finish("paused", json!({"reason":"cancelled"}));
                     }
@@ -644,6 +702,10 @@ impl CoreAgent {
                     }
                 }
             };
+            let result = if let Some(finding) = self.check_guardrails("tool_result", &result) {
+                self.record_guardrail_denial(finding)?;
+                json!({"callId":result["callId"],"tool":result["tool"],"ok":false,"error":{"code":"guardrail_denied","message":"Tool result was withheld by a guardrail.","retryable":false}})
+            } else { result };
             contracts::contract("ToolResult", &result)?;
             self.emit("tool_result", result)?;
             self.state["pending"] = Value::Null;

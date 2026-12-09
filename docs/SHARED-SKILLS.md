@@ -10,10 +10,13 @@ python3 server/server.py
 ```
 
 A bundled, attributed snapshot makes 78 complete skill documents and 1,159
-skill-directory references searchable immediately. Three repositories provide
-SKILL.md files; VoltAgent is a directory with links to further authors. Linkly's
-llms.txt is registered as an index, not executable code. Source states, versions,
-counts and failures are visible in the manager. Cached documents survive failed
+skill-directory references searchable immediately. The default source list in
+[`agentic_resource_sources.md`](../server/agentic_resource_sources.md) adds the
+user-supplied 100-source directory. Online refresh indexes matching `SKILL.md`
+files from its skill repositories; only indexed skills that a user adds to an
+app profile can enter that app's retrieval. Persona and workflow sources use
+the separate `/api/agentic-resources` catalog. Source states, versions, counts
+and failures are visible in the manager. Cached documents survive failed
 updates. See [snapshot provenance and licenses](../server/skill_sources/README.md).
 
 ## Edit the set for each app
@@ -127,6 +130,24 @@ In the current cloud environment, the outbound proxy blocks
 `https://linkly.ai/skills/llms.txt`. The source is visibly unavailable, with zero
 invented documents. Retry from a server with permitted outbound access. Other
 source failures likewise preserve the cached index and report the error.
+
+## Default persona and workflow sources
+
+`POST /api/agentic-resources` lists the Markdown source metadata and indexes
+matching persona/workflow files from the corresponding categories on startup,
+daily refresh, or an explicit `{"op":"refresh"}` request. Use `list` or
+`search` with `resourceType: "persona"` or `"workflow"`, then `read` for a
+hash-pinned page or `context` for bounded task-relevant references. `status`
+reports per-source state and indexed document counts. Framework and reference
+categories remain source metadata; they are not treated as portable skills,
+personas or workflows.
+
+The endpoint accepts only same-origin loopback administration requests. It
+downloads bounded GitHub archives over HTTPS, selects files by path and format,
+and stores documents in the private SQLite catalog. Imported text is untrusted
+reference data. Refresh never enables a persona, runs a workflow definition,
+installs provider code or grants agent tools. Offline mode uses cached data and
+does not refresh sources.
 
 ## Verification
 

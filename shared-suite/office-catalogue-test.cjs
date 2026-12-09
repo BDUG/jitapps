@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict"),
-  T = require("../textiX/catalogue"),
-  S = require("../sheetiX/catalogue"),
+  T = require("../webapps/textiX/catalogue"),
+  S = require("../webapps/sheetiX/catalogue"),
   C = require("./office-catalogue"),
-  F = require("../sheetiX/formulas");
+  F = require("../webapps/sheetiX/formulas");
 assert.equal(T.templates.length, 8);
 assert.equal(S.templates.length, 8);
 for (const [tool, catalog] of [
@@ -96,7 +96,7 @@ assert.throws(
       tool: "sheetiX",
       properties: S.layouts[0].properties,
     }),
-  /textiX/,
+  /Choose a layout for textiX/,
 );
 assert.throws(
   () =>

@@ -5,7 +5,7 @@ const {chromium}=require('playwright');
  try{
   const context=await browser.newContext();
   const page=await context.newPage();
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   const result=await page.evaluate(async()=>{
    await SuiteDisk.write('chosen/one.txt',new Blob(['one']));
    await SuiteDisk.write('chosen/two.txt',new Blob(['two']));
@@ -29,7 +29,7 @@ const {chromium}=require('playwright');
   assert.equal(result.removed.removed,4);assert.equal(result.changes,1);assert.equal(result.reads,1);
   assert.equal(result.kept,'keep');assert.equal(result.failed,true);assert.equal(result.rollback,2);
   const peer=await page.context().newPage();
-  await peer.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await peer.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await peer.evaluate(()=>{window.remoteChanges=0;addEventListener('suite-disk-change',()=>remoteChanges++);});
   await page.evaluate(()=>SuiteDisk.write('cross-tab.txt',new Blob(['Shared'])));
   await peer.waitForFunction(()=>remoteChanges===1);

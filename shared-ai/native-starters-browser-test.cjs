@@ -117,7 +117,7 @@ const assert = require("node:assert/strict"),
       );
       assert.equal(calls, 0);
     }
-    await page.goto(base + "/codeiX/");
+    await page.goto(base + "/webapps/codeiX/");
     await page.locator("#sai-launch").click();
     await page.locator("#sai-prompt").fill("keep");
     await page.locator("#suite-prompt-library-chat").click();

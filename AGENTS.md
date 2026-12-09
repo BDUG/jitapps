@@ -1,6 +1,6 @@
 # TLAL OS · Repository Agent Instructions
 
-This repository contains 22 local-first single-page apps, shared UI/AI/agent modules (`shared-suite/`, `shared-ai/`, `shared-agent/`), the local Python relay (`server/`), the multi-language Coding Agent SDK (`codingagentlib/` in Python, JavaScript/TypeScript, and Rust), and the optional Tauri 2 desktop shell (`desktop-tauri/`).
+This repository contains 20 local-first single-page apps, shared UI/AI/agent modules (`shared-suite/`, `shared-ai/`, `shared-agent/`), the local Python relay (`server/`), the multi-language Coding Agent SDK (`codingagentlib/` in Python, JavaScript/TypeScript, and Rust), and the optional Tauri 2 desktop shell (`desktop-tauri/`).
 
 ## Spec-Driven Development
 - Read [specs/README.md](specs/README.md) and the relevant spec (`specs/SUITE-SPEC.md`, `specs/CODING-AGENT-SPEC.md`, `specs/CNCFIX-SPEC.md`) before making architectural changes.
@@ -33,5 +33,5 @@ This repository contains 22 local-first single-page apps, shared UI/AI/agent mod
 
 ## Safety & Code Conventions
 - Never execute untrusted imported documents, SVGs, skills, or workflows.
-- Keep `shared-suite/` changes compatible with all 22 registered apps.
+- Keep `shared-suite/` changes compatible with all 20 registered apps.
 - Prefer small, single-purpose modules and preserve existing comments/docstrings.

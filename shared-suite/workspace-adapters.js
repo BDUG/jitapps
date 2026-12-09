@@ -1,6 +1,6 @@
 /* Preserve native documents rather than treating every AI proposal as a backup. */
 (function(){'use strict';const A=window.SuiteAgentAdapter,C=SuiteWorkspaceCore,path=location.pathname;
-let adapter;if(path.includes('/codeiX/'))adapter={name:'codeiX',schema:{description:'Native CodeixProject document: {version,name,files:[{path,content}]}.'},snapshot:()=>C.copy(project),validate:v=>CodeixProject.validate(v),restore:v=>{window.CodeixDisconnectWorkspace?.();checkpoint();project=v;active=project.files[0]?.path||null;tabs=active?[active]:[];save();render();}};
+let adapter;if(path.includes('/webapps/codeiX/'))adapter={name:'codeiX',schema:{description:'Native CodeixProject document: {version,name,files:[{path,content}]}.'},snapshot:()=>C.copy(project),validate:v=>CodeixProject.validate(v),restore:v=>{window.CodeixDisconnectWorkspace?.();checkpoint();project=v;active=project.files[0]?.path||null;tabs=active?[active]:[];save();render();}};
 else if(!A)return;
 else if(A.name==='photiX')adapter={name:A.name,schema:A.schema,snapshot:()=>C.copy(A.snapshot()),validate:async v=>{const checked=PhotiXModel.validate(v),image=await decode(checked.image);if(image.width!==checked.width||image.height!==checked.height)throw Error('Project image dimensions do not match its document.');return checked;},restore:A.restore};
 else if(A.name==='vidiX')adapter={name:A.name,schema:{description:'Native vidiX backup: {project,assets}; includes embedded media.'},snapshot:()=>C.copy(snapshot()),validate:readBundle,restore:v=>{checkpoint();restore(v);}};

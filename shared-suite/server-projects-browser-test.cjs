@@ -56,10 +56,7 @@ const assert = require("node:assert/strict"),
     });
     const context = await browser.newContext(),
       errors = [];
-    const apps = [
-      ["schematiX", "SchematixApp"],
-      ["mergiX", "MergixApp"],
-    ];
+    const apps = [["mergiX", "MergixApp"]];
     const ids = {};
     for (const [app, global] of apps) {
       const page = await context.newPage();
@@ -73,16 +70,6 @@ const assert = require("node:assert/strict"),
       await page.goto(base + "/" + app + "/");
       await page.waitForFunction((name) => window[name]?.serverProject, global);
       await page.evaluate((name) => window[name].serverProject.ready, global);
-      if (app === "schematiX") {
-        await page.locator("#files").setInputFiles({
-          name: "example.json",
-          mimeType: "application/json",
-          buffer: Buffer.from('{"value":42}'),
-        });
-        await page.waitForFunction(
-          () => SchematixApp.snapshot().sources.length === 1,
-        );
-      }
       if (app === "mergiX") {
         await page.locator("#load-demo").click();
         await page.locator("#result").fill("Unapplied merged content");
@@ -103,20 +90,8 @@ const assert = require("node:assert/strict"),
       );
       assert.ok(project.files.length);
       assert.ok((await fs.stat(project.filesRoot)).isDirectory());
-      if (app === "schematiX") {
-        assert.equal(
-          await fs.readFile(
-            path.join(project.filesRoot, "imports/example.json"),
-            "utf8",
-          ),
-          '{"value":42}',
-        );
-        assert.equal(project.files.length, 2);
-      }
       await page.evaluate((app) => {
-        const keys = app === "mergiX"
-          ? ["mergix-state/v1"]
-          : ["schematix-project/v1"];
+        const keys = ["mergix-state/v1"];
         for (const key of keys) localStorage.removeItem(key);
       }, app);
       await page.reload();
@@ -134,11 +109,6 @@ const assert = require("node:assert/strict"),
         assert.equal(
           await page.locator("#result").inputValue(),
           "Unapplied merged content",
-        );
-      if (app === "schematiX")
-        assert.equal(
-          await page.evaluate(() => SchematixApp.snapshot().sources[0].path),
-          "example.json",
         );
       await page.locator(".server-projects summary").click();
       await page
@@ -174,19 +144,6 @@ const assert = require("node:assert/strict"),
         (name) => !window[name].serverProject.pending,
         global,
       );
-      if (app === "schematiX") {
-        renameTarget = "evidence/docs/renamed.json.txt";
-        await page
-          .getByRole("button", {
-            name: "Rename evidence/example.json.txt",
-            exact: true,
-          })
-          .click();
-        await page.waitForFunction(
-          () => SchematixApp.snapshot().sources[0].path === "docs/renamed.json",
-        );
-        await page.evaluate(() => SchematixApp.serverProject.save());
-      }
       const persisted = await page.evaluate(
         async ({ app, id }) =>
           SuiteServerProjects.request(app, { action: "open", id }),
@@ -224,7 +181,7 @@ const assert = require("node:assert/strict"),
         "X-Architex-Request": "1",
         Origin: "https://evil.invalid",
       },
-      body: JSON.stringify({ app: "schematiX", action: "list" }),
+      body: JSON.stringify({ app: "unknown-app", action: "list" }),
     });
     assert.equal(first.status, 403);
     await new Promise((resolve) => {
@@ -246,7 +203,7 @@ const assert = require("node:assert/strict"),
     }
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: three server project roots, real files and empty folders, full drafts after browser recovery removal, revision conflicts, origin checks, server restart persistence.",
+      "PASS: mergiX server project persistence, real files and empty folders, revision conflicts, origin checks and server restart recovery.",
     );
   } finally {
     if (browser) await browser.close();

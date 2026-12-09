@@ -133,6 +133,23 @@ class ReactProtocolsTests(unittest.TestCase):
             self.assertEqual(fetched['status']['state'], 'completed')
             self.assertTrue(len(fetched['artifacts']) >= 1)
 
+            v1_headers = []
+            v1_client = A2AClient(
+                'http://127.0.0.1:8000/api/a2a/v1',
+                protocol_version='1.0',
+                request=lambda url, body, headers: (v1_headers.append(headers), srv.handle_v1(body))[1],
+            )
+            v1_task = v1_client.send_task('A2A v1 smoke', task_id='v1-task', session_id='v1-context')
+            self.assertEqual(v1_task['status']['state'], 'TASK_STATE_COMPLETED')
+            self.assertEqual(v1_task['contextId'], 'v1-context')
+            self.assertIn('A2A-Version', v1_headers[0])
+            self.assertEqual(v1_headers[0]['A2A-Version'], '1.0')
+            self.assertEqual(v1_client.get_task('v1-task')['id'], 'v1-task')
+            with self.assertRaisesRegex(RuntimeError, 'terminal'):
+                v1_client.cancel_task('v1-task')
+            with self.assertRaisesRegex(ValueError, 'protocol version'):
+                A2AClient('http://127.0.0.1:8000/api/a2a', protocol_version='0.5')
+
     def test_acp_agui_sse_and_otel_genai_with_react_agent(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'app.py').write_text('x = 1\n', encoding='utf-8')

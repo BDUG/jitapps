@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage({viewport:{width:900,height:800}});
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.locator('#sai-launch').click();
   const input=page.locator('#sai-file');
   await input.setInputFiles({name:'first.txt',mimeType:'text/plain',buffer:Buffer.from('Keep this reference')});

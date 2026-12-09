@@ -30,12 +30,13 @@ def python(root, name, modules, entry, dependencies=()):
 
 def build(output):
     output.mkdir(parents=True,exist_ok=True)
-    javascript(output,'agent-core',['core.js','adapters.js','contracts.js','contracts-data.js','contracts.d.ts','core.d.ts'],"module.exports={...require('./core.js'),...require('./adapters.js'),contracts:require('./contracts.js')};")
+    javascript(output,'agent-core',['core.js','adapters.js','contracts.js','contracts-data.js','contracts.d.ts','core.d.ts','guardrails.js','guardrails.d.ts','wisper.js','wisper.d.ts'],"module.exports={...require('./core.js'),...require('./adapters.js'),contracts:require('./contracts.js'),guardrails:require('./guardrails.js'),wisper:require('./wisper.js')};")
+    shutil.copy2(ROOT/'wisper.schema.json',output/'agent-core/wisper.schema.json')
     javascript(output,'agent-extensions',['extensions.js','extensions.d.ts','mcp-transports.js','mcp-transports.d.ts','executable.js','mosaic.js','mosaic.d.ts','state-machine.js','state-machine.d.ts','tree-search.js','tree-search.d.ts','beyond-react.js','beyond-react.d.ts','result-judge.js','result-judge.d.ts'],"module.exports={...require('./extensions.js'),...require('./mcp-transports.js'),...require('./mosaic.js'),...require('./state-machine.js'),...require('./tree-search.js'),beyondReact:require('./beyond-react.js'),resultJudge:require('./result-judge.js')};",{'@tlal/agent-core':'^1.0.0'})
     (output/'agent-extensions/index.d.ts').write_text("export * from './extensions';\nexport * from './mcp-transports';\nexport * from './mosaic';\nexport * from './state-machine';\nexport { treeSearch } from './tree-search';\nexport * as beyondReact from './beyond-react';\nexport * as resultJudge from './result-judge';\n")
     ext_manifest=output/'agent-extensions/package.json'
     ext_meta=json.loads(ext_manifest.read_text()); ext_meta['types']='index.d.ts'; ext_manifest.write_text(json.dumps(ext_meta,indent=2)+'\n')
-    (output/'agent-core/index.d.ts').write_text("export * from './core';\n")
+    (output/'agent-core/index.d.ts').write_text("export * from './core';\nexport * as guardrails from './guardrails';\nexport * as wisper from './wisper';\n")
     manifest=output/'agent-core/package.json'
     metadata=json.loads(manifest.read_text()); metadata['types']='index.d.ts'; manifest.write_text(json.dumps(metadata,indent=2)+'\n')
     path=output/'agent-extensions/extensions.js'
@@ -54,9 +55,12 @@ def build(output):
     pr_manifest=output/'agent-protocols/package.json'
     pr_meta=json.loads(pr_manifest.read_text()); pr_meta['types']='index.d.ts'; pr_manifest.write_text(json.dumps(pr_meta,indent=2)+'\n')
     javascript(output,'agent-coding',[],"const {LocalRuntime:LegacyRuntime}=require('@tlal/codingagentlib'); class LocalRuntime extends LegacyRuntime {constructor(options){super({...options,exclusiveWorkspace:true});}} module.exports={LocalRuntime};",{'@tlal/codingagentlib':'>=0.1.0'})
-    python(output,'codingagentcore',['core.py','adapters.py','contracts.py','contracts_data.py'],'from .core import create_agent, CoreAgent, MemorySessionStore, capabilities, replay\nfrom .adapters import from_embedded')
+    python(output,'codingagentcore',['core.py','adapters.py','contracts.py','contracts_data.py','guardrails.py','wisper.py'],'from .core import create_agent, CoreAgent, MemorySessionStore, capabilities, replay\nfrom .adapters import from_embedded\nfrom .guardrails import PHASES as GUARDRAIL_PHASES, redact_secrets, redact_value, check_destructive_action\nfrom .wisper import FORMAT as WISPER_FORMAT, validate as validate_wisper_conversation, from_legacy as import_wisper_conversation, from_session as export_wisper_session')
+    shutil.copy2(ROOT/'wisper.schema.json',output/'codingagentcore/codingagentcore/wisper.schema.json')
+    core_manifest=output/'codingagentcore/pyproject.toml'
+    core_manifest.write_text(core_manifest.read_text()+'\n[tool.setuptools.package-data]\ncodingagentcore = ["wisper.schema.json"]\n')
     python(output,'codingagentextensions',['extensions.py','mcp_transports.py','mosaic.py'],'from .extensions import mcp_tools, expose_mcp, delegation_tool\nfrom .mcp_transports import ShellMCP, RPCTransport, HttpMCPTransport\nfrom .mosaic import create_model_mosaic',['codingagentcore>=1,<2'])
-    python(output,'codingagentprotocols',['a2a.py','streaming.py','otel_genai.py'],'from .a2a import A2AServer, A2AClient, agent_card, a2a_delegation_tool\nfrom .streaming import ACPServer, SSEStreamBridge, ag_ui_events, format_sse\nfrom .otel_genai import GenAITracer, ReactOtelObserver, TraceContext')
+    python(output,'codingagentprotocols',['a2a.py','streaming.py','otel_genai.py'],'from .a2a import A2AServer, A2AClient, agent_card, agent_card_v1, a2a_delegation_tool\nfrom .streaming import ACPServer, SSEStreamBridge, ag_ui_events, format_sse\nfrom .otel_genai import GenAITracer, ReactOtelObserver, TraceContext')
     path=output/'codingagentextensions/codingagentextensions/extensions.py'
     path.write_text(path.read_text().replace('from .core import','from codingagentcore.core import').replace('from .contracts import','from codingagentcore.contracts import'))
     python(output,'codingagentmemory',['database.py','database_mcp.py','database_asgi.py','database_oauth.py','database_host.py','project_knowledge.py','agent_memory.py','agent_memory_manager.py','agent_memory_architectures.py','graph_query.py','source_imports.py'],'from .database import Database, DatabaseClient, DatabaseConflict\nfrom .project_knowledge import ProjectKnowledge\nfrom .agent_memory import Memory\nfrom .agent_memory_manager import MemoryManager\nfrom .agent_memory_architectures import UnifiedMemorySuite, StructMemStore, EggentEpisodicGraph, AMemNetwork, MagmaMultiGraph, GamMemoryEngine\nfrom .graph_query import query_graph')
@@ -71,7 +75,7 @@ def build(output):
     # becomes a dependency of the portable core.
     ui=output/'agent-ui-bindings'
     ui.mkdir(exist_ok=True)
-    for relative in ['controller.cjs','worker.cjs','executable.cjs','execution-mode.cjs','decision-model.cjs','loop-guard.cjs','verification.cjs','action-review.cjs','agent-library.cjs','chat-commands.cjs','agent-group.cjs','controller-delegation.cjs','multi-agent-config.cjs']:
+    for relative in ['controller.cjs','worker.cjs','executable.cjs','execution-mode.cjs','decision-model.cjs','loop-guard.cjs','verification.cjs','action-review.cjs','agent-library.cjs','guardrails.cjs','chat-commands.cjs','agent-group.cjs','controller-delegation.cjs','multi-agent-config.cjs','multiplexer-tools.cjs']:
         shutil.copy2(ROOT/'vscode/src'/relative,ui/relative)
     (ui/'index.js').write_text("module.exports={...require('./controller.cjs'),...require('./worker.cjs')};\n")
     shutil.copy2(ROOT/'javascript/result-judge.js',ui/'result-judge.cjs')

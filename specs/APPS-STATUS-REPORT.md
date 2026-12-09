@@ -1,3 +1,300 @@
+# Independent protocol SDK interoperability — 2026-12-08
+
+Ran independent MCP, A2A and ACP peers against the checked-in SDK/server
+implementations, including the Agent Multiplexer board MCP adapter. MCP passed
+with `mcp==1.28.1` over stdio and Streamable HTTP at protocol `2025-11-25`,
+including origin authorization, denied writes, invalid-session rejection and
+reconnect. A2A passed both directions with `a2a-sdk[http-server]==1.3.1` using
+its official v0.3.0 compatibility transport; it exercised typed messages,
+send/get, auth, malformed parameters and terminal cancellation rejection. ACP
+passed with `@agentclientprotocol/sdk==2.9.1` against both production JavaScript
+and Python server adapters, including streamed updates, cancellation and a
+successful subsequent turn. The Multiplexer board adapter passed against
+`@modelcontextprotocol/sdk==1.32.2` at protocol `2025-11-25`, covering its six
+scoped tools, draft attribution, idempotency, stale and cross-identity write
+rejection, active-work and closed-workspace gates, comments, pending handoff,
+receipt privacy/persistence, invalid-token handling, revocation and no queue/run
+execution.
+The official MCP v2 client `@modelcontextprotocol/client==2.5.0` also passed
+modern `2026-07-28` discovery, protocol negotiation, per-request metadata, tool
+listing and structured board reads against the production bridge.
+
+Observed verification:
+
+- `npm ci --prefix qualification/protocols` succeeded; `npm audit --prefix qualification/protocols` reported 0 vulnerabilities after refreshing the compatible lockfile fix.
+- `PYTHONPATH=. /tmp/codex-protocols-venv/bin/python qualification/protocols/mcp_interop.py /tmp/mcp-interop-report.json` passed.
+- `PYTHONPATH=. /tmp/codex-protocols-venv/bin/python qualification/protocols/a2a_interop.py /tmp/a2a-interop-report.json` passed.
+- `QUALIFICATION_PYTHON=/tmp/codex-protocols-venv/bin/python node qualification/protocols/acp-interop.mjs /tmp/acp-interop-report.json` passed for both language adapters.
+- `node qualification/protocols/multiplexer-mcp-interop.mjs /tmp/multiplexer-mcp-interop-report.json` passed the production bridge and `MultiplexerViewProvider` integration.
+- `python3 qualification/protocols/source_digest.py /tmp/protocol-source-report.json` recorded commit `de09e003479f047d3fbb32059a8b7aced45bfc1b` and SHA-256 `f2c6235c356eff09fafedeaa7c7a6ad301d6e2268a09909deac2491e65437486` over 655 Git-visible `codingagentlib/`, `server/`, and `qualification/protocols/` paths, including deleted markers and excluding ignored dependencies/build outputs.
+- `git diff --check` exited 0.
+
+A2A now also passes an official JavaScript v1.0 client against the production Python server. Streaming, task listing, push notifications, cross-platform behavior and remote CI remain open. The Multiplexer adapter passed independent MCP peers at `2025-11-25` and `2026-07-28`. These are local Linux results, not cross-platform editor evidence or remote CI reports. Reproduction instructions and scope are in [qualification/protocols/README.md](../qualification/protocols/README.md).
+
+## A2A v1.0 follow-up — 2026-12-09
+
+Added the Python relay's A2A v1.0 Agent Card and synchronous JSON-RPC endpoint,
+while retaining the v0.3 endpoint. The independent official JavaScript SDK
+discovered the v1 card and exercised `SendMessage`, `GetTask`, and terminal
+`CancelTask` rejection over HTTP.
+
+Observed verification:
+
+- `python3 -m unittest codingagentlib.test_react_protocols.ReactProtocolsTests.test_a2a_nested_react_delegation codingagentlib.test_sdk_packages` ran 6 tests, `OK`.
+- `PYTHONPATH=. /tmp/tlal-protocol-qualification/bin/python qualification/protocols/a2a_interop.py /tmp/a2a-interop-rq4-refresh.json` passed for wire versions `0.3.0` and `1.0`, including official v0.3 client directions, v1.0 JavaScript client, version negotiation and explicit stream rejection.
+- `python3 qualification/protocols/source_digest.py /tmp/a2a-source-rq4-refresh.json` recorded source commit `de09e003479f047d3fbb32059a8b7aced45bfc1b`, 656 scoped paths and SHA-256 `c536fcef82c4401b3b8c1a7faaa255b00a106515f2e4ff535b62d4833334a199`.
+- `python3 codingagentlib/scripts/check_docs_index.py` reported 528 SDK files indexed and 0 broken links.
+
+A2A streaming, task listing and push notifications remain unsupported; JavaScript
+and Rust SDK helpers retain their v0.3 contracts.
+
+# App format qualification progress — 2026-12-08
+
+Ran app-specific checks for CNCF landscape JSON/SVG/YAML/PNG formats, muxiX
+task-board JSON, codeiX, colabriX, formiX, graphiX, markiX, mindiX, photiX, projectiX, sheetiX, textiX, automatextiX and the shared native Project ZIP
+adapter. These checks cover only the formats listed here; the remaining formats are still open in
+`APP-FORMAT-MATRIX.md`.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Python 3.14.4,
+Playwright 1.65.1 and Chrome for Testing 159.0.8154.6:
+
+- `NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/cncfiX/browser-test.cjs` printed `PASS cncfiX formats: JSON/SVG/YAML import, native edit, export and reopen; YAML loss limits; high-DPI PNG dimensions and browser decode.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node shared-suite/project-zip-browser-test.cjs` printed 19 `PASS` lines: markiX, formiX, cncfiX, mergiX, colabriX, designiX, photiX, vidiX, graphiX, textiX, sheetiX, automatextiX, reportiX, presentiX, sketchiX, mindiX, projectiX, plus the Sketch and Shape editor pages. Each route now exercises Project ZIP import → native workspace-adapter edit → export → reopen, exact state comparison, malformed import isolation, virtual-disk restore and mobile dialog sizing.
+- The Project ZIP check initially timed out on muxiX. Inspection confirmed muxiX exposes task-board JSON and does not initialize `SuiteWorkspaceAdapter`; the runner now excludes shelliX, codeiX and muxiX, which use app-specific session/project/board formats.
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/muxiX/format-browser-test.cjs` printed `PASS muxiX JSON: import → native edit → export → reopen; scheduled work imports as a draft and never auto-runs.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/sheetiX/format-browser-test.cjs` printed `PASS sheetiX formats: JSON full workbook and XLSX supported sheets/formulas/styles survive import → native edit → export → reopen; CSV preserves quoted values and native edits with documented one-sheet/value-only limits.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/textiX/format-browser-test.cjs` printed `PASS textiX formats: JSON and HTML rich content, Markdown headings/lists, and plain-text values survive import → native edit → export → reopen within each format’s documented limits.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome PYTHON=/tmp/textix-docx-venv/bin/python node webapps/textiX/docx-browser-test.cjs` printed three `PASS` lines, including `PASS: DOCX import → native edit → export → reopen preserves imported headings, bold text, lists, table and page break; local/virtual exchange, images, Undo and atomic invalid import also passed.` The isolated test environment used Python 3.14.4 and `python-docx` 1.2.0.
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/textiX/pdf-browser-test.cjs` printed `PASS: independent PDF text import → native edit → image-rendered PDF export → lossy page-image reimport, with corrupt-file atomicity and Undo.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/markiX/format-browser-test.cjs` printed `PASS markiX formats: Markdown, RST and native JSON import → native edit → export → reopen preserve tested content; HTML is a safe export-only reading copy and TXT is import-only.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/automatextiX/format-browser-test.cjs` printed `PASS automatextiX JSON: import → native step edit → export → reopen preserves graph IDs, connections, node configuration and edited input; importing the workflow never runs it.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/codeiX/format-browser-test.cjs` printed `PASS codeiX formats: imported HTML/CSS/JS source survives native edits, individual file download/reimport, JSON backup reopen and ZIP reopen with exact file paths and contents.`
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/mindiX/format-browser-test.cjs` printed `PASS mindiX JSON: import → native topic, note and owner edits → JSON backup → reopen preserves hierarchy, relationships and full task details.`
+- `NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/formiX/browser-test.cjs` printed `PASS formiX: desktop launch, 12 local math templates, editing/undo/reorder, invalid TeX handling, standalone SVG/LaTeX/JSON exports and imports, reviewed Project ZIP, virtual-disk exchange, reviewed AI edits/undo, schema, persistence, recovery and mobile layout; no external renderer requests.` This test additionally reopened the generated LaTeX notebook and asserted the formula sources and reopened formiX SVG metadata.
+- `BASE_URL=http://127.0.0.1:8032 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/colabriX/browser-test.cjs` printed `PASS colabriX local editing, exports, project ZIP, AI review and draft persistence without Google integration.` The check now asserts all five export types and performs native JSON import → board edit → JSON export → reopen.
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/graphiX/format-browser-test.cjs` printed `PASS graphiX SVG/PNG: import → native fill edit → SVG export → reopen preserves supported shape/style; PNG is decoded at the exact artboard dimensions.`
+- `BASE_URL=http://127.0.0.1:8033 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/projectiX/format-browser-test.cjs` printed `PASS projectiX XML/JSON: native edit → export → reopen preserves task IDs, hierarchy, notes, resources and dependencies; XLSX/SVG/draw.io exports retain their documented schedule or diagram content.`
+- `python3 webapps/projectiX/format-validation.py /tmp/projectix-format` printed `PASS projectiX artifacts: independent XML/JSON, SVG, draw.io and XLSX semantics.`
+- `BASE_URL=http://127.0.0.1:8034 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/photiX/format-browser-test.cjs` printed `PASS photiX PNG/JPEG/WebP: import → native fill → same-format export → reimport preserves dimensions and decoded output; JSON preserves source pixels and recipe through import → edit → export → reopen.`
+- `node --check` passed for both new format browser checks; `python3 -m py_compile webapps/projectiX/format-validation.py` and `git diff --check` exited 0.
+- `python3 qualification/app-formats/source_digest.py /tmp/app-format-source-report.json` recorded commit `de09e003479f047d3fbb32059a8b7aced45bfc1b` and SHA-256 `8474fbc20ac98f1bad9309287898310d7a3eebb79caf90949f04ee0c0781a798` over 649 Git-visible `server/`, `shared-suite/`, `webapps/` and `qualification/app-formats/` paths, including two deleted markers and excluding ignored dependencies/build outputs.
+- `node --check` passed for all three browser qualification scripts; `git diff --check` exited 0.
+
+The verified per-format and remaining open items are recorded in
+[APP-FORMAT-MATRIX.md](APP-FORMAT-MATRIX.md). The CNCF YAML limit checks assert
+loss of architecture notes, OSS flag, non-CNCF maturity, item IDs, category
+color, subtitle and layout settings. PNG is a decoded flattened poster, not an
+in-app import format.
+
+## mergiX format follow-up — 2026-12-09
+
+Extended the production browser flow with a full native comparison JSON
+download/import round trip after a folder-based three-way merge. The restored
+comparison matched the exported project state exactly. Existing assertions in
+the same flow verified relative folder paths, UTF-8 text result bytes, binary
+bytes in selected ZIP output, deletion records, and draft/recovery behavior.
+Folder import does not claim to preserve empty directories, permissions,
+symlink identity or timestamps; three-way text merging remains line-based.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Playwright 1.65.1
+and Chrome for Testing 159.0.8154.6:
+
+- `NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/mergiX/browser-test.cjs` printed `PASS mergiX browser: folder-root pairing, text/binary comparison, hunk/manual merge, source preservation, draft round-trip, scoped semantic AI and reviewed merge/Undo/stale gates, explicit ZIP deletions, shared native workspace and mobile layout.`
+- `node --check` passed for the designiX, reportiX, shelliX and presentiX format browser checks and the mergiX browser test; `git diff --check` exited 0.
+- `python3 codingagentlib/scripts/check_docs_index.py` reported 528 SDK files indexed and 0 broken links.
+- `python3 qualification/app-formats/source_digest.py /tmp/app-format-source-report.json` recorded source commit `de09e003479f047d3fbb32059a8b7aced45bfc1b`, 653 scoped paths and SHA-256 `e279cc52d1c8a746ca5b97afbed64c68d2b32d1835b145a029bc54764393846a`.
+
+## vidiX media and project format follow-up — 2026-12-09
+
+Strengthened the vidiX browser checks to compare a full native JSON
+import/edit/export/reopen snapshot including embedded media, assert rendered PNG
+dimensions and a decoded pixel, and verify imported SVG/PNG media dimensions
+and script isolation. Existing checks independently decode the generated GIF,
+SVG and WebM, reimport GIF/WebM, verify GIF frame changes and video duration,
+and round-trip the project through local and virtual storage. MP4 remains
+conditional on browser MediaRecorder support and was not exercised here.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Playwright 1.65.1
+and Chrome for Testing 159.0.8154.6:
+
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/vidiX/browser-test.cjs` printed `PASS: timeline editing/history/persistence, real GIF/SVG/PNG/WebM export, media reimport, project local/virtual round trip, atomic rejection, AI review/apply/Undo and mobile layout.`
+- `node --check webapps/vidiX/browser-test.cjs` and `git diff --check` exited 0.
+- `python3 qualification/app-formats/source_digest.py /tmp/app-format-source-report.json` recorded source commit `de09e003479f047d3fbb32059a8b7aced45bfc1b`, 653 scoped paths and SHA-256 `9ce9b1f9ed432b76d3de9931b4d61927c17427769bffa92d2fdc5025d595025d`.
+
+## sketchiX diagram and artwork format qualification — 2026-12-09
+
+Added a UI-level format workflow for all seven main diagram formats. Each
+fixture was imported, changed through the native label editor, exported by the
+application and reopened with exact model equality. Both the freehand sketch
+and shape editors passed JSON/SVG round trips after a native name edit; PNG
+dimensions and decoded red-pixel output were checked. Existing independent
+interchange checks cover compressed draw.io, generic SVG/PlantUML, changed
+metadata fallback, and generated/independent PPTX/VSDX with native connectors.
+Generic format subsets and first-page/slide limits remain as documented.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Playwright 1.65.1,
+Chrome for Testing 159.0.8154.6, Python 3.14.4, `python-pptx==1.0.2` and
+`vsdx==0.6.1`:
+
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/sketchiX/format-browser-test.cjs` printed `PASS sketchiX draw.io/SVG/SysML v2/PlantUML/PPTX/VSDX/JSON and both artwork editors: native edits survive import/export/reopen; PNG output dimensions and decoded pixels match.`
+- `/tmp/presentix-format-venv/bin/python webapps/sketchiX/office-validation.py create` printed `Created independent PPTX and Visio-library fixtures in /tmp.`
+- `BASE_URL=http://127.0.0.1:8031 CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules node webapps/sketchiX/interchange-test.cjs` passed native editable round trips for draw.io, SVG, PlantUML, PPTX, VSDX and JSON; it also printed `PASS: native compressed draw.io, SVG transforms/safety, PlantUML subset/directive isolation, changed metadata and native PPTX/VSDX without metadata.`
+- `/tmp/presentix-format-venv/bin/python webapps/sketchiX/office-validation.py validate` printed `PASS: independent libraries read editable PPTX/VSDX shapes; native connectors and Visio endpoint relationships are present.`
+- `node --check` passed for both sketchiX browser checks; `git diff --check` exited 0.
+- `python3 qualification/app-formats/source_digest.py /tmp/app-format-source-report.json` recorded source commit `de09e003479f047d3fbb32059a8b7aced45bfc1b`, 654 scoped paths and SHA-256 `351600d361cf69f25566b3e0b612dc579c8790549cbc046d6dc32e74ecd4d8c0`.
+
+## designiX per-format qualification — 2026-12-09
+
+Added `webapps/designiX/format-browser-test.cjs` and updated the format matrix.
+The production editor passed native JSON and brand-kit import → native edit →
+export → reopen checks. The check inspected SVG page, shape and wrapped-text
+semantics; decoded PNG, JPEG and WebP dimensions and representative pixels;
+rendered both PDF pages to verify raster pixels and dimensions; and inspected
+the per-page SVG/PNG entries in the visual ZIP. This does not make the visual
+exports editable project formats.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Playwright 1.65.1 and
+Chrome for Testing 159.0.8154.6:
+
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/designiX/format-browser-test.cjs` printed `PASS designiX native JSON and brand-kit import/edit/export/reopen; SVG semantics; PNG/JPEG/WebP decoded pixels; two-page raster PDF; and per-page SVG/PNG ZIP contents.`
+- `node --check webapps/designiX/format-browser-test.cjs`, `git diff --check`, and `python3 codingagentlib/scripts/check_docs_index.py` passed; the docs index reported 528 SDK files and 0 broken links.
+- `python3 qualification/app-formats/source_digest.py /tmp/app-format-source-report.json` recorded source commit `de09e003479f047d3fbb32059a8b7aced45bfc1b`, 652 scoped paths and SHA-256 `76d31e4dbe072d2e83cc1c6af6f021ebb255c43eb89f87f3237521c5e1909d7d`.
+
+The updated `APP-FORMAT-MATRIX.md` retains the documented distinction between
+editable native JSON, a limited palette/font brand kit, and flattened visual
+exports. Other app formats still listed as open remain unqualified.
+
+## reportiX per-format qualification — 2026-12-09
+
+Added `webapps/reportiX/format-browser-test.cjs` and updated its format-matrix
+row. The production editor reopened a full research backup and a report JSON
+package with source snapshots and citations after native metadata edits. The
+check verified that HTML is self-contained and script-free, Markdown retains
+claims/table/chart values/source links, and browser-generated print/PDF retains
+searchable report text. Research and report content came from a fixed local
+fixture; no crawler or model provider was called.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Playwright 1.65.1 and
+Chrome for Testing 159.0.8154.6:
+
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/reportiX/format-browser-test.cjs` printed `PASS reportiX research backup JSON and report JSON import/edit/export/reopen; self-contained cited HTML; Markdown claims, table/chart values and sources; searchable browser PDF output.`
+- The run used `python3 server/server.py --bind 127.0.0.1 --port 8031` as its local static/relay host.
+- `node --check webapps/reportiX/format-browser-test.cjs` passed.
+
+## shelliX editable JSON format qualification — 2026-12-09
+
+Expanded `webapps/shelliX/format-browser-test.cjs` and qualified the remaining
+shelliX formats. The production interface now round-trips app-scoped command
+snippets after native edit and prompt workflows after native metadata edits;
+placeholder insertion remains an unsent goal draft. A deterministic mock
+session verified complete session-audit JSON, filtered-history JSON,
+offline-review HTML with embedded audit, command-inventory JSON/CSV with
+formula-injection protection, quality-baseline import/export and comparison
+JSON after a removed finding. The mock API log contains only health, session
+list and session read operations; no command or AI request was sent.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Playwright 1.65.1 and
+Chrome for Testing 159.0.8154.6:
+
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/shelliX/format-browser-test.cjs` printed `PASS shelliX command-snippet and prompt-workflow JSON import/edit/export/reopen; literal placeholders insert as an unsent draft and no command/session execution starts.`
+- The same run printed `PASS shelliX session-audit JSON, filtered-history JSON, offline-review HTML, command-inventory JSON/CSV, and quality-baseline import/export/comparison; no runtime command was executed.`
+- `node --check webapps/shelliX/format-browser-test.cjs`, `git diff --check` and `python3 codingagentlib/scripts/check_docs_index.py` passed; the SDK index reported 528 files and 0 broken links.
+- `python3 qualification/app-formats/source_digest.py /tmp/app-format-source-report.json` recorded source commit `de09e003479f047d3fbb32059a8b7aced45bfc1b`, 654 scoped paths and SHA-256 `7eb99b93c215d112bd326f29d9bff129f377750714c10d084c205a179d78018d`.
+
+## presentiX native JSON and PPTX qualification — 2026-12-09
+
+Added `webapps/presentiX/format-browser-test.cjs` for complete editable-deck
+JSON and corrected the format matrix to match the guide: presentiX imports
+raster/SVG images but does not advertise SVG or PNG slide exports. The existing
+production browser flow also passed its PPTX export/open/re-import checks and
+the independent PPTX fixture import. Exported OOXML was opened with
+`python-pptx==1.0.2`, checking text, notes and slide relationships. The
+matrix records the static appearance-import and SVG-to-PNG limits.
+
+Observed verification on Linux x86_64 with Node v22.22.1, Playwright 1.65.1,
+Chrome for Testing 159.0.8154.6 and Python 3.14.4:
+
+- `BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/presentiX/format-browser-test.cjs` printed `PASS presentiX native JSON full-deck import/edit/export/reopen preserves slide order, editable objects, text, dimensions and speaker notes.`
+- Created `/tmp/presentix-format-venv` and installed `python-pptx==1.0.2` there for the documented independent reader.
+- `PATH=/tmp/presentix-format-venv/bin:$PATH BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/presentiX/browser-test.cjs` printed the independent `python-pptx` validation and `PASS: slide editing, drag, history, images, ordering, presentation, persistence, independent PPTX import/export validation, notes, atomic invalid import and reviewed AI edits/Undo.`
+- `node --check webapps/presentiX/format-browser-test.cjs` passed.
+
+# Coding Agent SDK gap closure and Agent Multiplexer — 2026-12-08
+
+Implemented portable Wisper archives, phase-scoped guardrails, RAG and generic
+tracker integrations, and the VS Code Agent Multiplexer. Removed the retired
+trackiX evidence export/watch path. The current SDK and Multiplexer
+implementation is covered by the observed checks below. The tested independent
+protocol paths are recorded above. Remaining release qualifications for live
+providers, app-format rows still open in `APP-FORMAT-MATRIX.md`, other operating
+systems/editors, host-failure cleanup and remote CI provenance remain open.
+
+Observed verification:
+
+- `npm test --prefix codingagentlib/vscode` passed 443 tests, with 1 skipped.
+- `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 65 tests; the production-markup Chromium Multiplexer fixture printed `PASS`.
+- The exact VSIX at `/tmp/rabbithole-codex-final.vsix` (6,294,813 bytes; SHA-256 `123d20308e5329e0538d653ca1f66f416d2ffe54f53f5a12cad6d0858085e101`) passed 15 installed-host checks on Linux x64 / VS Code 1.148.0 using a deterministic provider. This does not score a live model provider.
+- The required Python SDK/server gate passed 51 tests; `python3 -m unittest server.tracker_mcp_bridge_test` passed 4.
+- Rust SDK core/beyond-ReAct passed 7 tests, Rust Wisper passed 3, and the Rust tracker MCP suite passed 9. JavaScript Wisper/tool-routing passed 2; the additional Python SDK/Wisper/core run passed 14.
+- The initial `node scripts/verify-suite.cjs` run completed 158 checks with 1 configmanager source-digest failure; the initial docs-index check also found a stale inventory count.
+- `git diff --check` exited 0.
+
+Follow-up verification: reviewed the existing tracker and RAG persistence owners,
+refreshed the configmanager source digests, and `node scripts/verify-configmanager.cjs`
+passed with 186 sources checked and 58 tests. The 25-provider profile tests now
+derive expectations from `server/relay_config.py` instead of assuming the former
+six-provider catalogue. The temporary source-digest fixture now creates its
+nested app path. The rerun of `node scripts/verify-suite.cjs` completed 158
+checks with 0 failures. `python3 codingagentlib/scripts/check_docs_index.py`
+reported 528 existing nonignored SDK files indexed, matching inventory count,
+and 0 broken relative links. `git diff --check` exited 0.
+
+The repository-required SDK integration documentation and configmanager
+maintenance skill files are absent from this checkout and the configured skill
+roots. Their workflow-specific instructions were unavailable; the README index
+checker, configmanager inventory review, and verification gates were applied
+directly.
+
+# VS Code Multiplexer scoped permissions — 2026-12-08
+
+Changed the permission controls to one target scope at a time: Global,
+Workspace, Selected task, or New task. The edit, command/tool, and run
+auto-approval controls now write to that target. Workspace and New task values
+support per-field inheritance; new-task defaults are persisted and applied to
+new drafts.
+
+Observed verification:
+
+- `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 60 tests (60 passed, 0 failed).
+- `CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node codingagentlib/vscode/test/multiplexer-browser.cjs` printed `PASS multiplexer production webview`.
+- `node --check codingagentlib/vscode/src/multiplexer-view.cjs && node --check codingagentlib/vscode/media/multiplexer.js && node --check codingagentlib/vscode/test/multiplexer-view.test.cjs && node --check codingagentlib/vscode/test/multiplexer-browser.cjs && git diff --check` passed.
+- `node scripts/verify-configmanager.cjs` exited 1 and requested inventory/bridge review for 18 changed source files, including `codingagentlib/vscode/src/multiplexer-view.cjs`. The inventory baseline was not refreshed.
+
+Installed VS Code behavior remains unqualified.
+
+# Wisper portable conversation schema — 2026-12-08
+
+Added the versioned `wisper-conversation/v1` archive contract and JSON Schema,
+with JavaScript, Python and Rust validators, legacy suite archive migration,
+SDK session projection, and shared chat import/export. Imports remain inert
+reference history; default suite-chat exports omit hidden provider requests and
+full app snapshots. Explicit SDK session projections retain native events, which
+may include workspace observations. Round-trip projection retains typed content
+blocks, message and attachment identities, interactions, and imported event
+metadata.
+
+Observed verification:
+
+- `node --check codingagentlib/javascript/wisper.js && node --check shared-ai/chat.js && node --check shared-agent/ui.js && node codingagentlib/javascript/wisper-test.cjs` passed; the Wisper test printed `PASS`.
+- `python3 -m unittest codingagentlib.test_sdk_packages codingagentlib.test_wisper codingagentlib.test_docs_index` passed 9 tests.
+- `cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml --test core --test beyond_react --test wisper` passed 10 Rust tests (6 core, 1 beyond-ReAct, 3 Wisper).
+- An isolated local relay plus `env NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome BASE_URL=http://127.0.0.1:8013 node shared-ai/conversation-browser-test.cjs` passed legacy/Wisper import, attachment and opaque-content round-trip, interaction retention, undo, and non-application checks.
+- `git diff --check` passed.
+- `node scripts/verify-suite.cjs` completed 160 checks with 13 failures. Failures included configuration-inventory drift, a timed-out multiplexer-view test, app-count assertions expecting 26 while the current suite has 22, and shared-suite action/catalogue checks. The Wisper-specific checks above passed.
+- The repository Python SDK/server gate completed 60 tests with 4 failures, all in `server.skill_catalog_test` (stale 26-app assertion and existing profile/history state expectations); the Wisper, SDK package and docs-index tests passed in the separate 9-test run.
+
+These gates report the current checkout; they do not qualify live providers or all app formats.
+
 # VS Code Agent Multiplexer Fleet, attention, and board — 2026-12-06
 
 Added independent Fleet and Attention needed tabs, removed the Fleet and board
@@ -30,20 +327,19 @@ Observed verification: `node --test test/multiplexer-view.test.cjs` passed
 passed the detailed template editing flow. `node --check media/multiplexer.js`
 and `git diff --check` passed.
 
-# Suite app retirement — 2026-12-05
+# Suite app retirement — 2026-12-08
 
-Removed rstiX from the active 25-app suite, desktop package, server routes,
-catalogues, prompt workflows, and current app and format inventories. Historical
-verification records below describe the suite when rstiX was still registered.
-No app or suite tests were run. `node scripts/verify-configmanager.cjs` stopped
-with “Review configmanager inventory/bridges for” changed persistence sources;
-no inventory baseline refresh was made.
+Removed trackiX and schematiX from the 22-app registry, desktop package,
+server project support, catalogues, prompt workflows, current app and format
+inventories, and local app assets. The active registry now contains 20 apps.
+The VS Code task tracker connector is documented as an optional Rust MCP source.
+No app or suite tests were run for this retirement. Observed checks on 2026-12-08: `cargo check --locked --manifest-path mcp-server/rust/Cargo.toml` finished successfully; `node --check` passed for the Multiplexer model, view, and webview; `python3 -m py_compile server/tracker_mcp_bridge.py server/server.py server/projects.py server/skill_catalog.py` exited 0; `git diff --check` exited 0; the registry probe printed `registered apps: 20` and `retired apps present: false`. No test suites were run and historical test totals were not recomputed.
 
 # Parallel singlepageapps integration — 2026-12-04
 
 Integrated the newer multiplexer/task-template and automatextiX workflow code,
-the trackiX requirements/evidence and local inbox, plus rstiX visual markup
-editing. Preserved JitApps muxiX board import/export in the merged multiplexer.
+plus rstiX visual markup editing. Preserved JitApps muxiX board import/export
+in the merged multiplexer.
 
 Observed verification: no test, browser or package commands were run for this
 integration in the JitApps checkout. `./configmanager.sh check-inventory` was
@@ -150,8 +446,6 @@ and dirty base workspaces are rejected.
 
 Observed verification: `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs codingagentlib/vscode/test/task-worktrees.test.cjs` passed 22 tests, including host confirmation, two-worktree hunk adoption, no commit creation, stale selection and dirty-base rejection. `CHROMIUM_PATH=/usr/bin/google-chrome node codingagentlib/vscode/test/multiplexer-browser.cjs` passed hunk selection and adoption messaging plus the existing task configuration, run, workspace picker and 390 px layout checks. `./configmanager.sh check-inventory` checked 185 sources; `node scripts/verify-configmanager.cjs` passed 58 tests. `node scripts/verify-suite.cjs` passed 176 checks with 0 failures. JavaScript syntax checks and `git diff --check` passed. This does not implement wmux's full durable PTY fleet, phone approvals, bot service, usage quota recovery, or browser automation parity.
 
-# trackiX native trace and checkpoint capture — 2026-12-02
-
 # rstiX visual structure editing — 2026-12-02
 
 Extended the source-backed WYSIWYG toolbar with structural insertion for
@@ -171,32 +465,6 @@ import, and 390 px horizontal-overflow checks. `node --check` passed for
 review found only the existing RST project/draft persistence path; no new
 storage owner, key, credential, or archive mapping was introduced. This is a
 bounded visual subset, not complete Markdown or reStructuredText fidelity.
-
-# trackiX executable acceptance checks — 2026-12-02
-
-Acceptance requirements may now include a literal executable plus JSON argv.
-Run check prompts explicitly, calls the existing local RabbitHole workflow
-command endpoint, and stores a bounded redacted result linked to the exact
-requirement and issue revisions observed before launch. The host must allowlist
-the executable; launch uses no shell. If the criterion or issue changes while
-the process runs, the receipt is retained as stale. Credentials in portable
-arguments are discouraged in the UI and documentation.
-
-Observed verification: `node trackiX/model-test.cjs` passed validation for
-command/argv bounds, requirement revision changes and stale issue inputs. The
-Chromium browser test passed the explicit Run check flow with a mocked endpoint,
-literal argv, secret redaction, and a requirement edit while execution was
-pending; Playwright was installed temporarily under `/tmp` and no repository
-dependency or lockfile was changed. A separate local-server integration check
-started RabbitHole on loopback with only `python3` allowlisted and executed a
-literal Python argv through `/api/workflow/command`, receiving exit 0 and a
-bounded receipt. Configmanager passed 58 tests and rechecked 184 sources after
-review of existing project localStorage/export ownership. This does not qualify
-CI integration, an actual production test suite, cancellation from the browser,
-or security isolation beyond the host executable allowlist and configured
-runtime. After the final model-compatibility adjustment,
-`node scripts/verify-suite.cjs` passed 175 checks with 0 failures; the final
-`git diff --check` also passed.
 
 # automatextiX searchable step palette — 2026-12-02
 
@@ -227,9 +495,9 @@ scanning every connection to find predecessor ranks. The layout is a pure
 engine operation, so the browser continues using the same workflow persistence
 format and Undo/Redo history.
 
-Observed verification: `node automatextiX/engine-test.cjs` passed, including a
+Observed verification: `node webapps/automatextiX/engine-test.cjs` passed, including a
 three-component disconnected graph and an overlap check on a 50-node connected
-workflow. `node automatextiX/performance-test.cjs` validated a 50-node/100-edge
+workflow. `node webapps/automatextiX/performance-test.cjs` validated a 50-node/100-edge
 DAG 1,000 times in 119.2 ms (0.119 ms per validation) on this run. The seven
 focused automatextiX contract, agent, AI, command, and workspace-file test
 commands passed. `node scripts/verify-suite.cjs` passed 175 checks with 0
@@ -309,36 +577,6 @@ workers and editor diagnostics scoped to worktrees remain unimplemented or
 unqualified. Live external model execution and end-user session reopen from a
 worktree still need qualification.
 
-An explicit VS Code Agent Multiplexer evidence export now reads linked native
-session records through the existing workspace worker and converts the latest
-50 events into content-free summaries. The export can include event indexes,
-assistant state/step/tool names, observation tool/call IDs and outcome status;
-it omits user prompt text, model plans/reasoning, file paths, command arguments,
-tool output and source contents. It creates a checkpoint with task status,
-total/captured/omitted event counts and verification statuses. Missing linked
-sessions are reported and omitted. The export fails instead of producing an
-unimportable file when it exceeds trackiX's 1 MB import or 1,000 record limits.
-A real native worker probe confirmed an event read and prompt omission. The
-worker is single-owner per workspace, so export uses the active worker and
-requires it to match the selected task workspace.
-
-Observed verification: focused VS Code multiplexer tests passed 15 tests with
-0 failures; `node trackiX/model-test.cjs` passed; `NODE_PATH=codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node trackiX/browser-test.cjs` passed trace/checkpoint import, duplicate handling, trail search and stale-check flows. Native worker probe against a disposable store passed with 1 content-free event. `node scripts/verify-configmanager.cjs` passed 58 tests and `./configmanager.sh check-inventory` covered 183 sources. `node scripts/verify-suite.cjs --report /tmp/verify-suite-trackix-native-traces-final2.json` passed 175 checks with 0 failures, including the output-limited-observation failure classification. The actual VS Code 1.147.0 Linux x64 host test passed and opened the Multiplexer view without starting a task; it did not automate evidence export. The export’s native-reader callback is mocked in the view test. Capture still requires explicit export and does not continuously discover sessions or Git activity.
-
-# trackiX Git evidence and trail search — 2026-12-02
-
-The VS Code multiplexer now includes an explicit, read-only Git snapshot in
-trackiX evidence exports for issue-linked tasks. It records HEAD, branch, up to
-100 redacted repository-relative changed paths, omitted path count, aggregate
-insertions/deletions and timestamp; it does not read source contents or add
-Git data to tasks without an issue key. A failed Git preflight omits the snapshot
-rather than creating misleading empty evidence. trackiX imports the snapshot
-as pending commit/diff evidence, deduplicates repeated imports and searches
-linked session, commit and file-path trails.
-
-Observed verification: focused multiplexer model/view tests passed 11 tests
-with 0 failures; `node trackiX/model-test.cjs` passed; `NODE_PATH=codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node trackiX/browser-test.cjs` passed the board, VS Code session/Git trail import, duplicate handling, trail search, linked-goal and stale-check flows. Configuration maintenance passed 58 tests and rechecked 183 sources. `node scripts/verify-suite.cjs --report /tmp/verify-suite-trackix-git-snapshots-final.json` passed 175 checks with 0 failures. The actual VS Code 1.147.0 Linux x64 host check passed and reported `multiplexer-view-open-no-launch` along with activation, commands, diagnostics, attachments, native verification and ZIP export; this used the development extension with a disposable profile. These checks cover an explicit export/import path, not automatic Git/session discovery or runtime trace capture; broader multiplexer production readiness remains open.
-
 # Agent task interchange — 2026-12-02
 
 The VS Code Agent Multiplexer now imports and exports version-1 muxiX task-board
@@ -378,17 +616,17 @@ container and continues searching. A mocked regression check passed that race,
 digest-pinned watchdog acceptance passed on retry. This qualifies the tested
 local image only; every image proposed for release still needs this check.
 
-# Agent multiplexer and trackiX trails — 2026-12-02
+# Agent multiplexer and workflow runtime — 2026-12-02
 
 Latest muxiX execution slice: task queues now run sequentially after explicit
 confirmation through the local durable Coding Agent runtime. The app resolves
 exact-name skills to pinned hashes, checks selected tools against live trusted
 permission metadata, validates named relay profiles and pins their identity, and
 saves the durable session ID, result, failure and interrupted recovery state in
-its existing local board. `node muxiX/model-test.cjs` and the muxiX Chromium test
+its existing local board. `node webapps/muxiX/model-test.cjs` and the muxiX Chromium test
 passed; the latter covers explicit launch, permission denial before launch,
 relay/skill pin mapping, saved result reload, recovery of an interrupted task
-and a narrow viewport. `automatextiX/agent-task-runtime-test.cjs` passed the
+and a narrow viewport. `webapps/automatextiX/agent-task-runtime-test.cjs` passed the
 shared adapter checks, including built-in persona availability alongside saved
 profiles. The disposable server-backed Agent browser test passed the muxiX app
 route, durable session completion and timeout cancellation with model responses
@@ -406,37 +644,23 @@ operations, and refuses to start downstream work after cancellation. Regression
 coverage verifies a timeout during an active delay, downstream suppression and
 invalid-budget rejection. The browser runner now uses the engine's exported
 default deadline, preventing the UI watchdog from stopping a valid workflow
-after two minutes while the engine permits five. `node automatextiX/engine-test.cjs`
+after two minutes while the engine permits five. `node webapps/automatextiX/engine-test.cjs`
 passed, including a default-deadline constant assertion. The browser run exposed
 a timing-sensitive selected-node assertion after keyboard navigation; waiting
 for the rendered selection state made the full flow test deterministic.
 `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules
-CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/browser-test.cjs` passed
+CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/browser-test.cjs` passed
 all flow interactions, import/export, recovery, keyboard navigation and 50-node/
 100-edge rendering in 32 ms with zero overlaps after Clean up. `node
-automatextiX/engine-test.cjs` passed. `node scripts/verify-configmanager.cjs`
+webapps/automatextiX/engine-test.cjs` passed. `node scripts/verify-configmanager.cjs`
 passed 58 tests and `./configmanager.sh refresh-inventory` checked 184 sources
 after the no-persistence-change review. `node scripts/verify-suite.cjs --report
 /tmp/verify-suite-flow-run-budget-final.json` passed 175 checks with 0 failures.
 `NODE_PATH=codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome
-node automatextiX/agent-task-integration-browser-test.cjs` passed the local
+node webapps/automatextiX/agent-task-integration-browser-test.cjs` passed the local
 runtime browser integration, including timeout cancellation of a durable Agent
 session. This does not qualify live model quality, all browser workflows,
-cross-platform packaging, or the larger multiplexer/trails scope.
-
-Latest trail-receipt slice: VS Code multiplexer task records now retain up to 50
-redacted native verification summaries and export them as linked check records;
-trackiX imports those statuses separately from pending session references.
-`node scripts/verify-suite.cjs --report /tmp/verify-suite-trail-checks.json`
-passed 175 checks with 0 failures. `node scripts/verify-configmanager.cjs` passed
-58 tests and `./configmanager.sh check-inventory` reported 183 covered sources.
-Focused multiplexer model/view tests and `node trackiX/model-test.cjs` passed.
-The trackiX Chromium test could not launch because `/usr/bin/chromium` is absent;
-the actual mixed-record browser import is not verified in this run.
-
-Partial progress against [AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md](AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md): the VS Code extension has a dedicated local task view using the built-in agent, and trackiX issues can store manually linked goals and evidence with stale-check detection. muxiX now launches sequential durable local Coding Agent sessions after task-level confirmation, but it does not share state with the VS Code board. External CLI adapters, automatic trace/Git ingestion, scheduled work, independent concurrent agents, and full release readiness remain unimplemented. Local Git worktree prepare/inspect/diff/merge/close controls are implemented in the VS Code board; seamless end-to-end task-run qualification remains open.
-
-- `node scripts/verify-suite.cjs --report /tmp/verify-suite-trail-bridge.json`: 175 checks, 0 failures (unit gate after cross-app session evidence import).
+cross-platform packaging, or the broader multiplexer scope.
 
 Observed verification:
 
@@ -444,17 +668,13 @@ Observed verification:
 - `node --test codingagentlib/vscode/test/multiplexer-model.test.cjs codingagentlib/vscode/test/multiplexer-view.test.cjs codingagentlib/vscode/test/extension.test.cjs`: 8 passed, 0 failed.
 - `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node codingagentlib/vscode/test/multiplexer-browser.cjs`: passed task configuration, explicit execution, multi-root selection and narrow layout.
 - `VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code VSCODE_CLI=/snap/bin/code npm run test:editor-host` from `codingagentlib/vscode/`: actual VS Code 1.147.0 Linux x64 host opened the Agent Multiplexer view without starting a task, then passed activation, editor diagnostics/attachments, deterministic native worker verification and ZIP export. This was the development extension with a disposable VS Code profile, not an installed VSIX release check.
-- `node trackiX/model-test.cjs`: passed evidence validation and stale-revision cases.
-- `node muxiX/model-test.cjs`: passed bounded task validation and lifecycle checks; `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node muxiX/browser-test.cjs`: passed task configuration, local persistence across reload, no-launch disclosure and narrow layout.
+- `node webapps/muxiX/model-test.cjs`: passed bounded task validation and lifecycle checks; `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/muxiX/browser-test.cjs`: passed task configuration, local persistence across reload, no-launch disclosure and narrow layout.
 - `node shared-suite/capabilities-test.cjs`: passed all 26 app capability inventories/actions, including muxiX queue-definition and disable-command transformations.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node trackiX/browser-test.cjs`: passed board, linked goal/evidence, and stale-check UI flow.
-- `node --test codingagentlib/vscode/test/multiplexer-model.test.cjs codingagentlib/vscode/test/multiplexer-view.test.cjs codingagentlib/vscode/test/extension.test.cjs`: 8 passed, 0 failed, including task issue-key persistence and explicit ID-only trail export. `node trackiX/model-test.cjs` and its Chromium test passed validation, malformed-ID rejection, bundle import, duplicate skipping, and stale-check handling.
-- After adding the trail export/import bridge, `VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code VSCODE_CLI=/snap/bin/code npm run test:editor-host` passed in VS Code 1.147.0 Linux x64 and reported `multiplexer-view-open-no-launch` alongside the existing native worker checks. This was the development extension with a disposable profile, not a packaged VSIX.
 
-These focused checks use a mocked model runtime for the extension task flow and manual metadata for trackiX; no independent CLI, isolated worktree, automatic Git/session discovery, or provider quality was verified.
+These focused checks use a mocked model runtime for the extension task flow; they do not qualify independent CLI, isolated worktree, automatic Git/session discovery, or live external tracker provider quality.
 
 
-# Agent multiplexer, rstiX WYSIWYG and trackiX trails — 2026-12-02
+# Agent multiplexer and rstiX WYSIWYG — 2026-12-02
 
 ## muxiX persisted scheduling parity — 2026-12-02
 
@@ -470,8 +690,8 @@ browser archive bridge.
 
 Observed verification:
 
-- `node muxiX/model-test.cjs`: passed bounded task validation, schedule time limits, explicit schedule state, cancellation, and safe import conversion.
-- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=codingagentlib/vscode/node_modules node muxiX/browser-test.cjs`: passed explicit schedule consent, no immediate run, persisted reload, due-task execution through the mocked local runtime, denied tool permissions, interrupted-run recovery, and narrow layout.
+- `node webapps/muxiX/model-test.cjs`: passed bounded task validation, schedule time limits, explicit schedule state, cancellation, and safe import conversion.
+- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=codingagentlib/vscode/node_modules node webapps/muxiX/browser-test.cjs`: passed explicit schedule consent, no immediate run, persisted reload, due-task execution through the mocked local runtime, denied tool permissions, interrupted-run recovery, and narrow layout.
 - `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=codingagentlib/vscode/node_modules node scripts/verify-configmanager-browser.cjs`: actual isolated Chrome/CLI archive roundtrip passed with the scheduled task fields restored from localStorage.
 - `node scripts/verify-configmanager.cjs`: 58 tests passed; configuration inventory checked 183 sources.
 - `node scripts/verify-suite.cjs`: 175 checks, 0 failures after muxiX scheduling changes.
@@ -503,7 +723,7 @@ This verifies the extension-host scheduler and Chromium webview in the current
 Linux development environment. It does not qualify execution while VS Code is
 fully closed, a packaged VSIX, cross-platform hosts, or live model providers.
 
-Current status against [AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md](AGENT-MULTIPLEXER-EDITOR-TRAILS-SPEC.md): automatextiX has a bounded graphical workflow canvas with configured AI/Agent tasks; the VS Code extension has a dedicated task multiplexer and native worktree execution; muxiX queues durable local Coding Agent tasks; rstiX edits supported RST/Markdown blocks visually; trackiX imports linked session/Git evidence. These tracks still need broader provider, release-package, cross-platform, and user-facing reopen qualification.
+Current status against [AGENT-MULTIPLEXER-TRACKER-SYNC-SPEC.md](AGENT-MULTIPLEXER-TRACKER-SYNC-SPEC.md): automatextiX has a bounded graphical workflow canvas with configured AI/Agent tasks; the VS Code extension has a dedicated task multiplexer and native worktree execution; muxiX queues durable local Coding Agent tasks; rstiX edits supported RST/Markdown blocks visually; external task-source synchronization remains a separate optional Multiplexer feature. These tracks still need broader provider, release-package, cross-platform, and user-facing reopen qualification.
 
 Observed verification:
 
@@ -512,10 +732,10 @@ Observed verification:
 - After preserving the original line-ending style when rewriting a visual block, `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node rstiX/document-editor-browser-test.cjs` passed CRLF paragraph editing adjacent to unchanged custom directives, unknown roles, literal blocks and reference definitions, plus existing Markdown/RST editing and viewport checks.
 - After adding accessible multiline textbox roles to visual headings, paragraphs, code blocks, list items and table cells, `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node rstiX/document-editor-browser-test.cjs` passed role-based editing for RST/Markdown headings, paragraphs and list items, preserved source-only directive bytes and passed the narrow viewport check. `node rstiX/model-test.cjs` passed.
 - `node --check rstiX/app.js`, `node --check rstiX/document-editor.js`, `node --check rstiX/model.js`, and `node --check rstiX/document-editor-browser-test.cjs`: passed.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/browser-test.cjs`: passed canvas pointer/keyboard editing, grouping, configured subgraph duplication, undo/persistence, workflow execution, import/export, recovery, keyboard-only node/edge editing, 50-node/100-edge rendering in 25 ms, and zero overlaps after Clean up.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/task-configuration-browser-test.cjs` and `... node automatextiX/agent-task-integration-browser-test.cjs`: passed task/persona/model/skill/tool configuration and persistence; the local Agent runtime completed a workspace read, rejected remote cleartext HTTP before session creation, and canceled a timed-out durable session. Only model responses were mocked.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/ai-rounds-browser-test.cjs`, `... node automatextiX/call-steps-browser-test.cjs`, and `... node automatextiX/workspace-files-browser-test.cjs`: passed multi-round AI history, connected command/web execution and consent, and virtual-disk read → AI → write with stale-revision protection and cancellation.
-- `node automatextiX/performance-test.cjs`: passed 1,000 validations of a 50-node/100-edge DAG in 165.8 ms total (0.166 ms per validation).
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/browser-test.cjs`: passed canvas pointer/keyboard editing, grouping, configured subgraph duplication, undo/persistence, workflow execution, import/export, recovery, keyboard-only node/edge editing, 50-node/100-edge rendering in 25 ms, and zero overlaps after Clean up.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/task-configuration-browser-test.cjs` and `... node webapps/automatextiX/agent-task-integration-browser-test.cjs`: passed task/persona/model/skill/tool configuration and persistence; the local Agent runtime completed a workspace read, rejected remote cleartext HTTP before session creation, and canceled a timed-out durable session. Only model responses were mocked.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/ai-rounds-browser-test.cjs`, `... node webapps/automatextiX/call-steps-browser-test.cjs`, and `... node webapps/automatextiX/workspace-files-browser-test.cjs`: passed multi-round AI history, connected command/web execution and consent, and virtual-disk read → AI → write with stale-revision protection and cancellation.
+- `node webapps/automatextiX/performance-test.cjs`: passed 1,000 validations of a 50-node/100-edge DAG in 165.8 ms total (0.166 ms per validation).
 - `node scripts/verify-suite.cjs --report /tmp/verify-suite-agent-flow.json`: 171 checks, 0 failures.
 - Current repository gates: `node scripts/verify-suite.cjs` passed 175 checks; Python SDK/server gate passed 51 tests; Rust SDK gate passed 7 tests; `node scripts/verify-configmanager.cjs` passed 58 tests; `python3 codingagentlib/scripts/check_docs_index.py` reports 447 indexed source files and 0 broken relative links; `git diff --check` passed.
 - The first `rstiX/browser-test.cjs` attempt against the already-running port-8000 server timed out because that instance did not complete project-memory save. Re-running the full browser test against a disposable local server/workspace passed source-backed graph edits, undo/redo, drag layout, graph/ontology export and import, scoped memory save/load, search, suite UX and mobile layout. The visual-editor test exposed that labelled `contenteditable` elements were not accessible by textbox role; the editor now declares explicit multiline textbox roles and role-based browser checks pass.
@@ -531,7 +751,7 @@ The WYSIWYG implementation reuses markiX's bounded source-preserving parser and 
 Observed verification:
 
 - `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome PYTHONPATH=/tmp/singlepageapps-browser-venv/lib/python3.12/site-packages node scripts/verify-suite.cjs --browser --base-url http://127.0.0.1:8000 --report /tmp/verify-suite-browser-20261202-after-agent-fixtures.json`: 322 checks, 26 failures. The six automatextiX browser checks all passed. `python-pptx` 1.0.2 was available through the isolated `PYTHONPATH`.
-- Remaining failures were in `rstiX/browser-test.cjs`, shared-ai native starter/notebook/quality-baseline/output-review/prompt-library/multimodal/input-ste/button-controls/paging/conversation/results tests, shared-suite editing-workflows, and shared-agent history/command-review/inspect/independent-review/paging-recovery/workflows/ux/checks/skills/browser tests, plus `codeiX/browser-test.cjs`, `reportiX/browser-test.cjs`, and `photiX/generative-browser-test.cjs`. This suite run does not qualify all 25 app routes or suite-wide Coding Agent browser workflows.
+- Remaining failures were in `rstiX/browser-test.cjs`, shared-ai native starter/notebook/quality-baseline/output-review/prompt-library/multimodal/input-ste/button-controls/paging/conversation/results tests, shared-suite editing-workflows, and shared-agent history/command-review/inspect/independent-review/paging-recovery/workflows/ux/checks/skills/browser tests, plus `webapps/codeiX/browser-test.cjs`, `webapps/reportiX/browser-test.cjs`, and `webapps/photiX/generative-browser-test.cjs`. This suite run does not qualify all 25 app routes or suite-wide Coding Agent browser workflows.
 - The current exact failure output is retained in `/tmp/verify-suite-browser-20261202-after-agent-fixtures.json`. Earlier focused reruns of `shared-agent/acceptance-browser-test.cjs`, `shared-agent/resume-browser-test.cjs`, and `shared-agent/react-browser-test.cjs` passed after aligning fixtures with fresh-follow-up verification, bounded transport retries and deduplicated completion feedback.
 
 ## 2026-12-02 post-gate shared-agent fixes
@@ -574,8 +794,8 @@ inspector offered “Planner (Read-Only)” but the runtime rejected it as unsav
 
 Observed verification:
 
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/agent-task-integration-browser-test.cjs`: real local runtime, workspace read and durable completion passed; remote cleartext HTTP rejection and timeout cancellation passed. Model responses were the only mocked part.
-- `node automatextiX/agent-task-runtime-test.cjs`: passed built-in Planner persona context plus stale custom profile, pinned skill/model and tool permission cases.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/agent-task-integration-browser-test.cjs`: real local runtime, workspace read and durable completion passed; remote cleartext HTTP rejection and timeout cancellation passed. Model responses were the only mocked part.
+- `node webapps/automatextiX/agent-task-runtime-test.cjs`: passed built-in Planner persona context plus stale custom profile, pinned skill/model and tool permission cases.
 - Browser runs of `task-configuration-browser-test.cjs`, `ai-rounds-browser-test.cjs`, `call-steps-browser-test.cjs`, and `workspace-files-browser-test.cjs` all passed.
 - `node scripts/verify-suite.cjs`: 171 checks, 0 failures after the shared profile catalog change.
 
@@ -589,9 +809,9 @@ undoable edit.
 
 Observed verification:
 
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/browser-test.cjs`: passed copied configuration/internal-edge assertions, undo, trigger rejection and 50-step-limit rejection without changing the graph. The 50-node/100-edge canvas rendered in 29 ms and Clean up produced 0 overlaps.
-- `node automatextiX/task-configuration-test.cjs`, `node automatextiX/agent-task-test.cjs`, and `node automatextiX/agent-task-runtime-test.cjs`: each passed, covering pinned task configuration, durable sessions and runtime permission checks.
-- `node automatextiX/performance-test.cjs`: a 50-node/100-edge DAG validated 1,000 times in 129.0 ms (0.129 ms per validation).
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/browser-test.cjs`: passed copied configuration/internal-edge assertions, undo, trigger rejection and 50-step-limit rejection without changing the graph. The 50-node/100-edge canvas rendered in 29 ms and Clean up produced 0 overlaps.
+- `node webapps/automatextiX/task-configuration-test.cjs`, `node webapps/automatextiX/agent-task-test.cjs`, and `node webapps/automatextiX/agent-task-runtime-test.cjs`: each passed, covering pinned task configuration, durable sessions and runtime permission checks.
+- `node webapps/automatextiX/performance-test.cjs`: a 50-node/100-edge DAG validated 1,000 times in 129.0 ms (0.129 ms per validation).
 - `python3 codingagentlib/scripts/check_docs_index.py`: 435 files indexed, 0 broken links; `git diff --check` passed.
 - `node scripts/verify-suite.cjs`: 171 checks, 0 failures after the inventory review and refresh.
 - `python3 -m unittest codingagentlib.test_core codingagentlib.test_beyond_react codingagentlib.test_react codingagentlib.test_memory_architectures codingagentlib.test_memory_manager codingagentlib.test_pyenv_harness codingagentlib.test_providers server.agent_skills_test server.skill_catalog_test desktop-tauri/scripts/test_prepare.py`: 51 tests, OK.
@@ -604,13 +824,13 @@ The canvas now supports Shift-click and Shift+Enter multi-selection, group
 movement with pointer drag or arrow keys, Select all/Clear selection, and
 Align left/Align top. Each group move or alignment is one Undo/Redo edit;
 Shift+Arrow keyboard movement uses one canvas unit. The canvas hint and
-`automatextiX/README.md` document the interactions.
+`webapps/automatextiX/README.md` document the interactions.
 
 Observed verification:
 
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/browser-test.cjs`: passed modifier and keyboard selection, group drag and arrow movement, both alignments, shared undo, plus existing flow execution/edit/import/export/recovery cases. A 50-node/100-edge canvas import/render took 25 ms; Clean up had 0 node overlaps.
-- `node automatextiX/performance-test.cjs`: validated a 50-node/100-edge DAG 1,000 times in 118.7 ms (0.119 ms per validation).
-- `node --check automatextiX/app.js`, `node --check automatextiX/browser-test.cjs`, `python3 codingagentlib/scripts/check_docs_index.py` (435 files, 0 broken links), and `git diff --check` passed.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/browser-test.cjs`: passed modifier and keyboard selection, group drag and arrow movement, both alignments, shared undo, plus existing flow execution/edit/import/export/recovery cases. A 50-node/100-edge canvas import/render took 25 ms; Clean up had 0 node overlaps.
+- `node webapps/automatextiX/performance-test.cjs`: validated a 50-node/100-edge DAG 1,000 times in 118.7 ms (0.119 ms per validation).
+- `node --check webapps/automatextiX/app.js`, `node --check webapps/automatextiX/browser-test.cjs`, `python3 codingagentlib/scripts/check_docs_index.py` (435 files, 0 broken links), and `git diff --check` passed.
 
 
 ## 2026-12-02 app format qualification inventory
@@ -710,7 +930,7 @@ tools was added and verified locally below.
 Observed verification:
 
 - `python3 -m unittest server.workflow_commands_test codingagentlib.test_feature_gaps codingagentlib.test_production_features server.integration_test`: 22 tests, OK.
-- `node automatextiX/contract-test.cjs` and `node automatextiX/engine-test.cjs`: passed schema synchronization, defaults, legacy workflows and engine behavior.
+- `node webapps/automatextiX/contract-test.cjs` and `node webapps/automatextiX/engine-test.cjs`: passed schema synchronization, defaults, legacy workflows and engine behavior.
 - `python3 scripts/verify-agent-sandbox.py --image tlal-extension-sandbox@sha256:8dc5129dd71f20392ead4cb2d477471071d66239a00e923a577aefaaa4a28d1f`: five cases passed on the local Linux Docker daemon (isolation, output limit, timeout, cancellation and cleanup).
 - A disposable local server configured with `--workflow-docker-image` returned the pinned sandbox in `/api/workflow/health`; a real `/api/workflow/command` call preserved stdin and ran non-root with only loopback visible.
 - A Chromium probe passed execution-mode selection/persistence, image disclosure in the confirmation, the sandbox request flag and result receipt.
@@ -753,8 +973,8 @@ Observed verification:
 - `python3 scripts/verify-agent-sandbox.py --image tlal-extension-sandbox@sha256:8dc5129dd71f20392ead4cb2d477471071d66239a00e923a577aefaaa4a28d1f`: six cases passed on the local Linux Docker daemon, including killing the Docker client and observing the task container self-remove after its four-second watchdog deadline.
 - A live relay-route smoke passed automatextiX workflow command execution, Agent one-shot command execution and managed-script execution with watchdog wrapping.
 - A disposable server instance started with the pinned image and `--agent-command-isolation docker`, passed the startup `python3` watchdog probe, bound to an ephemeral loopback port and shut down cleanly.
-- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules node automatextiX/browser-test.cjs`: passed graph editing, keyboard/Tab navigation, malformed-storage and quota recovery, responsive layout and run receipts; 50 nodes/100 edges rendered in 33 ms and Clean up produced zero overlaps.
-- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules node automatextiX/task-configuration-browser-test.cjs`: passed agent/model/skill/tool selection, read-only defaults, persistence, duplicate-run preflight locking and mobile canvas.
+- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules node webapps/automatextiX/browser-test.cjs`: passed graph editing, keyboard/Tab navigation, malformed-storage and quota recovery, responsive layout and run receipts; 50 nodes/100 edges rendered in 33 ms and Clean up produced zero overlaps.
+- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules node webapps/automatextiX/task-configuration-browser-test.cjs`: passed agent/model/skill/tool selection, read-only defaults, persistence, duplicate-run preflight locking and mobile canvas.
 - `python3 -m unittest server.workflow_commands_test codingagentlib.test_feature_gaps codingagentlib.test_production_features server.integration_test server.agent_runtime_test`: 44 tests, OK.
 - The documented Python SDK/server gate passed 51 tests; `node scripts/verify-configmanager.cjs` passed 58 tests; `node scripts/verify-suite.cjs` reported 171 checks, 0 failures.
 - ConfigManager refresh/check covered 179 sources; the final inventory check and `git diff --check` passed.
@@ -775,9 +995,9 @@ Agent task runs now resolve the selected `suite-agent-profiles-v1` persona from 
 
 Observed verification:
 
-- `node automatextiX/agent-task-runtime-test.cjs`: passed shared Agent loop execution, tool and permission enforcement, model/skill pins, stale-profile rejection before session creation, and HTTPS relay policy.
-- `node automatextiX/agent-task-test.cjs`, `node automatextiX/task-configuration-test.cjs`, and `node automatextiX/contract-test.cjs`: passed.
-- `node automatextiX/performance-test.cjs`: 50-node/100-edge DAG validated 1,000 times in 121.9 ms (0.122 ms per validation).
+- `node webapps/automatextiX/agent-task-runtime-test.cjs`: passed shared Agent loop execution, tool and permission enforcement, model/skill pins, stale-profile rejection before session creation, and HTTPS relay policy.
+- `node webapps/automatextiX/agent-task-test.cjs`, `node webapps/automatextiX/task-configuration-test.cjs`, and `node webapps/automatextiX/contract-test.cjs`: passed.
+- `node webapps/automatextiX/performance-test.cjs`: 50-node/100-edge DAG validated 1,000 times in 121.9 ms (0.122 ms per validation).
 - `./configmanager.sh check-inventory`, `./configmanager.sh refresh-inventory`, and `node scripts/verify-configmanager.cjs`: each checked 179 configuration sources; verification passed 58 tests. Reviewed the existing browser-origin archive bridge, which captures/restores all localStorage keys; no new archive bridge or secret namespace was needed.
 - `node scripts/verify-suite.cjs`: 171 checks, 0 failures after inventory review and refresh.
 
@@ -793,7 +1013,7 @@ Observed verification:
 - `node scripts/verify-suite.cjs`: 171 checks, 0 failures after the final panel selector/feedback fixes.
 - `./configmanager.sh check-inventory`: 179 sources checked. The host command/UI change adds no configuration persistence, credentials, settings, or schema.
 - `CHROMIUM_PATH=/usr/bin/google-chrome node codingagentlib/vscode/test/conflict-browser.cjs`: passed the inert conflict path, draft preservation, locked saved-session permissions, output routing/navigation, invalid-cursor feedback, and inert log rendering. This does not qualify the full VS Code desktop or browser suite.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/browser-test.cjs`: passed graph editing, branches, run/stop, import/export, keyboard node/edge editing, responsive layout, storage recovery, and bounded receipts; 50 nodes/100 edges rendered in 32 ms with zero overlaps after layout.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/browser-test.cjs`: passed graph editing, branches, run/stop, import/export, keyboard node/edge editing, responsive layout, storage recovery, and bounded receipts; 50 nodes/100 edges rendered in 32 ms with zero overlaps after layout.
 - `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules NOTEBOOK_ROUTE=textiX node shared-suite/notebook-browser-test.cjs`: passed after fixing textiX's mobile ribbon overflow; the 390 px viewport no longer grows to 427 px. The run also passed notebook persistence, virtual-disk import/export, and concurrent-change recovery.
 - Full registered browser gate `node scripts/verify-suite.cjs --browser --base-url http://127.0.0.1:8000` with `CHROMIUM_PATH=/usr/bin/google-chrome` and the configured Playwright `NODE_PATH`: 322 checks, 32 failures. All six automatextiX browser checks passed. Remaining failures include stale suite/Coding Agent selectors and expected counts, old protocol expectations, unrelated per-app wait timeouts, and three PPTX checks blocked by missing `python-pptx` in the active Python environment. Report: `/tmp/verify-suite-browser-20261202-rerun.json`.
 
@@ -826,41 +1046,41 @@ Observed verification:
 
 - The Chromium canvas regression also simulated malformed saved JSON and quota failures: raw recovery data exported byte-for-byte, the original storage slot stayed intact when its backup write succeeded, the UI reported `Not saved locally` when the main write failed, and after explicit raw export it allowed saving a repaired workflow when a duplicate could not be stored.
 
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node automatextiX/browser-test.cjs`: passed pointer and keyboard-only node/edge editing, Tab-order navigation, focus restoration during connection creation, hostile-import XSS check, malformed-storage recovery, storage quota reporting, responsive canvas and max-size graph rendering. A 50-node/100-edge workflow imported and rendered in 26 ms in this Chromium run; Clean up arranged all 50 nodes with zero overlaps. The branched receipt-overflow fixture failed at 2 MB and rendered the bounded failed receipt without browser errors.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node webapps/automatextiX/browser-test.cjs`: passed pointer and keyboard-only node/edge editing, Tab-order navigation, focus restoration during connection creation, hostile-import XSS check, malformed-storage recovery, storage quota reporting, responsive canvas and max-size graph rendering. A 50-node/100-edge workflow imported and rendered in 26 ms in this Chromium run; Clean up arranged all 50 nodes with zero overlaps. The branched receipt-overflow fixture failed at 2 MB and rendered the bounded failed receipt without browser errors.
 
-- `node automatextiX/contract-test.cjs`: passed runtime/download schema synchronization, all 14 node default configurations, config bound/enum declarations, legacy AI compatibility, and the importable workflow examples.
+- `node webapps/automatextiX/contract-test.cjs`: passed runtime/download schema synchronization, all 14 node default configurations, config bound/enum declarations, legacy AI compatibility, and the importable workflow examples.
 - `./configmanager.sh check-inventory`: checked 188 configuration source signatures. `node scripts/verify-configmanager.cjs`: 58 tests passed.
 - `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node scripts/verify-configmanager-browser.cjs`: passed actual isolated Chrome and CLI archive roundtrip, including the `automatextix-workflow-recovery` localStorage key.
 - Required Python gate: 51 tests, OK. Required Rust gate (`cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml --test core --test beyond_react`): 7 tests passed.
 - `node scripts/verify-suite.cjs`: 171 checks, 0 failures.
 - Python `jsonschema` 4.26.0 Draft 2020-12 validation: all 14 node default configs and representative invalid HTTP method, condition operator, Agent/AI bounds, file encoding, command timeout and unsafe result-key cases agreed with `Automatextix.validate`. This external probe is not part of the JavaScript gate.
 
-- `node automatextiX/contract-test.cjs`: passed exact runtime/download schema synchronization, validation of all importable workflow examples, and workspace-input JSON as valid trigger data.
+- `node webapps/automatextiX/contract-test.cjs`: passed exact runtime/download schema synchronization, validation of all importable workflow examples, and workspace-input JSON as valid trigger data.
 
 - `node scripts/verify-suite.cjs`: 171 checks, 0 failures, including automatextiX schema/example contract, task, engine, fanout, performance and config-manager inventory coverage.
 - Required Python gate (`python3 -m unittest codingagentlib.test_core codingagentlib.test_beyond_react codingagentlib.test_react codingagentlib.test_memory_architectures codingagentlib.test_memory_manager codingagentlib.test_pyenv_harness codingagentlib.test_providers server.agent_skills_test server.skill_catalog_test desktop-tauri/scripts/test_prepare.py`): 51 tests, OK.
 - Required Rust gate (`cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml --test core --test beyond_react`): 7 tests passed.
 
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/call-steps-browser-test.cjs`: passed the network disclosure/consent denial path (zero AI and Web calls), accepted AI → command → Web execution, command consent, Stop and origin/allowlist checks. The consent preview shows service origins while redacting the endpoint path and query token.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node automatextiX/task-configuration-browser-test.cjs`, ``NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node automatextiX/ai-rounds-browser-test.cjs`, and `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/workspace-files-browser-test.cjs`: passed with the network consent prompt accepted; covered pinned configuration, AI rounds and real virtual-disk → AI → write flow.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/call-steps-browser-test.cjs`: passed the network disclosure/consent denial path (zero AI and Web calls), accepted AI → command → Web execution, command consent, Stop and origin/allowlist checks. The consent preview shows service origins while redacting the endpoint path and query token.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node webapps/automatextiX/task-configuration-browser-test.cjs`, ``NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node webapps/automatextiX/ai-rounds-browser-test.cjs`, and `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/workspace-files-browser-test.cjs`: passed with the network consent prompt accepted; covered pinned configuration, AI rounds and real virtual-disk → AI → write flow.
 
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node automatextiX/browser-test.cjs`: passed in Chromium after importing hostile workflow/node names and log data; markup remained text, no injected SVG/HTML elements appeared, and the payload did not execute.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node webapps/automatextiX/browser-test.cjs`: passed in Chromium after importing hostile workflow/node names and log data; markup remained text, no injected SVG/HTML elements appeared, and the payload did not execute.
 
-- `node automatextiX/agent-task-test.cjs`: passed graph wiring, configuration bounds, saved-session receipt propagation and downstream gating; invalid later-item prompts and over-budget Agent batches both reject before any session start.
-- `node automatextiX/agent-task-runtime-test.cjs`: passed shared loop execution with mocked local runtime, tool allowlist, permission defaults, pinned skill revision and model profile; denied database/workflow/skill writes and process controls without their corresponding switches; stale skill hashes fail before session creation.
+- `node webapps/automatextiX/agent-task-test.cjs`: passed graph wiring, configuration bounds, saved-session receipt propagation and downstream gating; invalid later-item prompts and over-budget Agent batches both reject before any session start.
+- `node webapps/automatextiX/agent-task-runtime-test.cjs`: passed shared loop execution with mocked local runtime, tool allowlist, permission defaults, pinned skill revision and model profile; denied database/workflow/skill writes and process controls without their corresponding switches; stale skill hashes fail before session creation.
 - `python3 -m unittest server.agent_runtime_test.AgentRuntimeTests.test_health_publishes_fail_closed_tool_permission_metadata`: 1 test, OK; verifies every advertised agent tool has a categorized permission contract and new uncategorized tools default to both restrictions.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/agent-task-integration-browser-test.cjs`: passed against a disposable real Python suite server and real agent runtime, including actual workspace `read_file`, durable event history and completion; only `/api/chat` was mocked.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/agent-task-integration-browser-test.cjs`: passed against a disposable real Python suite server and real agent runtime, including actual workspace `read_file`, durable event history and completion; only `/api/chat` was mocked.
 - `python3 -m unittest codingagentlib.test_core codingagentlib.test_beyond_react codingagentlib.test_react codingagentlib.test_memory_architectures codingagentlib.test_memory_manager codingagentlib.test_pyenv_harness codingagentlib.test_providers server.agent_skills_test server.skill_catalog_test server.skill_integration_test server.agent_runtime_test server.integration_test desktop-tauri/scripts/test_prepare.py`: 74 tests, OK.
-- `BASE_URL=http://127.0.0.1:45083 NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/task-configuration-browser-test.cjs`: passed with a disposable static server and mocked relay/catalog/runtime health; covered tool selector, read-only defaults, persona/model/skill settings, persistence and mobile canvas.
-- Re-run of `BASE_URL=http://127.0.0.1:45083 NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/task-configuration-browser-test.cjs`: passed and additionally verified duplicate Run clicks trigger one delayed health preflight and that workflow-level controls are disabled while setup is pending.
+- `BASE_URL=http://127.0.0.1:45083 NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/task-configuration-browser-test.cjs`: passed with a disposable static server and mocked relay/catalog/runtime health; covered tool selector, read-only defaults, persona/model/skill settings, persistence and mobile canvas.
+- Re-run of `BASE_URL=http://127.0.0.1:45083 NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/task-configuration-browser-test.cjs`: passed and additionally verified duplicate Run clicks trigger one delayed health preflight and that workflow-level controls are disabled while setup is pending.
 - Another run of the same task configuration browser test passed and verified inspector refreshes reuse one runtime catalog request while run preflight remains live.
-- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node automatextiX/browser-test.cjs`: passed graphical canvas editing, branching, undo/persistence, ports, layout, stop, import/export, cycle rejection and responsive layout.
-- Re-run `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/agent-task-integration-browser-test.cjs`: passed a real workspace read and durable completion; confirmed a remote HTTP relay failed before creating a second session; then timed out a model call and verified the durable session was paused, the run receipt retained its ID, and downstream work did not execute. Only model responses were mocked.
-- `node automatextiX/task-configuration-test.cjs`, `node automatextiX/engine-test.cjs`, `node automatextiX/ai-rounds-test.cjs`, `node automatextiX/call-steps-test.cjs`, and `node automatextiX/performance-test.cjs`: passed. The performance check validated a 50-node/100-edge DAG 1,000 times in 122.6 ms (0.123 ms per validation) in the final targeted run.
-- Latest `node automatextiX/call-steps-test.cjs`: passed AI, Command and HTTP over-budget preflight with zero external calls, including a branch/merge fan-out of 120 items.
+- `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome BASE_URL=http://127.0.0.1:8000 node webapps/automatextiX/browser-test.cjs`: passed graphical canvas editing, branching, undo/persistence, ports, layout, stop, import/export, cycle rejection and responsive layout.
+- Re-run `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/agent-task-integration-browser-test.cjs`: passed a real workspace read and durable completion; confirmed a remote HTTP relay failed before creating a second session; then timed out a model call and verified the durable session was paused, the run receipt retained its ID, and downstream work did not execute. Only model responses were mocked.
+- `node webapps/automatextiX/task-configuration-test.cjs`, `node webapps/automatextiX/engine-test.cjs`, `node webapps/automatextiX/ai-rounds-test.cjs`, `node webapps/automatextiX/call-steps-test.cjs`, and `node webapps/automatextiX/performance-test.cjs`: passed. The performance check validated a 50-node/100-edge DAG 1,000 times in 122.6 ms (0.123 ms per validation) in the final targeted run.
+- Latest `node webapps/automatextiX/call-steps-test.cjs`: passed AI, Command and HTTP over-budget preflight with zero external calls, including a branch/merge fan-out of 120 items.
 - `node scripts/verify-suite.cjs`: 170 checks, 1 failure. Only `scripts/verify-configmanager.cjs` failed; the scanner reports generated `.codingagentlib-rust/snapshots/` content and pre-existing modified source signatures. The remaining 169 checks passed, including both new Agent task tests.
 - `git diff --check`, JavaScript syntax checks for the flow engine, UI and Agent adapter, and `python3 -m py_compile codingagentlib/python/agent_runtime.py`: passed.
-- After adding the Agent-task relay transport guard, `node automatextiX/agent-task-runtime-test.cjs`: passed, including remote HTTP rejection before model/tool calls.
+- After adding the Agent-task relay transport guard, `node webapps/automatextiX/agent-task-runtime-test.cjs`: passed, including remote HTTP rejection before model/tool calls.
 - The attempted `node scripts/verify-suite.cjs --browser --base-url http://127.0.0.1:45085` was stopped after an existing browser test reached its 180-second timeout because it hardcoded missing `/usr/bin/chromium`; `shared-suite/inventory-fields-browser-test.cjs` also had a stale 24-app assertion. Both browser tests were updated to use the available Chromium binary and source-driven app count, then passed directly: `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node shared-suite/inventory-fields-browser-test.cjs` (all 25 apps) and `NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node shared-suite/review-delta-browser-test.cjs` (all registered apps). The full browser gate was not rerun after these corrections.
 
 No live provider inference, installed package, deployment or hardware qualification was performed. The real-runtime integration used a controlled model response; live provider quality and deployment remain unqualified.
@@ -873,9 +1093,9 @@ AI workflow tasks now select saved agent personas, pin relay model profiles and 
 
 Observed verification:
 
-- `node automatextiX/task-configuration-test.cjs`, `node automatextiX/engine-test.cjs`, `node automatextiX/ai-rounds-test.cjs`, and `node automatextiX/call-steps-test.cjs`: all passed.
-- `node automatextiX/performance-test.cjs`: a 50-node/100-edge DAG validated 1,000 times in 133.0 ms (0.133 ms per validation) in this run.
-- `BASE_URL=http://127.0.0.1:35981 NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node automatextiX/task-configuration-browser-test.cjs`: passed profile selection, model revision pinning, skill selection/resolution, relay payload, persistence and mobile canvas using a disposable local server and mocked provider responses.
+- `node webapps/automatextiX/task-configuration-test.cjs`, `node webapps/automatextiX/engine-test.cjs`, `node webapps/automatextiX/ai-rounds-test.cjs`, and `node webapps/automatextiX/call-steps-test.cjs`: all passed.
+- `node webapps/automatextiX/performance-test.cjs`: a 50-node/100-edge DAG validated 1,000 times in 133.0 ms (0.133 ms per validation) in this run.
+- `BASE_URL=http://127.0.0.1:35981 NODE_PATH=/development/singlepageapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/usr/bin/google-chrome node webapps/automatextiX/task-configuration-browser-test.cjs`: passed profile selection, model revision pinning, skill selection/resolution, relay payload, persistence and mobile canvas using a disposable local server and mocked provider responses.
 - `python3 -m unittest server.skill_catalog_test server.skill_integration_test`: 19 tests, OK; includes relay injection of session-pinned skills and rejection of oversized skill content.
 - The full configured Python SDK/server test command plus `server.skill_integration_test`: 52 tests, OK.
 - `node scripts/verify-suite.cjs`: 168 checks, 1 failure. The failure is `scripts/verify-configmanager.cjs`; its source scanner reports generated `.codingagentlib-rust/snapshots/` content and pre-existing modified source signatures. `node scripts/verify-configmanager.cjs` and `./configmanager.sh check-inventory` report the same checkout inventory issue. I reviewed that browser configuration backup captures all localStorage keys, including `automatextix-workflow`; I did not refresh the inventory across the generated snapshot tree.
@@ -1397,7 +1617,7 @@ user's running RabbitHole instance and real LFM3 inference were not reproduced.
 ## Local relay and LFM3 launcher — 2026-11-28
 
 Implemented executable `localrelayinference.sh`, the Python launcher and
-[the complete operator guide with six actual VS Code screenshots](../LOCALRELAYINFERENCE.md).
+[the complete operator guide with six actual VS Code screenshots](../docs/LOCALRELAYINFERENCE.md).
 It asks about backup, then asks for the ZIP filename after yes; requested backups
 run through `configmanager.sh` before settings change. It starts an owned loopback
 relay and pinned native CPU LFM3, activates Default/text routes after readiness,
@@ -2063,7 +2283,7 @@ must not be expanded into a claim of complete end-to-end editor/provider coverag
 | Server & Desktop Packaging | `python3 -m unittest server.agent_* server.skill_catalog_test desktop-tauri/scripts/test_prepare.py` | **87 tests, OK** |
 | Rust Core SDK | `cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml --test core` | **4 passed, 0 failed** |
 
-## 2. All 24 Apps Status
+## 2. App status for the 20 currently registered apps
 
 Every app has `index.html` (`lang="en"`), TLAL OS theme, `SuiteAgentAdapter`, `assets/icons/<app>.svg`, native prompt starters (`shared-ai/prompt-library-core.js`), workspace recipes (`shared-suite/workspace-recipes.js`), and unit + browser test suites.
 
@@ -2083,7 +2303,6 @@ Every app has `index.html` (`lang="en"`), TLAL OS theme, `SuiteAgentAdapter`, `a
 | `presentiX` | Presentations | `animation-test.cjs`, `project-test.cjs` | Verified (Unit) |
 | `projectiX` | Project Planning | `model-test.cjs` | Verified (Unit) |
 | `reportiX` | Research & Reports | `report-test.cjs` | Verified (Unit) |
-| `schematiX` | Schemas & Knowledge | `model-test.cjs` | Verified (Unit) |
 | `sheetiX` | Spreadsheets | `fill-test.cjs`, `formulas-test.cjs`, `functions-test.cjs` | Verified (Unit) |
 | `shelliX` | AI Shell | `cycle-test.cjs`, `resolutions-test.cjs` | Verified (Unit) |
 | `sketchiX` | UML / SysML / GSN / Sketch | `artwork-model-test.cjs`, `gsn-test.cjs`, `model-test.cjs`, `sysml-test.cjs`, `uml-test.cjs` | Verified (Unit) |
@@ -2311,22 +2530,6 @@ Observed checks:
 - `python3 codingagentlib/scripts/check_docs_index.py`: **OK: 354 tracked files indexed, 0 broken relative links**.
 - `python3 codingagentlib/scripts/generate_contracts.py --check`: **passed**.
 
-## All-App Capabilities Expansion & `trackiX` Jira-Style App (2026-11-21)
-
-Scope: expanded `shared-suite/capabilities.js` so all 25 registered apps expose at least two non-executing productivity actions (adding new actions for `schematiX`, `mergiX`, `rstiX`, `mockiX`, `photiX`, `colabriX`, `designiX`, `shelliX`, and `projectiX`, plus `trackiX` inventory and 3 actions), and created `trackiX/` (`index.html`, `style.css`, `model.js`, `render.js`, `app.js`, `ai-adapter.js`, `README.md`, `model-test.cjs`, `browser-test.cjs`) and `assets/icons/trackiX.svg` with full registrations in `shared-suite/apps.js`, `shared-suite/workspace-recipes.js`, `shared-ai/prompt-library-core.js`, `server/skill_catalog.py`, `desktop-tauri/scripts/prepare.py`, `scripts/verify-suite.cjs`, and `codingagentlib/apps.md`.
-
-Observed checks:
-
-- `node trackiX/model-test.cjs`: **passed**.
-- `node shared-suite/capabilities-test.cjs`: **passed** (all 25 registered `SuiteApps` expose `>= 2` actions and inventories).
-- `node shared-ai/native-starters-test.cjs`: **passed** (3 actionable native starting points for each of 25 apps).
-- `node scripts/verify-suite.cjs`: **158 checks, 0 failures** (including `trackiX/model-test.cjs`).
-- `python3 -m unittest server.skill_catalog_test desktop-tauri/scripts/test_prepare.py`: **20 tests, OK** (25 registered apps).
-- `git diff --check`: **passed**.
-- `git diff --check`: passed.
-
-Remaining boundaries: live external LLM provider calls, remote MCP/A2A interoperability, registry publishing (`"published": false`), and Windows/macOS Rust runtime execution were not exercised in this environment.
-
 ## Cross-Language Protocols & Observability Parity (2026-11-21)
 
 Scope: added A2A (`agentCard`/`agent_card`, `A2AServer`, `A2AClient`, `a2aDelegationTool`), SSE/AG-UI/Zed ACP streaming (`formatSse`/`format_sse`, `agUiEvents`/`ag_ui_events`, `SSEStreamBridge`, `ACPServer`), and OpenTelemetry GenAI semantic conventions (`TraceContext`, `GenAISpan`, `GenAITracer`, `ReactOtelObserver` / OTLP JSON export) to both JavaScript/TypeScript (`codingagentlib/javascript/a2a.js`, `streaming.js`, `otel-genai.js`, `.d.ts` files, `protocols-test.cjs`) and Rust (`codingagentlib/rust/src/a2a.rs`, `streaming.rs`, `otel_genai.rs`, `tests/protocols.rs`), plus `agent-protocols` / `codingagentprotocols` in `codingagentlib/scripts/package_sdk.py` and `codingagentlib/test_sdk_packages.py`.
@@ -2335,51 +2538,6 @@ Observed checks:
 
 - `python3 codingagentlib/scripts/check_docs_index.py`: **OK: 351 tracked files indexed, 0 broken relative links**.
 - `python3 codingagentlib/scripts/generate_contracts.py --check`: **passed**.
-
-## All-App Capabilities Expansion & `trackiX` Jira-Style App (2026-11-21)
-
-Scope: expanded `shared-suite/capabilities.js` so all 25 registered apps expose at least two non-executing productivity actions (adding new actions for `schematiX`, `mergiX`, `rstiX`, `mockiX`, `photiX`, `colabriX`, `designiX`, `shelliX`, and `projectiX`, plus `trackiX` inventory and 3 actions), and created `trackiX/` (`index.html`, `style.css`, `model.js`, `render.js`, `app.js`, `ai-adapter.js`, `README.md`, `model-test.cjs`, `browser-test.cjs`) and `assets/icons/trackiX.svg` with full registrations in `shared-suite/apps.js`, `shared-suite/workspace-recipes.js`, `shared-ai/prompt-library-core.js`, `server/skill_catalog.py`, `desktop-tauri/scripts/prepare.py`, `scripts/verify-suite.cjs`, and `codingagentlib/apps.md`.
-
-Observed checks:
-
-- `node trackiX/model-test.cjs`: **passed**.
-- `node shared-suite/capabilities-test.cjs`: **passed** (all 25 registered `SuiteApps` expose `>= 2` actions and inventories).
-- `node shared-ai/native-starters-test.cjs`: **passed** (3 actionable native starting points for each of 25 apps).
-- `node scripts/verify-suite.cjs`: **158 checks, 0 failures** (including `trackiX/model-test.cjs`).
-- `python3 -m unittest server.skill_catalog_test desktop-tauri/scripts/test_prepare.py`: **20 tests, OK** (25 registered apps).
-- `git diff --check`: **passed**.
-- `node codingagentlib/javascript/protocols-test.cjs`: **passed**.
-- `node scripts/verify-suite.cjs`: **154 checks, 0 failures**.
-- `cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml --test core --test beyond_react --test providers --test protocols`: **10 passed, 0 failed** (`core`: 4, `beyond_react`: 1, `providers`: 2, `protocols`: 3).
-- `cargo test --locked --manifest-path codingagentlib/rust/Cargo.toml`: **55 passed, 0 failed** across all unit and integration test targets (0 warnings).
-- `python3 -m unittest codingagentlib.test_core codingagentlib.test_beyond_react codingagentlib.test_react codingagentlib.test_memory_architectures codingagentlib.test_memory_manager codingagentlib.test_pyenv_harness codingagentlib.test_providers codingagentlib.test_react_protocols codingagentlib.test_runtime_tools codingagentlib.test_sdk_packages server.agent_skills_test server.skill_catalog_test desktop-tauri/scripts/test_prepare.py`: **63 tests, OK**.
-
-### Relay local model hosting controls (2026-11-28)
-
-- Added `/relay` catalogue editing, default/per-input routing, status/log inspection,
-  refresh preserving drafts, and explicit start/stop through `/api/model-hosting`.
-- `NODE_PATH=/tmp/tlal-hosting-ui-check/node_modules node scripts/verify-model-hosting-ui.cjs`
-  passed in headless Chrome using a synthetic hosting API (no inference): save
-  without launch, routes, start/stop, escaped logs, drafts and API errors.
-- `python3 -m unittest server.model_hosting_test server.model_routing_test server.model_hosting_api_test.HostingHTTPTests.test_protected_management_persistence_and_no_secret_or_static_exposure server.model_hosting_api_test.HostingHTTPTests.test_local_route_never_auto_starts`:
-  **10 tests, OK**.
-- Full focused run `python3 -m unittest server.model_hosting_test server.model_hosting_api_test server.model_routing_test`:
-  **11 tests, FAILED (errors=1)**; unchanged chat-routing test
-  `test_default_per_input_override_explicit_profile_and_stale_revision` raises
-  `KeyError: 'text'` on its initial legacy chat response.
-- JS syntax checks and scoped `git diff --check` passed. Actual Lighter model
-  inference was not exercised by these UI checks.
-- `node scripts/verify-suite.cjs`: **161 checks, 0 failures**.
-
-### 2026-11-28 — VS Code local relay transport correction
-
-- Loopback HTTP provider requests now use Node HTTP directly instead of Electron/global fetch. No failed POST switches transports; cancellation and HTTP errors remain classified. Recovery advice retains only allowlisted connection codes.
-- `npm test --prefix codingagentlib/vscode`: 197 passed, 0 failed. Includes real loopback HTTP with global fetch disabled, cancellation, and sanitized diagnostics. The mocked editor provider now uses an HTTPS fixture endpoint to exercise its fetch stub.
-- `node scripts/verify-suite.cjs`: 162 checks, 0 failures.
-- Required Python unittest gate: 51 tests, OK. Required Rust core/beyond_react gate: 1 + 6 passed.
-- `node scripts/verify-configmanager.cjs`: 22 tests, OK; no configuration schema/persistence changes in this correction.
-- Real Electron editor-host execution passed the added default loopback relay request, then failed the existing command-registration assertion in `test/editor-host.cjs`; full editor smoke qualification remains incomplete.
-- Built `/tmp/rabbithole-localrelay-fix.vsix` and installed it with `code --install-extension ... --force`. Installed provider source SHA-256 matches the checkout. Existing editor windows require reload to activate it. No live LFM3 coding run was verified in this correction; original connection cause was not captured by the prior generic error.
 
 ## RabbitHole interactive configuration (2026-11-29)
 
@@ -3195,9 +3353,9 @@ covered by the generic archive bridge.
 
 Observed verification:
 
-- `node muxiX/model-test.cjs`: passed.
-- `node --check muxiX/app.js` and `node --check muxiX/browser-test.cjs`: passed.
-- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=codingagentlib/vscode/node_modules BASE_URL=http://127.0.0.1:8787 node muxiX/browser-test.cjs`: passed the persisted schedule launch, bounded two-task overlap, peer cancellation after a concurrent failure, permission preflight, reload recovery and 390 px layout flow.
+- `node webapps/muxiX/model-test.cjs`: passed.
+- `node --check webapps/muxiX/app.js` and `node --check webapps/muxiX/browser-test.cjs`: passed.
+- `CHROMIUM_PATH=/usr/bin/google-chrome NODE_PATH=codingagentlib/vscode/node_modules BASE_URL=http://127.0.0.1:8787 node webapps/muxiX/browser-test.cjs`: passed the persisted schedule launch, bounded two-task overlap, peer cancellation after a concurrent failure, permission preflight, reload recovery and 390 px layout flow.
 - `./configmanager.sh refresh-inventory` and `./configmanager.sh check-inventory`: reported 184 sources; `node scripts/verify-configmanager.cjs`: 58 tests passed.
 - `node scripts/verify-suite.cjs --report /tmp/verify-suite-muxix-parallel-final.json`: 175 checks, 0 failures.
 - `git diff --check`: passed.
@@ -3216,38 +3374,13 @@ Pointer release/cancel flushes the latest pending coordinates before saving the
 workflow. This avoids rebuilding all nodes and edges for every high-frequency
 pointer event while keeping the final saved location current.
 
-Observed verification: `node --check automatextiX/app.js` passed; `node
-automatextiX/performance-test.cjs` passed its 50-node/100-edge validation loop;
+Observed verification: `node --check webapps/automatextiX/app.js` passed; `node
+webapps/automatextiX/performance-test.cjs` passed its 50-node/100-edge validation loop;
 `CHROMIUM_PATH=/usr/bin/google-chrome
 NODE_PATH=codingagentlib/vscode/node_modules BASE_URL=http://127.0.0.1:8787 node
-automatextiX/browser-test.cjs` passed keyboard and pointer graph editing,
+webapps/automatextiX/browser-test.cjs` passed keyboard and pointer graph editing,
 including group drag, and measured the max-size canvas import/render at 29 ms
 with 0 overlaps after cleanup; `node scripts/verify-suite.cjs --report /tmp/verify-suite-automatextix-drag-raf.json`: 175 checks, 0 failures; configmanager passed 58 tests and reviewed 184 sources; `git diff --check` passed. The canvas timing is one local Chromium run on the current host, not a cross-device performance qualification.
-
-
-## trackiX versioned acceptance requirements — 2026-12-02
-
-Added project-local acceptance requirement definitions with bounded, unique IDs,
-issue ownership, redacted criterion text and monotonic versions. Check evidence
-can pin a requirement ID, version and content revision. Changing or removing a
-criterion makes linked evidence stale without deleting its history; changing the
-issue inputs also marks it stale. Legacy and imported VS Code checks remain
-valid unlinked historical evidence. Search now indexes the requirement text.
-
-Observed verification: `node trackiX/model-test.cjs` passed validation, import
-bounds, linked requirement revision staleness/removal, issue staleness, secret
-redaction and legacy evidence coverage. `CHROMIUM_PATH=/usr/bin/google-chrome
-NODE_PATH=codingagentlib/vscode/node_modules BASE_URL=http://127.0.0.1:8000 node
-trackiX/browser-test.cjs` passed requirement creation, version 1 to 2 editing,
-linking a pass receipt, stale display after revision change, trail imports,
-search, confirmed issue deletion with trail cascade and Undo restore, and responsive
-issue-board flow. Configmanager inventory refresh/check reported 184 sources and
-`node scripts/verify-configmanager.cjs` passed 58 tests. `node
-scripts/verify-suite.cjs --report
-/tmp/verify-suite-trackix-versioned-requirements-final.json` passed 175 checks with
-0 failures. Syntax checks and `git diff --check` passed. This adds versioned requirement/evidence linkage; it
-does not execute acceptance commands or establish that a manually entered result
-is verified.
 
 
 ## Agent Multiplexer dependency graph — 2026-12-02
@@ -3261,7 +3394,7 @@ Observed verification: `node --test codingagentlib/vscode/test/extension.test.cj
 
 Version-1 VS Code/muxiX task board interchange now preserves bounded prerequisite edges and rejects missing references and cycles. Imports still become explicit-review drafts.
 
-Observed verification: `node --test codingagentlib/vscode/test/multiplexer-model.test.cjs codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 30 tests; `node muxiX/model-test.cjs` passed bounded task graph and lifecycle validation; focused `git diff --check` passed.
+Observed verification: `node --test codingagentlib/vscode/test/multiplexer-model.test.cjs codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 30 tests; `node webapps/muxiX/model-test.cjs` passed bounded task graph and lifecycle validation; focused `git diff --check` passed.
 
 
 ## Multiplexer prerequisite result context — 2026-12-02
@@ -3290,7 +3423,7 @@ VS Code/muxiX board format; imports remain drafts requiring review.
 Observed verification: `node --test
 codingagentlib/vscode/test/multiplexer-model.test.cjs
 codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 33 tests;
-`node muxiX/model-test.cjs` passed; model/view/media JavaScript syntax checks
+`node webapps/muxiX/model-test.cjs` passed; model/view/media JavaScript syntax checks
 and focused `git diff --check` passed. `CHROMIUM_PATH=/usr/bin/google-chrome
 NODE_PATH=codingagentlib/vscode/node_modules node
 codingagentlib/vscode/test/multiplexer-browser.cjs` passed task configuration,
@@ -3311,9 +3444,9 @@ prerequisite data as untrusted context and saves structured outputs only after
 schema validation. Schema contracts remain portable through version-1 board
 interchange.
 
-Observed verification: `node muxiX/model-test.cjs` passed bounded schema,
+Observed verification: `node webapps/muxiX/model-test.cjs` passed bounded schema,
 structured result and graph lifecycle checks. `CHROMIUM_PATH=/usr/bin/google-chrome
-NODE_PATH=codingagentlib/vscode/node_modules node muxiX/browser-test.cjs` passed
+NODE_PATH=codingagentlib/vscode/node_modules node webapps/muxiX/browser-test.cjs` passed
 the stubbed producer/consumer graph flow, typed result persistence, existing
 schedule/parallel/failure/permission flows and 390 px layout.
 `node --test codingagentlib/vscode/test/multiplexer-model.test.cjs
@@ -3624,9 +3757,9 @@ flow specification describe the setting. The existing browser archive captures
 the unchanged `automatextix-workflow` local-storage record; the two reviewed app
 source digests were updated in the inventory.
 
-Observed verification: `node automatextiX/contract-test.cjs`,
-`node automatextiX/engine-test.cjs` and
-`node automatextiX/task-configuration-test.cjs` passed. The Playwright browser
+Observed verification: `node webapps/automatextiX/contract-test.cjs`,
+`node webapps/automatextiX/engine-test.cjs` and
+`node webapps/automatextiX/task-configuration-test.cjs` passed. The Playwright browser
 fixture passed with a disposable runtime dependency path; it covers the default,
 editing and persistence of concurrency along with canvas and run behavior.
 `python3 codingagentlib/scripts/check_docs_index.py` reported 450 indexed SDK
@@ -3667,8 +3800,8 @@ describe the mapping syntax and bounds. Existing edges
 without mappings remain valid. Data stays in the existing workflow local-storage
 record and archive owner.
 
-Observed verification: `node automatextiX/contract-test.cjs` and
-`node automatextiX/engine-test.cjs` passed. The browser fixture passed connection
+Observed verification: `node webapps/automatextiX/contract-test.cjs` and
+`node webapps/automatextiX/engine-test.cjs` passed. The browser fixture passed connection
 mapping edit/save/persistence and assistant mapping guidance alongside graph and run flows. The engine test
 confirmed independent branch outputs, unchanged upstream data, unsafe-key/path
 rejection and unchanged pass-through behavior. `node scripts/verify-suite.cjs`
@@ -4019,3 +4152,38 @@ Task-scoped worker routing follow-up: built-in multiplexer file edits used the a
 2026-12-05 — Product benchmark refresh: reviewed the linked Hypertask MCP comparison, Linear Inbox/Triage/display docs, Vibe Kanban's current site, ClickUp, and Paperclip. The roadmap now maps durable patterns to this local-first implementation and separates existing foundations (agent/task attribution, Fleet attention, saved views, plan/execute/review, task context, role roster) from qualification gaps (independent-client MCP, installed keyboard/accessibility, integrated activity stream, org hierarchy and durable spend data). Vibe Kanban's site says it is sunsetting and community maintained; its plan/prompt/review and worktree workflow remains useful design input, not a dependency. This is source review, not feature qualification.
 
 Multiplexer installed-host follow-up: `node codingagentlib/vscode/test/multiplexer-browser.cjs` passed the production-markup Chromium flow, including agent/human avatars, draft onboarding, task queue and responsive layout; `node --test codingagentlib/vscode/test/multiplexer-view.test.cjs` passed 50 tests. The exact temporary VSIX at `/tmp/rabbithole-kanban-qual6-yavuER/rabbithole.vsix` (SHA-256 `dd27c6f8cc7b1058898eefb0634e6d5e56864f58151e0c25243d98521d4d2185`) passed all 14 installed-host checks on Linux x64 / VS Code 1.147.0. Checks include saved drafts without inference, Kanban draft-to-queue without inference, Plan write protection, approved Build edit and verification, Stop cancellation, restart/resume, ZIP export, dirty-buffer protection and browser navigation after modal approval. Report: `/tmp/rabbithole-kanban-report6.json`. The deterministic fixture is not a live-provider quality score; Windows/macOS and assistive-technology qualification remain open.
+
+## App format matrix registry audit — 2026-12-09
+
+Reconciled the matrix summary against the current app registry. All 20 registered
+apps have a format qualification row; conditional vidiX MP4 export is identified
+as the remaining explicit open item because the recorded browser run did not
+exercise that codec path.
+
+Observed verification: the registry-to-matrix audit printed
+`registry=20 qualified_rows=20 missing=0 extra=0 conditional_mp4_open=true`.
+
+## vidiX MP4 format follow-up — 2026-12-09
+
+Extended the vidiX browser format check to exercise MP4 when the selected
+browser reports an H.264 MP4 MediaRecorder codec. The test verifies an ISO BMFF
+`ftyp` signature, imports the resulting file through the app's video decoder,
+checks 320×180 metadata and positive duration, and adds the decoded video to the
+timeline. Browsers without MP4 encoding support continue to exercise WebM and
+retain the documented conditional support limit.
+
+Observed verification on Chrome for Testing 159.0.8154.6: `MediaRecorder` reported
+support for `video/mp4;codecs=avc1.42E01E` and `video/mp4`. The command
+`BASE_URL=http://127.0.0.1:8031 NODE_PATH=/home/bdug/development/jitapps/codingagentlib/vscode/node_modules CHROMIUM_PATH=/home/bdug/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome node webapps/vidiX/browser-test.cjs` printed `PASS: timeline editing/history/persistence, real GIF/SVG/PNG/WebM export and MP4 export with media reimport, project local/virtual round trip, atomic rejection, AI review/apply/Undo and mobile layout.`
+
+`python3 qualification/app-formats/source_digest.py /tmp/app-format-source-report.json` recorded source commit `de09e003479f047d3fbb32059a8b7aced45bfc1b`, 654 scoped paths (including 2 deleted-path markers) and SHA-256 `537c968ed346333fc88125db7a3ebcc55607d973e40ffffefe9d3f22fd7ebf77`.
+
+## Webapps directory relocation — 2026-12-09
+
+The relay integration check now requests every registered `webapps/<app>/`
+entry directly and follows each legacy `/<app>/` URL to its canonical path.
+
+Observed verification:
+
+- `python3 -m unittest server.integration_test desktop-tauri/scripts/test_prepare.py` ran 4 tests and reported `OK`.
+- `node scripts/verify-suite.cjs` reported `158 checks, 1 failures.` The sole failure was `scripts/verify-configmanager.cjs`, which reported: `Configuration operation failed: Review configmanager inventory/bridges for: codingagentlib/python/a2a.py, codingagentlib/scripts/package_sdk.py, server/server.py, server/tracker_mcp_bridge.py`. The other 157 checks printed `PASS`.

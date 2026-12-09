@@ -19,14 +19,14 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from server import relay, crawler, google_search, workflow_commands, agent_runtime, skill_catalog, skill_api, image_provider, server_settings, wormhole_share
+from server import relay, crawler, google_search, workflow_commands, agent_runtime, skill_catalog, skill_api, agentic_resource_catalog, image_provider, server_settings, wormhole_share
 from server.relay import validate_origin
 from server import projects, agent_state, presentation_render
 
 SLOTS=threading.BoundedSemaphore(3)
 class Handler(relay.Handler):
     def end_headers(self):
-        if self.path.startswith(('/api/database','/api/model-hosting','/api/trackers','/api/trackix-trails')):
+        if self.path.startswith(('/api/database','/api/model-hosting','/api/trackers','/api/agentic-resources')):
             self.send_header('Cache-Control','no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'SAMEORIGIN')
@@ -46,9 +46,6 @@ class Handler(relay.Handler):
             self.send_error(404);return None
         sharing=getattr(self.server,'wormhole_share',None)
         if sharing and target.is_relative_to(sharing.directory):
-            self.send_error(404);return None
-        trackix_inbox=getattr(self.server,'trackix_inbox',None)
-        if trackix_inbox and target.is_relative_to(trackix_inbox.directory):
             self.send_error(404);return None
         if target.name=='google-device.json' or target.name.startswith('.google-device-'):
             self.send_error(404);return None
@@ -73,15 +70,6 @@ class Handler(relay.Handler):
             self.send_error(404);return None
         return super().send_head()
     def do_DELETE(self):
-        if urllib.parse.urlsplit(self.path).path == '/api/trackix-trails':
-            if not self.local_admin() or self.headers.get('X-Architex-Request') != '1':
-                self.send_json(403,{'error':'trackiX trail acknowledgements require their same localhost origin'});return
-            query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            try:
-                removed=self.server.trackix_inbox.acknowledge((query.get('id') or [''])[0])
-                self.send_json(200 if removed else 404,{'removed':removed})
-            except ValueError as error:self.send_json(400,{'error':str(error)})
-            return
         if self.path!='/api/mcp':self.send_error(404);return
         if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'MCP requires its same localhost origin'});return
         from server import mcp_http
@@ -89,13 +77,28 @@ class Handler(relay.Handler):
         removed=sessions.close(self.headers.get('Mcp-Session-Id')) if sessions else False
         mcp_http.send(self,200 if removed else 404,{})
 
+    def redirect_legacy_webapp(self):
+        parsed=urllib.parse.urlsplit(self.path)
+        decoded_path=urllib.parse.unquote(parsed.path)
+        segments=decoded_path.split('/')
+        if len(segments)<2:return False
+        app=segments[1]
+        if not app.endswith('iX') or not (ROOT/'webapps'/app/'index.html').is_file():return False
+        location='/webapps'+parsed.path
+        if decoded_path=='/'+app and not parsed.path.endswith('/'):location+='/'
+        if parsed.query:location+='?'+parsed.query
+        self.send_response(308)
+        self.send_header('Location',location)
+        self.send_header('Content-Length','0')
+        self.end_headers()
+        return True
+
+    def do_HEAD(self):
+        if self.redirect_legacy_webapp():return
+        return super().do_HEAD()
+
     def do_GET(self):
-        if urllib.parse.urlsplit(self.path).path == '/api/trackix-trails':
-            if not self.local_admin() or self.headers.get('X-Architex-Request') != '1':
-                self.send_json(403,{'error':'trackiX trail inbox requires its same localhost origin'});return
-            try:self.send_json(200,{'items':self.server.trackix_inbox.list_pending()})
-            except (OSError,ValueError):self.send_json(503,{'error':'Local trackiX evidence inbox is unavailable'})
-            return
+        if self.redirect_legacy_webapp():return
         if self.path=='/api/model-hosting':
             from server.model_hosting_api import handle
             handle(self);return
@@ -118,9 +121,12 @@ class Handler(relay.Handler):
             return
         if self.path=='/api/research/health':self.send_json(200,{'service':'reportix','protocolVersion':1});return
         if self.path in {'/.well-known/agent.json','/.well-known/agent-card.json'}:
-            from codingagentlib.python.a2a import agent_card
+            from codingagentlib.python.a2a import agent_card, agent_card_v1
             host=self.headers.get('Host','127.0.0.1:8000')
-            self.send_json(200,agent_card(url=f'http://{host}/api/a2a'));return
+            if self.path=='/.well-known/agent-card.json':
+                self.send_json(200,agent_card_v1(url=f'http://{host}/api/a2a/v1'))
+            else:self.send_json(200,agent_card(url=f'http://{host}/api/a2a'))
+            return
         if self.path.startswith('/api/agent/otel'):
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Agent telemetry requires its same localhost origin'});return
             from codingagentlib.python.otel_genai import GenAITracer, ReactOtelObserver
@@ -158,21 +164,8 @@ class Handler(relay.Handler):
                 with settings.lock: settings.active_requests -= 1
 
     def _do_POST(self):
-        if urllib.parse.urlsplit(self.path).path == '/api/trackix-trails':
-            if not self.local_admin() or self.headers.get('X-Architex-Request') != '1':
-                self.send_json(403,{'error':'trackiX trail inbox requires its same localhost origin'});return
-            if self.headers.get_content_type() != 'application/json':self.send_json(415,{'error':'Use application/json'});return
-            try:
-                size=int(self.headers.get('Content-Length','0'))
-                if not 0<size<=1024*1024+64*1024:raise ValueError('TrackiX trail request exceeds 1 MiB')
-                data=json.loads(self.rfile.read(size))
-                if not isinstance(data,dict) or data.get('op')!='enqueue':raise ValueError('Use the enqueue operation with a trail bundle')
-                self.send_json(200,{'item':self.server.trackix_inbox.enqueue(data.get('bundle'))})
-            except (ValueError,TypeError,UnicodeError,RecursionError) as error:self.send_json(400,{'error':str(error)[:300]})
-            except OSError:self.send_json(503,{'error':'Local trackiX evidence inbox is unavailable'})
-            return
         if self.path=='/api/trackers':
-            from server.tracker_integrations import handle
+            from server.tracker_mcp_bridge import handle
             handle(self);return
         if self.path=='/api/web-model':
             from server.web_models import handle
@@ -238,6 +231,19 @@ class Handler(relay.Handler):
             except OSError:self.send_json(500,{'error':'Image settings could not be read or saved'})
             return
 
+        if self.path=='/api/agentic-resources':
+            if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Agentic resource sources require their same localhost origin'});return
+            try:
+                if self.headers.get_content_type()!='application/json':raise ValueError('Use application/json')
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=64000:raise ValueError('Agentic resource request exceeds 64 KB')
+                data=json.loads(self.rfile.read(size))
+                self.send_json(200,agentic_resource_catalog.dispatch(data,self.server.agentic_resource_catalog))
+            except (ValueError,TypeError,KeyError,UnicodeError,RecursionError) as error:self.send_json(400,{'error':str(error)})
+            except sqlite3.Error:self.send_json(503,{'error':'Agentic resource index is temporarily unavailable'})
+            except OSError:self.send_json(500,{'error':'Agentic resource source list could not be read'})
+            return
+
         if self.path=='/api/skills':
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Use the skills manager on this server origin'});return
             try:
@@ -250,7 +256,7 @@ class Handler(relay.Handler):
             except (ValueError,KeyError,TypeError,UnicodeError,RecursionError) as error:self.send_json(400,{'error':str(error)})
             except OSError as error:self.send_json(502,{'error':'Skill source or storage unavailable: '+str(error)[:300]})
             return
-        if self.path in {'/api/agent','/api/agent/package','/api/agent/stream','/api/a2a','/api/mcp'}:
+        if self.path in {'/api/agent','/api/agent/package','/api/agent/stream','/api/a2a','/api/a2a/v1','/api/mcp'}:
             if not self.local_admin() or self.headers.get('X-Architex-Request')!='1':self.send_json(403,{'error':'Agent tools require their same localhost origin'});return
             if self.headers.get_content_type()!='application/json':self.send_json(415,{'error':'Use application/json'});return
             try:
@@ -283,6 +289,18 @@ class Handler(relay.Handler):
                         srv=A2AServer(card=agent_card(url=f'http://{host}/api/a2a'),handler=lambda goal,params:{'status':'complete','summary':goal,'workspace':str(self.server.agent_runtime.root)})
                         self.server.a2a_server=srv
                     self.send_json(200,srv.handle(data))
+                elif self.path=='/api/a2a/v1':
+                    from codingagentlib.python.a2a import A2AServer, agent_card_v1
+                    host=self.headers.get('Host','127.0.0.1:8000')
+                    srv=getattr(self.server,'a2a_v1_server',None)
+                    if srv is None:
+                        srv=A2AServer(card=agent_card_v1(url=f'http://{host}/api/a2a/v1'),handler=lambda goal,params:{'status':'complete','summary':goal,'workspace':str(self.server.agent_runtime.root)})
+                        self.server.a2a_v1_server=srv
+                    requested_version=self.headers.get('A2A-Version','')
+                    if requested_version!='1.0':
+                        self.send_json(400,{'type':'https://a2a-protocol.org/errors/version-not-supported','title':'Protocol Version Not Supported','status':400,'detail':f'The requested A2A protocol version {requested_version or "(missing)"} is not supported on this endpoint','supportedVersions':['1.0']})
+                        return
+                    self.send_json(200,srv.handle_v1(data))
                 elif self.path=='/api/mcp':
                     from server import mcp_http
                     with MCP_HTTP_LOCK:
@@ -409,12 +427,11 @@ def main(default_port=8000, shutdown_event=None):
     server.projects = projects.Projects(args.projects_root or Path(args.config).expanduser().parent/'projects')
     server.agent_runtime.private_paths.add(server.projects.root)
     server.wormhole_share = wormhole_share.Sharing(Path(args.config).expanduser().parent/'.suite-wormhole')
-    from server.trackix_inbox import Inbox
-    server.trackix_inbox = Inbox(Path(args.config).expanduser().parent/'.suite-trackix-inbox')
-    server.agent_runtime.private_paths.add(server.trackix_inbox.directory)
     server.skill_catalog = skill_catalog.Catalog(args.skills_db or str(Path(args.config).parent/'skills/catalog.sqlite3'),offline=args.skills_offline or os.environ.get('SUITE_SKILLS_OFFLINE')=='1')
     server.agent_runtime.shared_skills = server.skill_catalog
+    server.agentic_resource_catalog = agentic_resource_catalog.Catalog(server.skill_catalog.path,offline=server.skill_catalog.offline)
     server.skill_catalog.start()
+    server.agentic_resource_catalog.start()
     server.allowed_origins = origins
     server.store = relay.relay_config.Store(args.config)
     from server.model_hosting import Hosting
@@ -442,6 +459,7 @@ def main(default_port=8000, shutdown_event=None):
         server.model_hosting.close()
         server.wormhole_share.close()
         server.skill_catalog.close()
+        server.agentic_resource_catalog.close()
         server.agent_runtime.close()
         server.server_close()
 

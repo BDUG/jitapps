@@ -56,8 +56,8 @@ node shared-ai/paging-resilience-test.cjs
 node shared-ai/paging-browser-test.cjs
 node shared-ai/paging-workflow-test.cjs
 BASE_URL=http://localhost:8000 node shared-ai/browser-test.cjs
-node automatextiX/ai-rounds-test.cjs
-node automatextiX/call-steps-test.cjs
+node webapps/automatextiX/ai-rounds-test.cjs
+node webapps/automatextiX/call-steps-test.cjs
 ```
 
 Tests use deterministic provider fixtures to check complete Unicode input delivery, source rereads, exact output assembly, pauses, retry, cancellation, retained partials, output-limit recovery, display paging and reviewed edits in shared chat and codeiX. Workflow tests check reassembled typed output passed downstream and per-page timeouts. The legacy shared-chat regression suite explicitly selects Off to verify its one-call protocol; paging-specific fixtures test the new protocol. Live providers were not called; model adherence and external quotas remain provider-dependent.

@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage();
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.evaluate(async()=>{
    await SuiteTemplates.putMany('content-hub',['First reference','Second reference'].map(name=>{const document=SuiteContentHubCore.pack('textiX',name,{name,html:'<p>Reference</p>'});return {details:{name},document};}));
   });

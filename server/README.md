@@ -10,7 +10,7 @@ From the repository root:
 python3 server/server.py
 ```
 
-Open the `/presentiX/` path on that server (default port 8000). Keep the repository folders together: the tool reuses the vendored JSZip library and shared AI chat. Opening `presentiX/index.html` directly also supports local editing and PPTX import/export; same-origin HTTP hosting is recommended for AI chat.
+Open the `/webapps/presentiX/` path on that server (default port 8000). Keep the repository folders together: the tool reuses the vendored JSZip library and shared AI chat. Opening `webapps/presentiX/index.html` directly also supports local editing and PPTX import/export; same-origin HTTP hosting is recommended for AI chat.
 
 ## Build and edit a deck
 
@@ -60,11 +60,11 @@ Read the response and click **Review proposed edit → Apply reviewed edit**. Re
 ## Verification
 
 ```sh
-node presentiX/project-test.cjs
-node presentiX/animation-test.cjs
-node presentiX/animation-browser-test.cjs
-python3 presentiX/pptx-fixture.py create /tmp/presentix-fixture.pptx
-node presentiX/browser-test.cjs
+node webapps/presentiX/project-test.cjs
+node webapps/presentiX/animation-test.cjs
+node webapps/presentiX/animation-browser-test.cjs
+python3 webapps/presentiX/pptx-fixture.py create /tmp/presentix-fixture.pptx
+node webapps/presentiX/browser-test.cjs
 ```
 
 The browser test needs the suite server on port 8000, Playwright, `/usr/bin/chromium` and Python's `python-pptx` package (development verification only). It covers editing/dragging, history, images, ordering, presentation navigation, persistence, real PPTX round trips, notes, independent import fixtures, independent reading of exports, atomic invalid import rejection, and mocked AI review/apply/Undo. It does not establish pixel-perfect PPTx rendering or live provider availability.
@@ -126,7 +126,7 @@ reports **Not saved locally**. Download PPTX or JSON before closing; imported co
 remain available in memory. Keep the original PPTX for full source-object editing and
 PowerPoint playback. Rendering temporary files are removed after conversion.
 
-Run `node presentiX/appearance-browser-test.cjs` when Office/PyMuPDF are installed.
+Run `node webapps/presentiX/appearance-browser-test.cjs` when Office/PyMuPDF are installed.
 Set `PPTX_FIXTURE_PATH`, `PPTX_EXPECTED_SLIDES` and optionally `PPTX_SCREENSHOT_PATH`
 to test a local deck. Uploaded user files are not added to the repository.
 
@@ -139,7 +139,7 @@ and `server/requirements-presentix.txt` to enable it. The route returns full-sli
 images, extracted text, speaker notes and fidelity warnings. It does not use an LLM
 or execute uploaded scripts/macros. External linked media/documents are rejected.
 Limits and editing/export semantics are described in the
-[presentiX guide](../presentiX/README.md#import-with-the-source-appearance).
+[presentiX guide](../webapps/presentiX/README.md#import-with-the-source-appearance).
 
 ## SuiteDB document/vector/graph service
 
@@ -161,25 +161,21 @@ See the [SuiteDB guide](../codingagentlib/DATABASE.md) for command schemas,
 SDKs, backups, limits and qualification. The service targets the trusted local
 suite; it does not provide remote tenant authentication or distributed storage.
 
-## trackiX connectors and evidence inbox
+## Task tracker MCP bridge
 
-`POST /api/trackers` connects trackiX issues with Jira, Linear, YouTrack,
-GitHub Issues, GitLab Issues, Plane, OpenProject, Redmine or Taiga. It requires
-the same loopback and same-origin `X-Architex-Request: 1` checks. Provider tokens
-are request-scoped and are not saved by the server; redirects are rejected and
-request/response sizes and outbound time are bounded. The route supports
-explicit create/update and additive import actions. Provider behavior has not
-been live-qualified against user instances.
-
-The VS Code Agent Multiplexer can send a content-reduced bundle to
-`POST /api/trackix-trails` after a modal confirmation. Same-origin loopback GET
-lists at most 20 pending bundles and DELETE acknowledges an imported or
-dismissed bundle. The server stores these in a mode-0600 private inbox beside
-its configuration and blocks static-file access to that directory. Records
-expire and total storage is bounded; prompts, source content and tool output
-are omitted from the bundle. trackiX polls only when served from a loopback
-origin and requires an explicit matching-issue review/import. JSON file
-export/import remains available without the server inbox.
+`POST /api/trackers` connects the VS Code Agent Multiplexer to the Rust stdio
+MCP server in [`mcp-server`](../mcp-server/README.md), replacing the previous
+Python tracker adapters. The server carries forward Jira, GitHub Issues,
+GitLab, Linear, YouTrack, Plane, OpenProject, Redmine, and Taiga support, and
+adds Shortcut, Azure DevOps, and GitHub Projects. Build it with
+`cargo build --release --locked --manifest-path mcp-server/tracker/Cargo.toml`.
+The tools support Jira, Linear, Shortcut, Azure DevOps, GitHub Issues, GitHub
+Projects, GitLab, YouTrack, Plane, OpenProject, Redmine, and Taiga. The HTTP
+adapter requires a loopback peer, same-origin request, and
+`X-Architex-Request: 1`. Provider tokens are request-scoped and are not saved;
+redirects are rejected, responses are bounded, and writes are never retried.
+The Multiplexer offers explicit create/update and additive task import actions.
+Provider behavior has not been live-qualified against user instances.
 
 ### Local model management
 
@@ -220,7 +216,11 @@ The `/relay/` provider editor accepts extra request headers, one `Name: value` p
 
 ## Hosted inference providers
 
-The relay includes OpenAI-compatible profile templates for Baseten, Anyscale private deployments, Together AI, Fireworks AI, and Groq. Choose a provider under `/relay`, enter its API key and a model available to your account, and adjust the endpoint when using a custom deployment. Anyscale’s former shared Endpoints URL is no longer a usable default; configure the URL of your own Anyscale endpoint. Requests use non-streaming Chat Completions. Account model access, rate limits, and endpoint availability are controlled by each provider.
+The relay includes native profiles for [Anthropic Messages](https://docs.anthropic.com/en/api/messages), [Cohere Chat v2](https://docs.cohere.com/v2/reference/chat), and [Google Vertex AI Gemini](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/reference/rest/v1/projects.locations.publishers.models/generateContent). Anthropic accepts text, inline images and PDF input; Cohere accepts text and inline images; Vertex Gemini accepts text, images and PDFs and uses Gemini response-modality handling. Select a model that supports the declared inputs.
+
+For Vertex AI, enter the Google Cloud project ID and location, then paste a Google OAuth access token into the credential field. The token is stored as a relay secret but expires; refresh it manually with `gcloud auth print-access-token`. The caller needs permission to invoke Vertex AI models. A quota project can be supplied as an extra `X-Goog-User-Project` request header when required.
+
+OpenAI-compatible templates are available for [Azure OpenAI](https://learn.microsoft.com/en-us/rest/api/aifoundry/azureopenai/chat), [Mistral](https://docs.mistral.ai/api/endpoint/chat), [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/), [xAI](https://api.x.ai/docs/), [Hugging Face Inference Providers](https://huggingface.co/docs/inference-providers/en/tasks/chat-completion), Baseten, Anyscale private deployments, Together AI, Fireworks AI, Groq, OpenRouter, Eden AI, LiteLLM, vLLM, llama.cpp, Ollama, and OpenLLM. These use non-streaming Chat Completions. Azure OpenAI uses the v1 chat endpoint, its deployment name in the model field, and the `api-key` header. Hugging Face accepts a Hub model ID and optional routing suffix, such as `:fastest`. For each provider, enter a credential and model available to your account; adjust the endpoint for custom deployments. Anyscale’s former shared Endpoints URL is no longer a usable default; configure the URL of your own Anyscale endpoint. Account model access, rate limits, and endpoint availability are controlled by each provider.
 
 AWS Bedrock uses the Converse API with AWS Signature Version 4. Set the model ID and region, then provide an access key ID and secret access key in the relay profile, optionally with a session token. The relay also reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` from its environment when profile keys are empty. These credentials stay in relay configuration and are excluded from ordinary browser reads; explicit secret-bearing exports include them. The relay signs the exact request body and supports text conversations. Configure IAM permissions for `bedrock:InvokeModel` on the selected model.
 
@@ -291,7 +291,7 @@ stops owned hosts. Bounded host logs redact service and Hugging Face tokens.
 
 ## One-command local LFM3
 
-[`localrelayinference.sh`](../LOCALRELAYINFERENCE.md) offers a named configuration ZIP,
+[`localrelayinference.sh`](../docs/LOCALRELAYINFERENCE.md) offers a named configuration ZIP,
 builds/reuses the trusted CPU host, starts an owned loopback relay/model and adapts
 RabbitHole. The managed model catalogue accepts `requestTimeoutSeconds` (1–1800,
 default 300); the launcher selects 120 for a small CPU preset (256 total context,
@@ -335,3 +335,20 @@ process tools and host Python environments are not available in Docker command
 isolation. The image must provide `python3`, which startup probes for the
 in-container watchdog that stops a task if the relay/client process is lost.
 Host mode remains the default.
+
+## Default agentic resource catalog
+
+The relay reads its default provider directory from
+[`agentic_resource_sources.md`](agentic_resource_sources.md), transcribed from
+the supplied 100-source CSV. The existing `/api/skills` catalog indexes
+matching `SKILL.md` files from the skill sources. `POST /api/agentic-resources`
+lists and indexes matching persona and workflow files. `list`, `search`, `read`,
+`context`, `status`, and `refresh` are available on that endpoint. Framework and
+reference entries are listed as metadata only.
+
+Online startup and daily refresh index bounded HTTPS GitHub archives; the
+catalog stores selected Markdown/text and inert JSON/YAML workflow definitions
+in the private skill SQLite database. It does not execute imported content,
+activate a persona/workflow, enable skills in app profiles, install source code,
+or change agent permissions. `--skills-offline` prevents refresh and uses the
+local cached catalogs.

@@ -110,7 +110,7 @@ const assert = require("node:assert/strict"),
         assert.equal(await page.locator("#agent-input").isVisible(), true);
       assert.equal(aiCalls, 0);
     }
-    await page.goto(base + "/codeiX/");
+    await page.goto(base + "/webapps/codeiX/");
     await page.locator("#suite-tasks-open").click();
     await page.locator("#tb-notes").click();
     await page.locator("#suite-notebook").waitFor({ state: "visible" });
@@ -129,7 +129,7 @@ const assert = require("node:assert/strict"),
     );
     assert.match(
       await page.locator("#sai-prompt").inputValue(),
-      /Review codeiX/,
+      /Review webapps/codeiX/,
     );
     assert.equal(aiCalls, 0);
     await page.locator("#sai-close").click();

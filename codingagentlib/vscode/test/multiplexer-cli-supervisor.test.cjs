@@ -49,10 +49,14 @@ test('detached CLI supervisor cancellation stops its task process and records th
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-cli-supervisor-stop-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = path.join(root, 'worktree'); await fs.mkdir(workspace);
-  const supervisor = new MultiplexerCliSupervisor({ storageRoot: path.join(root, 'storage') });
+  const supervisorPath = require.resolve('../src/multiplexer-cli-supervisor.cjs');
+  const delayedWorker = path.join(root, 'delayed-worker.cjs');
+  await fs.writeFile(delayedWorker, `const {runWorker}=require(${JSON.stringify(supervisorPath)});setTimeout(()=>runWorker(process.argv[3],process.argv[4],process.argv[5]).catch(error=>{console.error(error);process.exitCode=1}),300);`);
+  const supervisor = new MultiplexerCliSupervisor({ storageRoot: path.join(root, 'storage'), workerPath: delayedWorker });
   const task = cliTask('stop worker', 'setInterval(()=>{},1000)');
   const controller = new AbortController();
   const job = await supervisor.start(task, { workspaceRoot: workspace, timeoutMs: 10000, signal: controller.signal });
+  assert.equal((await supervisor.inspect(workspace, task.id))?.status, 'running', 'start resolves only after the worker can receive cancellation');
   const waiting = supervisor.wait(job);
   await new Promise((resolve) => setTimeout(resolve, 150));
   controller.abort();

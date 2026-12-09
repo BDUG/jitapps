@@ -12,7 +12,7 @@ const {chromium}=require('playwright'),fs=require('node:fs/promises'),path=requi
   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(base+'/',{waitUntil:'networkidle'});
   const apps=await page.evaluate(()=>SuiteApps.map(({id,name})=>({id,name})));
-  for(const {id,name,url}of [{id:'desktop',name:'Desktop',url:'/'},...apps.map(app=>({...app,url:'/'+app.id+'/'}))]){
+  for(const {id,name,url}of [{id:'desktop',name:'Desktop',url:'/'},...apps.map(app=>({...app,url:'/webapps/'+app.id+'/'}))]){
    if(process.env.ONLY&&!process.env.ONLY.split(',').includes(id))continue;
    errors.length=0;await page.goto(base+url,{waitUntil:'networkidle'});
    if(id==='formiX'||id==='cncfiX')await page.waitForSelector('#preview svg');

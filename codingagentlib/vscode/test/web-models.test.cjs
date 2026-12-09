@@ -8,7 +8,7 @@ test('web providers have stable identities and exact requested destinations',()=
 });
 test('manual transport preserves instructions and identity, parses fenced JSON without HTTP',async()=>{
  const request={sessionId:'current',step:3,instructions:['Keep current IDs'],responseSchema:{type:'object'},tools:[]};let calls=0;
- const result=await P.completeWithRetry({transport:'web',model:'gemini',webComplete:async(c,r)=>{calls++;assert.equal(r,request);const prompt=W.prompt(JSON.parse(P.prepareWebRequest(r)).messages);assert.match(prompt,/Keep current IDs/);assert.match(prompt,/current/);return '```json\n{"sessionId":"current","step":3}\n```';}},'unused-secret',request,undefined,{transport:()=>{throw Error('Must not send HTTP');}});
+ const result=await P.completeWithRetry({transport:'web',model:'gemini',webComplete:async(c,r)=>{calls++;assert.deepEqual(r,request);const prompt=W.prompt(JSON.parse(P.prepareWebRequest(r)).messages);assert.match(prompt,/Keep current IDs/);assert.match(prompt,/current/);return '```json\n{"sessionId":"current","step":3}\n```';}},'unused-secret',request,undefined,{transport:()=>{throw Error('Must not send HTTP');}});
  assert.deepEqual(result,{sessionId:'current',step:3});assert.equal(calls,1);
 });
 test('web cancellation stops pending exchange and ignores late replies',async()=>{

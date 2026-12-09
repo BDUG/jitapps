@@ -98,7 +98,7 @@ Tests use mocked Google authorization/Drive/Picker endpoints. They exercise API-
 
 ## Shared whiteboards in colabriX
 
-[colabriX](../colabriX/README.md) adds multi-party whiteboard editing using a native Google document as a JSON data container. Enable **Google Docs API** alongside Google Drive API in the OAuth client's project. The browser uses the same memory-only consent token. Its bounded Docs adapter reads documents and writes with `writeControl.requiredRevisionId`; it does not expose access tokens to apps or send them to the suite server.
+[colabriX](../webapps/colabriX/README.md) adds multi-party whiteboard editing using a native Google document as a JSON data container. Enable **Google Docs API** alongside Google Drive API in the OAuth client's project. The browser uses the same memory-only consent token. Its bounded Docs adapter reads documents and writes with `writeControl.requiredRevisionId`; it does not expose access tokens to apps or send them to the suite server.
 
 Create a board in **Collaborate**, manage editor permissions through Google's own Share window, and copy the app link to collaborators. Existing-document access requires full Drive consent or an individual file-scoped grant plus actual Google sharing permission. Boards poll every four seconds, merge object fields and retain local edits when writes fail. See the app guide for conflict handling, recovery and the 900,000-character shared-document limit. The normal Drive file Save/Replace operation is separate from this revision-checked collaboration protocol.
 

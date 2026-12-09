@@ -1,4 +1,4 @@
-"""Bidirectional A2A v0.3 interoperability through the official SDK's compat transport."""
+"""A2A 0.3/1.0 interoperability through official Python and JavaScript peers."""
 import asyncio
 from importlib.metadata import version
 import json
@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 
 import httpx
 from a2a.client import ClientConfig
@@ -24,8 +27,6 @@ from starlette.responses import JSONResponse
 import uvicorn
 
 from codingagentlib.python.a2a import A2AClient
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 class Echo(AgentExecutor):
@@ -48,7 +49,7 @@ async def main():
     results = []
     with tempfile.TemporaryDirectory(prefix='a2a-peer-') as temporary:
         folder = Path(temporary)
-        child = subprocess.Popen([sys.executable, '-u', 'server/server.py', '--port', '0', '--skills-offline',
+        child = subprocess.Popen([sys.executable, '-u', '-m', 'server.server', '--port', '0', '--skills-offline',
             '--config', str(folder / 'providers.json'), '--search-config', str(folder / 'search.json'),
             '--agent-workspace', str(folder), '--agent-state-dir', str(folder / 'state')], cwd=ROOT,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -56,7 +57,7 @@ async def main():
             line = await asyncio.wait_for(asyncio.to_thread(child.stdout.readline), timeout=20)
             base = 'http://' + line.split('listening on ', 1)[1].strip()
             async with httpx.AsyncClient(headers={'X-Architex-Request': '1', 'Origin': base}, timeout=10) as http:
-                card = Card03.model_validate((await http.get(base + '/.well-known/agent-card.json')).json())
+                card = Card03.model_validate((await http.get(base + '/.well-known/agent.json')).json())
                 assert card.protocol_version == '0.3.0' and not card.capabilities.streaming
                 transport = CompatJsonRpcTransport(http, None, base + '/api/a2a', is_shared_httpx=True)
                 response = await transport.send_message(SendMessageRequest(message=Message(message_id=uuid.uuid4().hex,
@@ -74,6 +75,12 @@ async def main():
                 assert invalid.json()['error']['code'] == -32602
                 results.append({'direction': 'official client -> TLAL Python server', 'transport': 'HTTP JSON-RPC',
                     'checks': ['typed card/task/message validation', 'send/get', 'terminal cancellation rejection', 'malformed params'], 'passed': True})
+            peer = await asyncio.create_subprocess_exec('node', str(ROOT / 'qualification/protocols/a2a-v1-peer.cjs'), base,
+                cwd=ROOT / 'qualification/protocols', stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            peer_out, peer_error = await peer.communicate()
+            assert peer.returncode == 0, peer_error.decode()
+            results.append({'direction': 'official v1.0 JavaScript client -> TLAL Python server', 'transport': 'HTTP JSON-RPC',
+                'checks': ['v1.0 card discovery', 'typed SendMessage/GetTask', 'terminal cancellation rejection', 'version negotiation', 'explicit unsupported-stream response'], 'passed': True})
         finally:
             child.terminate(); await asyncio.to_thread(child.wait, 5)
     sock = socket.socket(); sock.bind(('127.0.0.1', 0)); sock.listen(20)
@@ -106,10 +113,14 @@ async def main():
     finally:
         server.should_exit = True
         await task
-    report = {'format': 'independent-protocol-qualification/v1', 'protocol': 'A2A', 'wireVersion': '0.3.0',
-        'peer': {'name': 'a2aproject/a2a-python', 'version': version('a2a-sdk'), 'mode': 'official v0.3 compatibility transport'},
+    js_peer_version = json.loads((ROOT / 'qualification/protocols/node_modules/@a2a-js/sdk/package.json').read_text())['version']
+    report = {'format': 'independent-protocol-qualification/v1', 'protocol': 'A2A', 'wireVersions': ['0.3.0', '1.0'],
+        'peers': [
+            {'name': 'a2aproject/a2a-python', 'version': version('a2a-sdk'), 'wireVersion': '0.3.0', 'mode': 'official compatibility transport'},
+            {'name': '@a2a-js/sdk', 'version': js_peer_version, 'wireVersion': '1.0', 'mode': 'official JSON-RPC client'},
+        ],
         'passed': True, 'results': results,
-        'limitations': ['No A2A v1.0 wire claim.', 'A2A streaming is not advertised by the default TLAL server.']}
+        'limitations': ['A2A streaming is not advertised by the TLAL server.', 'The v1.0 server implements synchronous SendMessage, GetTask and CancelTask; task listing, push notifications and streaming remain unsupported.']}
     if len(sys.argv) > 1: Path(sys.argv[1]).write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
 

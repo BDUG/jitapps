@@ -281,7 +281,7 @@ const assert = require("node:assert/strict"),
       await p.close();
     }
     const q = await browser.newPage();
-    await q.goto(base + "/textiX/");
+    await q.goto(base + "/webapps/textiX/");
     const linked = await q.evaluate(() => {
       const old = { name: "Keep", html: '<h1 id="section">Old</h1>' },
         added = {

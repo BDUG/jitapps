@@ -1,10 +1,10 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
  function panel(initial={}){
- const ids=new Map(),posted=[];let saved=initial,receive;
- class Element{constructor(){this.children=[];this.value='';this.textContent='';this.dataset={};this.attributes={};this.hidden=false;this.focused=false;this.classList={add(){},remove(){},contains(){return false},toggle(){}};}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k];}scrollIntoView(){}focus(){this.focused=true;}remove(){}}
- const document={getElementById(id){if(!ids.has(id))ids.set(id,new Element());return ids.get(id);},createElement:()=>new Element(),createTextNode:text=>({textContent:String(text)}),querySelectorAll:()=>[],addEventListener(){}};
- vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../media/panel.js'),'utf8'),{JSON,setTimeout,document,window:{addEventListener:(_name,fn)=>receive=fn},acquireVsCodeApi:()=>({getState:()=>saved,setState:value=>saved=JSON.parse(JSON.stringify(value)),postMessage:value=>posted.push(value)})});
- return {q:id=>document.getElementById(id),posted,saved:()=>saved,state:extra=>receive({data:{kind:'state',workspaceKey:'rootA',workspace:'A',session:'s',running:false,...extra}}),event:data=>receive({data})};
+ const ids=new Map(),posted=[],prompts=[{dataset:{prompt:'Fix this bug.\n\nBug: '},onclick:null}];let saved=initial,receive;
+ class Element{constructor(tagName='div'){this.tagName=tagName.toUpperCase();this.children=[];this.value='';this.textContent='';this.dataset={};this.attributes={};this.hidden=false;this.focused=false;this.selectionStart=0;this.classList={add(){},remove(){},contains(){return false},toggle(){}};}append(...items){this.children.push(...items);}prepend(...items){this.children.unshift(...items);}replaceChildren(...items){this.children=items;}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k];}removeAttribute(k){delete this.attributes[k];}querySelectorAll(selector){const tags=selector.split(',').map(s=>s.trim().toUpperCase()),found=[];const visit=node=>{for(const child of node.children||[]){if(tags.includes(child.tagName))found.push(child);visit(child);}};visit(this);return found;}scrollIntoView(){}focus(){this.focused=true;}setSelectionRange(start){this.selectionStart=start;}remove(){}}
+ const document={getElementById(id){if(!ids.has(id))ids.set(id,new Element());return ids.get(id);},createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)}),querySelectorAll:selector=>selector==='[data-prompt]'?prompts:selector.startsWith('.quick-reply')?(ids.get('chat')?.querySelectorAll('button')||[]).filter(button=>button.className==='quick-reply'):[],addEventListener(){}};
+ let confirmResult=true;vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../media/panel.js'),'utf8'),{JSON,setTimeout,TextEncoder:require('node:util').TextEncoder,document,confirm:()=>confirmResult,window:{confirm:()=>confirmResult,addEventListener:(_name,fn)=>receive=fn},acquireVsCodeApi:()=>({getState:()=>saved,setState:value=>saved=JSON.parse(JSON.stringify(value)),postMessage:value=>posted.push(value)})});
+ return {q:id=>document.getElementById(id),posted,saved:()=>saved,prompts,windowConfirm:value=>{confirmResult=value;},state:extra=>receive({data:{kind:'state',workspaceKey:'rootA',workspace:'A',session:'s',running:false,...extra}}),event:data=>receive({data})};
 }
 
 test('workspace-scoped drafts survive panel reload and history replay',()=>{
@@ -18,14 +18,16 @@ test('workspace-scoped drafts survive panel reload and history replay',()=>{
  next.state({workspaceKey:'rootA'});assert.equal(next.q('goal').value,'Keep my unsent follow-up');
 });
 
-test('welcome prompts fill and focus the draft without starting work',()=>{
+test('welcome prompts reveal and focus the saved draft without starting work',()=>{
  const p=panel();p.state({workspaceKey:'rootA'});
- p.q('empty-state').hidden=false;p.q('chat').children=[];
- const prompt={dataset:{prompt:'Review the current changes.'},onclick:null};
- // Starter buttons use the same text/focus/draft path as a user-selected prompt.
- p.q('goal').value=prompt.dataset.prompt;p.q('goal').focus();p.q('goal').oninput();
- assert.equal(p.q('goal').value,'Review the current changes.');
- assert.equal(p.q('goal').focused,true);
+ const empty=p.q('empty-state');empty.hidden=false;p.q('chat').children=[];
+ const prompt=p.prompts[0];
+ const goal=p.q('goal');prompt.onclick();
+ assert.equal(empty.hidden,true,'choosing a starter prompt reveals the composer');
+ assert.equal(goal.value,prompt.dataset.prompt);
+ assert.equal(goal.focused,true);
+ assert.equal(goal.selectionStart,goal.value.indexOf('Bug: ')+4,'the caret lands immediately after the unfinished field label');
+ assert.equal(p.q('empty-state').hidden,true);
  assert.equal(p.posted.some(m=>m.command==='run'),false);
 });
 
@@ -33,6 +35,35 @@ test('empty conversation guidance reflects conversation history and reset',()=>{
  const p=panel();p.state({trace:[]});assert.equal(p.q('empty-state').hidden,false);
  p.event({kind:'user',text:'Existing task'});assert.equal(p.q('empty-state').hidden,true);
  p.event({kind:'reset'});assert.equal(p.q('empty-state').hidden,false);
+});
+
+test('startup errors stay visible in the status strip when the transcript is empty',()=>{
+ const p=panel();p.state({trace:[]});p.event({kind:'error',text:'Open a local workspace folder first.'});
+ assert.equal(p.q('chat').children.length,1);
+ assert.equal(p.q('status').textContent,'Open a local workspace folder first.');
+ assert.equal(p.q('status').dataset.failureText,'Open a local workspace folder first.');
+ assert.equal(p.q('status').getAttribute('role'),'button');
+ assert.equal(p.q('status').getAttribute('aria-description'),'Opens recovery choices in VS Code.');
+});
+
+test('welcome content is present before the webview message handshake',()=>{
+ const host=fs.readFileSync(path.resolve(__dirname,'../src/extension.cjs'),'utf8');
+ assert.match(host,/<section id="empty-state" class="empty-state" aria-labelledby="welcome-title">/);
+ assert.doesNotMatch(host,/<section id="empty-state" class="empty-state" hidden aria-labelledby="welcome-title">/);
+});
+
+test('composer character count and accessible limit error update while typing',()=>{
+ const p=panel();p.state({maxInputCharacters:5});
+ const goal=p.q('goal');goal.value='123456';goal.oninput();
+ assert.equal(p.q('input-character-count').textContent,'6 / 5 characters');
+ assert.equal(goal.getAttribute('aria-invalid'),'true');
+ assert.equal(goal.getAttribute('aria-errormessage'),'status');
+ assert.match(p.q('status').textContent,/exceeds the 5 character limit/);
+ goal.value='123';goal.oninput();
+ assert.equal(p.q('input-character-count').textContent,'3 / 5 characters');
+ assert.equal(goal.getAttribute('aria-invalid'),undefined);
+ assert.equal(goal.getAttribute('aria-errormessage'),undefined);
+ assert.equal(p.q('status').textContent,'Ready');
 });
 
 test('new sessions enable edits and commands by default while saved sessions retain their permissions',()=>{
@@ -200,20 +231,32 @@ test('image and text attachments render as removable chips',()=>{
  assert.equal(p.posted.at(-1).name,'notes.txt');
 });
 
-test('clicking a failure opens resolution dialog and questions offer predefined answers',()=>{
+test('clicking a failure opens resolution dialog and quick answers confirm replacement and announce resume',()=>{
  const p=panel();p.state();
  p.event({kind:'error',text:'Invalid graph query'});
  const errCard=p.q('chat').children.at(-1);
- errCard.onclick();
+ errCard.children.find(c=>c.textContent==='Resolve failure').onclick();
  assert.equal(p.posted.at(-1).command,'resolveFailure');
  assert.equal(p.posted.at(-1).text,'Invalid graph query');
  p.event({kind:'result',result:{question:'Proceed with edit?'}});
  const qCard=p.q('chat').children.at(-1),replies=qCard.children.at(-1);
  assert.equal(replies.children.length,4);
+ p.q('goal').value='Keep this unsent draft';
+ p.windowConfirm(false);
+ replies.children[0].onclick();
+ assert.equal(p.q('goal').value,'Keep this unsent draft','a rejected replacement keeps the current draft');
+ p.windowConfirm(true);
  replies.children[0].onclick();
  assert.equal(p.q('goal').value,'Yes, proceed');
+ assert.equal(replies.children.every(button=>button.disabled),true,'quick replies are locked during immediate resume');
+ assert.equal(replies.children[0].textContent,'Resuming…');
+ assert.match(p.q('status').textContent,/Quick answer sent.*resuming saved session/);
  assert.equal(p.posted.at(-1).command,'run');
  assert.equal(p.posted.at(-1).resume,true);
+ p.event({kind:'error',command:'run',text:'Provider unavailable'});
+ assert.equal(p.q('goal').value,'Yes, proceed','the answer remains available for editing after resume fails');
+ assert.equal(replies.children.every(button=>!button.disabled),true,'failed resume unlocks the quick replies');
+ assert.equal(replies.children[0].textContent,'Yes, proceed','failed resume restores the selected reply label');
 });
 
 test('sessions drawer lists and switches between saved sessions',()=>{
@@ -246,7 +289,7 @@ test('session drawer filters saved runs and its actions refresh or start fresh',
  assert.match(p.q('sessions-list').children[0].children[2].textContent,/Which syntax/);
  p.q('sessions-filter').value='docs';p.q('sessions-filter').oninput();
  assert.equal(p.q('sessions-list').children.length,1);assert.equal(p.q('sessions-count').textContent,'1 of 2 saved sessions');
- p.q('sessions-filter').value='missing';p.q('sessions-filter').oninput();assert.match(p.q('sessions-list').children[0].textContent,/No sessions match/);
+ p.q('sessions-filter').value='missing';p.q('sessions-filter').oninput();assert.match(p.q('sessions-list').children[0].textContent,/No saved sessions match/);
  p.q('sessions-refresh').onclick();assert.equal(p.posted.at(-1).command,'listSessions');
  p.q('sessions-new').onclick();assert.equal(p.posted.at(-1).command,'newSession');
 });
@@ -328,7 +371,7 @@ test('resource browser opens, renders tabs, toggles disable, and saves inline ed
  const editor=p.q('browser-list').children[0].children[1];
  editor.children[0].value='Updated Title';
  editor.children[1].value='Updated Content';
- editor.children[2].children[0].onclick();
+ editor.children[3].children[0].onclick();
  assert.equal(p.posted.at(-1).command,'editResource');
  assert.equal(p.posted.at(-1).description,'Updated Title');
  assert.equal(p.posted.at(-1).content,'Updated Content');
@@ -338,7 +381,7 @@ test('workspace skill editor creates and imports inert SKILL.md drafts',async()=
  const p=panel();p.state();
  p.event({kind:'resourcesList',catalog:{memory:[],skills:[],agents:[],tools:[],workflows:[]}});
  p.q('browser-new-skill').onclick();
- let form=p.q('browser-list').children[0];form.children[1].value='python-review';form.children[2].value='Build verified Python scripts';form.children[3].value='## Procedure\n\nWrite, run and inspect a managed script.';form.children[4].children[0].onclick();
+ let form=p.q('browser-list').children[0];form.children[1].value='python-review';form.children[2].value='Build verified Python scripts';form.children[3].value='## Procedure\n\nWrite, run and inspect a managed script.';form.children[5].children[0].onclick();
  assert.equal(p.posted.at(-1).command,'saveWorkspaceSkill');assert.equal(p.posted.at(-1).id,'python-review');assert.match(p.posted.at(-1).content,/managed script/);
  await p.q('browser-import-skill').onchange({target:{files:[{name:'imported.md',text:async()=>`---\nname: imported-review\ndescription: Imported safely\n---\n\nReview imported instructions before use.`}],value:'imported.md'}});
  form=p.q('browser-list').children[0];assert.equal(form.children[1].value,'imported-review');assert.match(form.children[3].value,/Review imported instructions/);

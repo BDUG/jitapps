@@ -5,7 +5,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage();
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   const baseline=await page.evaluate(()=>SuiteWorkspace.adapter.snapshot());
   const ids=await page.evaluate(async()=>{
    const before={nodes:Array.from({length:125},(_,i)=>({name:'Before '+i}))};

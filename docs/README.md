@@ -10,6 +10,7 @@ to the detailed references without copying their content.
 | --- | --- |
 | Understand the project, app suite, and quick start | [Root README](../README.md) |
 | Choose a Coding Agent SDK or host integration | [SDK HOWTO and source index](../codingagentlib/README.md#howto) |
+| Import or export portable chat and SDK conversations | [Wisper contract](../specs/WISPER-SPEC.md), [SDK archive API](../codingagentlib/SDK.md#wisper-conversation-archives), and [shared chat guide](../shared-ai/README.md) |
 | Learn the agent request/action/observation loop | [Coding Agent Handbook](coding-agent-book/README.md) and [ReAct walkthrough](REACT.md) |
 | Build local packages | [Build guide](BUILDING.md) |
 | Check specifications and current qualification evidence | [Specifications index](../specs/README.md) and [status report](../specs/APPS-STATUS-REPORT.md) |
@@ -17,7 +18,7 @@ to the detailed references without copying their content.
 ## Product and engineering guides
 
 - [UI style guide](TLAL-OS-STYLE-GUIDE.md) and [interface reference](UI-STYLE.md)
-- [Tools and app integrations](TOOLS.md) and [22-app requirements map](../codingagentlib/apps.md)
+- [Tools and app integrations](TOOLS.md) and [20-app requirements map](../codingagentlib/apps.md)
 - [Coding Agent capabilities](CODING-AGENT-CAPABILITIES.md)
 - [Product quality roadmap](PRODUCT-ROADMAP.md)
 - [Shared skills catalog](SHARED-SKILLS.md)
@@ -28,7 +29,9 @@ to the detailed references without copying their content.
 - [Configuration archive and restore](CONFIGMANAGER.md)
 - [Graphical RabbitHole configuration](CONFIGRABBITHOLE.md)
 - [Google sign-in](GOOGLE-SIGN-IN.md)
-- [Local relay inference](../LOCALRELAYINFERENCE.md)
+- [Local relay inference](LOCALRELAYINFERENCE.md)
+- [RabbitHole VS Code quick start](VSCODEGETSTARTED.md)
+- [Agent Multiplexer concepts](MULTIPLEXER.md)
 - [Local server and relay operations](../server/README.md)
 - [Shared app shell and workspace](../shared-suite/README.md)
 - [RabbitHole VS Code guide](../codingagentlib/vscode/README.md)

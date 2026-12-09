@@ -10,12 +10,10 @@ test('multiplexer task records bound goals, skills, timeouts and legal run lifec
   assert.throws(() => Model.queueTask(draft), /goal is required/);
   const task = Model.patchTask(draft, {
     title: 'Review migration', goal: 'Inspect the migration plan', agentId: 'reviewer',
-    providerId: 'relay', issueKey: 'team-42', skillNames: ['security', 'security'], edits: false,
+    providerId: 'relay', skillNames: ['security', 'security'], edits: false,
     commands: true, multiAgent: true, maxRunSeconds: 120,
   });
   assert.deepEqual(task.skillNames, ['security']);
-  assert.equal(task.issueKey, 'TEAM-42');
-  assert.throws(() => Model.patchTask(task, { issueKey: '../SECRET' }), /Invalid trackiX issue key/);
   const queued = Model.queueTask(task);
   const running = Model.transition(queued, 'running');
   assert.throws(() => Model.patchTask(running, { goal: 'changed while active' }), /Stop the running task/);
@@ -32,12 +30,6 @@ test('multiplexer task records bound goals, skills, timeouts and legal run lifec
   assert.throws(() => Model.setWorktree(task, { branch: 'main', baseCommit: 'bad', status: 'ready' }), /Invalid task worktree/);
   assert.throws(() => Model.setSessionWorkspaceRoot(Model.transition(Model.queueTask(task), 'running'), '/tmp/task-worktree'), /while the task is running/);
   assert.equal(Model.setSessionWorkspaceRoot(task, '/tmp/task-worktree').sessionWorkspaceRoot, '/tmp/task-worktree');
-  const completed = Model.transition(Model.transition(Model.queueTask({ ...task, verificationChecks: [{ name: 'unit suite', status: 'passed', callId: 'call:1', reason: 'safe', capturedAt: 1764670000000 }] }), 'running', { sessionId: 'session-safe' }), 'completed');
-  const bundle = Model.trailBundle([completed, Model.createTask({ goal: 'No linked issue' }, 'mux_other')]);
-  assert.equal(bundle.kind, 'codingagent-trail');
-  assert.deepEqual(bundle.records.map((record) => record.recordType), ['session', 'check']);
-  assert.deepEqual(bundle.records[1], { recordType: 'check', taskId: completed.id, issueKey: 'TEAM-42', sessionId: 'session-safe', checkName: 'unit suite', status: 'passed', callId: 'call:1', reason: 'safe', observedAt: '2025-12-02T10:06:40.000Z' });
-  assert.doesNotMatch(JSON.stringify(bundle), /migration plan|Review migration/);
 });
 
 test('CLI output tails persist in task state with UTF-8-safe byte bounds', () => {
@@ -299,7 +291,7 @@ test('task boards reject duplicate IDs and more than 100 records', () => {
 test('muxiX interchange keeps tasks reviewable and never carries runnable or resumable state', () => {
   const task = Model.patchTask(Model.createTask({}, 'mux_source_1'), {
     title: 'Review API', goal: 'Inspect the API', agentId: 'reviewer', providerId: 'relay',
-    issueKey: 'TEAM-8', skillNames: ['audit'], edits: true, commands: true, maxRunSeconds: 30, resumeOnRateLimit: false,
+    skillNames: ['audit'], edits: true, commands: true, maxRunSeconds: 30, resumeOnRateLimit: false,
     outputSchema: { type: 'object', properties: { report: { type: 'object', properties: { status: { type: 'string' } }, required: ['status'] } }, required: ['report'] },
   });
   const running = Model.transition(Model.transition(Model.queueTask(task), 'running', { sessionId: 'native-session-1' }), 'completed');
@@ -311,7 +303,6 @@ test('muxiX interchange keeps tasks reviewable and never carries runnable or res
   assert.equal(board.tasks[0].sourceSessionId, 'native-session-1');
   assert.equal(board.tasks[0].sessionId, undefined);
   assert.equal(board.tasks[0].outputTail, undefined, 'local CLI output is not included in portable muxiX interchange');
-  assert.equal(board.tasks[0].issueKey, 'TEAM-8');
   assert.match(board.tasks[0].importNote, /cannot be resumed/);
   assert.match(board.tasks[0].importNote, /route settings are not transferred/);
   assert.match(board.tasks[0].importNote, /provider-reset resume preference is not transferred/);
@@ -325,7 +316,6 @@ test('muxiX interchange keeps tasks reviewable and never carries runnable or res
   assert.deepEqual(imported.tasks[1].dependsOn, [imported.tasks[0].id]);
   assert.equal(imported.tasks[0].agentId, 'reviewer');
   assert.equal(imported.tasks[0].providerId, 'relay');
-  assert.equal(imported.tasks[0].issueKey, 'TEAM-8');
   assert.deepEqual(imported.tasks[0].outputSchema, task.outputSchema);
   assert.deepEqual(imported.tasks[0].skillNames, ['audit']);
   assert.match(imported.tasks[0].lastMessage, /not resumable here/);
@@ -337,57 +327,6 @@ test('muxiX interchange keeps tasks reviewable and never carries runnable or res
   const scheduledExport = Model.muxixBoard([scheduled]);
   assert.equal(scheduledExport.tasks[0].status, 'draft');
   assert.match(scheduledExport.tasks[0].importNote, /run time is not transferred/);
-  assert.throws(() => Model.importMuxixBoard({ ...board, tasks: [{ ...board.tasks[0], issueKey: '../SECRET' }] }), /invalid trackiX issue key/i);
-});
-
-test('trackiX trail Git snapshot references are bounded and repository relative', () => {
-  const task = Model.normalizeTask({ ...Model.createTask({ goal: 'Inspect changed files' }, 'mux_git_1'),
-    issueKey: 'TEAM-9', status: 'completed', sessionId: 'native_session_9' });
-  const bundle = Model.trailBundle([task], {
-    commit: 'a'.repeat(40), branch: 'feature/tracked-work', paths: ['src/change.js'],
-    omittedPaths: 0, insertions: 4, deletions: 1, observedAt: '2026-12-02T10:00:00Z',
-  });
-  const record = bundle.records.find((item) => item.recordType === 'git');
-  assert.deepEqual(record, {
-    recordType: 'git', taskId: task.id, issueKey: 'TEAM-9', sessionId: task.sessionId,
-    commit: 'a'.repeat(40), branch: 'feature/tracked-work', paths: ['src/change.js'],
-    omittedPaths: 0, insertions: 4, deletions: 1, observedAt: '2026-12-02T10:00:00.000Z',
-  });
-  assert.throws(() => Model.trailBundle([task], { commit: 'a'.repeat(40), paths: ['../outside'], observedAt: '2026-12-02T10:00:00Z' }), /unsafe repository-relative path/);
-  assert.throws(() => Model.trailBundle([task], { commit: 'a'.repeat(40), paths: Array.from({ length: 101 }, (_, index) => `f${index}`), observedAt: '2026-12-02T10:00:00Z' }), /path list exceeds/);
-});
-
-test('trackiX trail export reduces native session history to bounded content-free events and a checkpoint', () => {
-  const task = Model.normalizeTask({ ...Model.createTask({ goal: 'Inspect safe export' }, 'mux_trace_1'),
-    issueKey: 'TEAM-10', status: 'completed', sessionId: 'native_session_10' });
-  const session = { events: [
-    { index: 0, kind: 'user', value: { status: 'start', text: 'private prompt text' } },
-    { index: 1, kind: 'assistant', value: { status: 'act', step: 1, plan: 'private reasoning', action: { tool: 'read_file', args: { path: 'private/source.js' } } } },
-    { index: 2, kind: 'observation', value: { id: 'call:1', tool: 'read_file', ok: true, result: { content: 'private source content' } } },
-  ] };
-  const bundle = Model.trailBundle([task], undefined, { [task.sessionId]: session });
-  const trace = bundle.records.find((record) => record.recordType === 'trace');
-  const checkpoint = bundle.records.find((record) => record.recordType === 'checkpoint');
-  assert.equal(trace.events.length, 3);
-  assert.equal(trace.toolEvents, 1);
-  assert.equal(trace.events[1].tool, 'read_file');
-  assert.equal(trace.events[2].status, 'passed');
-  assert.equal(checkpoint.state, 'completed');
-  assert.equal(checkpoint.eventCount, 3);
-  assert.equal(checkpoint.capturedEvents, 3);
-  assert.equal(checkpoint.omittedEvents, 0);
-  assert.doesNotMatch(JSON.stringify(bundle), /private prompt|private reasoning|private\/source|private source content/);
-  assert.equal(Model.normalizeSessionTrace({ events: Array.from({ length: 60 }, (_, index) => ({ index, kind: 'user', value: { status: 'follow_up', text: 'private prompt' } })) }).events.length, Model.MAX_TRAIL_EVENTS);
-  assert.equal(Model.safeTraceEvent({ index: 3, kind: 'observation', value: { ok: true, tool: 'run_command', result: { outputLimited: true } } }, 3).status, 'failed');
-});
-
-test('trackiX trail export rejects bundles beyond the importer record limit', () => {
-  const tasks = Array.from({ length: 20 }, (_, index) => Model.normalizeTask({
-    ...Model.createTask({ goal: 'Export evidence' }, 'mux_limit_' + index),
-    issueKey: 'TEAM-' + (index + 1), status: 'completed', sessionId: 'native_limit_' + index,
-    verificationChecks: Array.from({ length: 50 }, (_, check) => ({ name: 'check-' + check, status: 'passed' })),
-  }));
-  assert.throws(() => Model.trailBundle(tasks), /exceeds 1000 records/);
 });
 
 test('per-task verification commands are normalized, cloned, and kept out of CLI tasks', () => {

@@ -6,11 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { MultiplexerBrowser, TOOL_NAMES, validateAction, validateUrl, validateFlowArgs } = require('../src/multiplexer-browser.cjs');
 
-function fixture({ holdNavigation = false, artifactRoot = '' } = {}) {
+function fixture({ holdNavigation = false, holdTitle = false, artifactRoot = '' } = {}) {
   const launched = [];
-  let releaseNavigation;
+  let releaseNavigation, releaseTitle;
   const page = {
-    url: () => 'https://example.test/', title: async () => 'Example', setDefaultTimeout() {},
+    url: () => 'https://example.test/', title: async () => { if (holdTitle) await new Promise(resolve => { releaseTitle = resolve; }); return 'Example'; }, setDefaultTimeout() {},
     goto: async url => { page.currentUrl = url; if (holdNavigation) await new Promise(resolve => { releaseNavigation = resolve; }); return { status: () => 200 }; },
     locator: selector => ({
       innerText: async () => selector === 'body' ? 'page content' : '',
@@ -23,7 +23,7 @@ function fixture({ holdNavigation = false, artifactRoot = '' } = {}) {
     launched.push({ profile, options, context });
     return context;
   } } };
-  return { launched, page, browser: new MultiplexerBrowser({ playwright, artifactRoot }) };
+  return { launched, page, browser: new MultiplexerBrowser({ playwright, artifactRoot }), releaseTitle: () => releaseTitle?.() };
 }
 
 async function main() {
@@ -83,14 +83,19 @@ async function main() {
   const { browser: cancelledBrowser } = fixture();
   await assert.rejects(() => cancelledBrowser.run('task-c', 'browser_snapshot', {}, { signal: AbortSignal.abort() }), /cancelled/);
   await cancelledBrowser.close();
-  const active = fixture({ holdNavigation: true });
+  const active = fixture({ holdNavigation: true, holdTitle: true });
   const abort = new AbortController();
   const navigation = active.browser.run('task-d', 'browser_navigate', { url: 'https://example.test/' }, { signal: abort.signal });
   await new Promise(resolve => setImmediate(resolve));
   abort.abort();
   await assert.rejects(() => navigation, /cancelled/);
   assert.equal(active.launched[0].context.didClose, true, 'cancellation closes the task browser to interrupt active Playwright work');
-  await active.browser.close();
+  let browserClosed = false;
+  const closing = active.browser.close().then(() => { browserClosed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(browserClosed, false, 'shutdown waits for the cancelled Playwright action to finish');
+  active.releaseTitle();
+  await closing;
   console.log('multiplexer browser: validation, isolated contexts, bounded actions, receipts, cancellation and cleanup passed');
 }
 

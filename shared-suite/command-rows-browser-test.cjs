@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
  try{
   const page=await browser.newPage();
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.locator('#suite-workspace-open').click();
   await page.evaluate(()=>window.originalCommand=document.querySelector('[data-command-id="workspace:search"]'));
   await page.locator('#sw-command-query').fill('Find and replace content');

@@ -192,6 +192,7 @@ class MultiplexerBrowser {
     this.artifactRoot = artifactRoot;
     this.workflowRoot = workflowRoot;
     this.contexts = new Map();
+    this.retiredContexts = new Set();
     this.recordings = new Map();
     this.closed = false;
   }
@@ -213,7 +214,7 @@ class MultiplexerBrowser {
       const pages = context.pages();
       const page = pages[0] || await context.newPage();
       page.setDefaultTimeout(10000);
-      entry = { context, page, busy: Promise.resolve() };
+      entry = { taskId, context, page, busy: Promise.resolve() };
       this.contexts.set(taskId, entry);
     }
     return entry;
@@ -263,7 +264,10 @@ class MultiplexerBrowser {
     const aborted = new Promise((resolve, reject) => {
       onAbort = () => {
         if (this.contexts.get(taskId) === entry) this.contexts.delete(taskId);
-        Promise.resolve(entry.context.close()).catch(() => {}).finally(() => reject(Error('Browser action cancelled.')));
+        this.retiredContexts.add(entry);
+        entry.closing = Promise.resolve(entry.context.close()).catch(() => {});
+        entry.closing.finally(() => reject(Error('Browser action cancelled.')));
+        entry.busy.finally(() => this.retiredContexts.delete(entry));
       };
       signal.addEventListener('abort', onAbort, { once: true });
       if (signal.aborted) onAbort();
@@ -335,8 +339,10 @@ class MultiplexerBrowser {
       await entry.busy.catch(() => {});
       await entry.context.close();
     }
+    const retired = [...this.retiredContexts].filter(item => item.taskId === taskId);
+    await Promise.allSettled(retired.map(item => item.busy));
     if (this.artifactRoot && /^[A-Za-z0-9_-]{1,100}$/.test(taskId)) await fs.rm(path.join(this.artifactRoot, taskId), { recursive: true, force: true });
-    return !!entry;
+    return !!entry || retired.length > 0;
   }
 
   async readScreenshot(taskId, assetId) {
@@ -350,11 +356,13 @@ class MultiplexerBrowser {
   async close() {
     if (this.closed) return;
     this.closed = true;
-    const entries = [...this.contexts.entries()];
+    const entries = [...this.contexts.values(), ...this.retiredContexts];
     this.contexts.clear();
-    await Promise.allSettled(entries.map(async ([, entry]) => {
+    this.retiredContexts.clear();
+    await Promise.allSettled(entries.map(async entry => {
+      if (entry.closing) await entry.closing;
+      else await entry.context.close();
       await entry.busy.catch(() => {});
-      await entry.context.close();
     }));
   }
 }

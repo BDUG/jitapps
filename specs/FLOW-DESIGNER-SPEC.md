@@ -171,7 +171,7 @@ updates after graph edits, resize and zoom.
   the relay-side client and verifies the task container exits and is removed after
   its in-container deadline. Run it against each image proposed for release.
 - `AGENT_DOCKER_IMAGE=<sha256-pinned-image> node
-  automatextiX/agent-task-docker-integration-browser-test.cjs` exercises the full
+  webapps/automatextiX/agent-task-docker-integration-browser-test.cjs` exercises the full
   Flow Agent-task route against the host-configured Docker isolation. It requires
   Docker plus the local pinned image and verifies the non-root command receipt,
   workspace readback, fresh verification after the generated file is observed,

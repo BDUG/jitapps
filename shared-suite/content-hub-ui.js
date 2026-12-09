@@ -8,7 +8,7 @@
   const base = new URL("../", document.currentScript.src),
     tool =
       A?.name ||
-      (location.pathname.includes("/shelliX/") ? "shelliX" : "desktop"),
+      (location.pathname.includes("/webapps/shelliX/") ? "shelliX" : "desktop"),
     make = (tag, text) => {
       const n = document.createElement(tag);
       if (text !== undefined) n.textContent = text;
@@ -122,12 +122,12 @@
         .filter((a) => /^[A-Za-z0-9_-]+$/.test(a.id))
         .map((a) => ({ route: a.id + "/", tool: a.id, name: a.name })),
       {
-        route: "sketchiX/sketch.html",
+        route: "webapps/sketchiX/sketch.html",
         tool: "sketchiX sketch editor",
         name: "sketchiX sketch editor",
       },
       {
-        route: "sketchiX/shape.html",
+        route: "webapps/sketchiX/shape.html",
         tool: "sketchiX shape editor",
         name: "sketchiX shape editor",
       },

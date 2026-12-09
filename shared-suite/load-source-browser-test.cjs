@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),{chromium}=require('playwright');
 (async()=>{const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});try{
  const page=await browser.newPage({viewport:{width:1550,height:1050}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto((process.env.BASE_URL||'http://127.0.0.1:8000')+'/mindiX/');
+ await page.goto((process.env.BASE_URL||'http://127.0.0.1:8000')+'/webapps/mindiX/');
  await page.evaluate(async()=>{
   await SuiteDisk.write('map.json',new Blob([JSON.stringify(SuiteAgentAdapter.snapshot())],{type:'application/json'}));
   const c=document.createElement('canvas');c.width=c.height=40;c.getContext('2d').fillRect(0,0,40,40);

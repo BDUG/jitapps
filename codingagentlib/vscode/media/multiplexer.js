@@ -2,10 +2,51 @@
 (() => {
   const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
+  const teamPlanSaveButton = $('save-team-plan');
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const header = document.querySelector('header');
+  if (header && typeof ResizeObserver === 'function') {
+    const headerObserver = new ResizeObserver(() => document.documentElement.style.setProperty('--multiplexer-header-height', `${Math.ceil(header.getBoundingClientRect().height)}px`));
+    headerObserver.observe(header);
+  } else if (header) {
+    document.documentElement.style.setProperty('--multiplexer-header-height', `${Math.ceil(header.getBoundingClientRect().height)}px`);
+  }
   let fleetScrollSaveTimer = null;
   let fleetDeferredTimer = null;
+  let kanbanResultAnnouncementTimer = null;
+  let lastKanbanResultAnnouncement = '';
+  let advancedTaskCreationPending = false;
+  let pendingTaskAction = '';
+  let pendingQueueAction = '';
+  let pendingQueueStop = false;
+  let pendingTaskControl = null;
+  let pendingTaskRunId = '';
+  let pendingTaskReviewAction = null;
+  let pendingTaskQueueId = '';
+  let pendingTaskDeleteId = '';
+  let pendingTaskDeleteFocus = null;
+  let pendingTaskDeleteRequestId = '';
+  let pendingTaskDeleteRequestFocus = null;
+  let pendingTaskTemplateDeleteId = '';
+  let pendingTaskTemplateDeleteRequestId = '';
+  let pendingTaskTemplateDeleteFocus = null;
+  let pendingTeamPlanReplaceRequestId = '';
+  let pendingTeamPlanReplaceDraft = null;
+  let pendingTeamSpecificationRequestId = '';
+  let pendingTeamSpecification = null;
+  let pendingFleetViewDeleteRequestId = '';
+  let pendingFleetViewDeleteName = '';
+  let pendingFleetViewDeleteFocus = null;
+  let pendingTaskWorktreeAction = null;
+  let pendingTaskMessageAction = null;
+  let pendingTaskComment = null;
+  let pendingTaskActionId = '';
+  let pendingTaskActionFocusId = '';
+  let pendingTaskActionButtonNodes = null;
+  let pendingTaskActionControlStates = null;
   const savedWebviewState = vscode.getState?.();
   let deferredAttention = Object.fromEntries(Object.entries(savedWebviewState?.deferredAttention || {}).filter(([key, until]) => typeof key === 'string' && key.length <= 2048 && Number.isFinite(until) && until > Date.now() && until <= Date.now() + 24 * 60 * 60 * 1000).slice(-500));
+  let selectedPermissionScope = ['global', 'workspace', 'task', 'newTask'].includes(savedWebviewState?.permissionScope) ? savedWebviewState.permissionScope : 'global';
   let taskView = savedWebviewState && typeof savedWebviewState === 'object' && ['flow','queue'].includes(savedWebviewState.taskView) ? savedWebviewState.taskView : 'kanban';
   let kanbanFilter = savedWebviewState && typeof savedWebviewState.kanbanFilter === 'string' ? savedWebviewState.kanbanFilter : 'all';
   let kanbanPriorityFilter = savedWebviewState && typeof savedWebviewState.kanbanPriorityFilter === 'string' ? savedWebviewState.kanbanPriorityFilter : 'all';
@@ -18,8 +59,20 @@
   let kanbanWorkspaceRoot = typeof savedWebviewState?.kanbanWorkspaceRoot === 'string' ? savedWebviewState.kanbanWorkspaceRoot : '';
   let kanbanTaskOrderByWorkspace = savedWebviewState?.kanbanTaskOrderByWorkspace && typeof savedWebviewState.kanbanTaskOrderByWorkspace === 'object' && !Array.isArray(savedWebviewState.kanbanTaskOrderByWorkspace) ? Object.fromEntries(Object.entries(savedWebviewState.kanbanTaskOrderByWorkspace).slice(-20).map(([root, lanes]) => [root, Object.fromEntries(Object.entries(lanes || {}).slice(0, 20).map(([lane, ids]) => [lane, Array.isArray(ids) ? ids.filter(id => typeof id === 'string' && id.length <= 180).slice(0, 100) : []]))])) : {};
   const KANBAN_LANES = ['backlog', 'ready', 'in-progress', 'review', 'done', 'attention', 'lost'];
+  const KANBAN_COLUMN_WIDTH_MIN = 190;
+  const KANBAN_COLUMN_WIDTH_MAX = 800;
+  const isKanbanLaneKey = (key) => KANBAN_LANES.includes(key) || /^agent:.{1,180}$/u.test(key);
+  let kanbanColumnWidthsByWorkspace = savedWebviewState?.kanbanColumnWidthsByWorkspace && typeof savedWebviewState.kanbanColumnWidthsByWorkspace === 'object' && !Array.isArray(savedWebviewState.kanbanColumnWidthsByWorkspace)
+    ? Object.fromEntries(Object.entries(savedWebviewState.kanbanColumnWidthsByWorkspace)
+      .filter(([root, lanes]) => typeof root === 'string' && root.length <= 2048 && lanes && typeof lanes === 'object' && !Array.isArray(lanes))
+      .slice(-20)
+      .map(([root, lanes]) => [root, Object.fromEntries(Object.entries(lanes)
+        .filter(([key, width]) => isKanbanLaneKey(key) && Number.isInteger(width) && width >= KANBAN_COLUMN_WIDTH_MIN && width <= KANBAN_COLUMN_WIDTH_MAX)
+        .slice(0, 200))]))
+    : {};
   let kanbanCollapsedTasks = new Set(Array.isArray(savedWebviewState?.kanbanCollapsedTasks) ? savedWebviewState.kanbanCollapsedTasks.filter((id) => typeof id === 'string' && id.length <= 180).slice(0, 100) : []);
   let kanbanCollapsedLanes = Array.isArray(savedWebviewState?.kanbanCollapsedLanes) ? [...new Set(savedWebviewState.kanbanCollapsedLanes.filter((key) => typeof key === 'string' && (KANBAN_LANES.includes(key) || /^agent:.{1,180}$/u.test(key))))].slice(0, 200) : [];
+  let kanbanDetailStates = new Map(Object.entries(savedWebviewState?.kanbanDetailStates || {}).filter(([key, open]) => typeof key === 'string' && key.length <= 8192 && key.indexOf('\u0000') !== key.lastIndexOf('\u0000') && typeof open === 'boolean').slice(-1000));
   let draggingKanbanTaskId = '';
   let kanbanSavedViews = Array.isArray(savedWebviewState?.kanbanSavedViews) ? savedWebviewState.kanbanSavedViews.filter((view) => view && typeof view === 'object' && typeof view.name === 'string' && view.name.trim().length <= 40 && view.name.trim() && typeof view.search === 'string' && ['all', 'attention', 'active', 'review', 'ready', 'draft', 'queued', 'done'].includes(view.filter) && ['all', 'urgent', 'high', 'normal', 'low'].includes(view.priority) && (view.due === undefined || ['all', 'overdue', 'today', 'next7', 'none'].includes(view.due)) && typeof view.label === 'string' && (view.agent === undefined || (typeof view.agent === 'string' && view.agent.length <= 180)) && (view.role === undefined || (typeof view.role === 'string' && view.role.length <= 180)) && (view.groupBy === undefined || ['status', 'agent'].includes(view.groupBy))).slice(0, 12).map((view) => ({ name: view.name.trim(), search: view.search.slice(0, 160), filter: view.filter, priority: view.priority, due: view.due || 'all', label: view.label.slice(0, 32), agent: view.agent || '', role: view.role || '', groupBy: view.groupBy || 'status' })) : [];
   const FLEET_VIEW_FILTERS = ['all', 'attention', 'review', 'running', 'ready', 'draft', 'queued', 'overdue', 'dueSoon', 'deferred'];
@@ -36,7 +89,8 @@
   let agentRosterMode = savedWebviewState?.agentRosterMode === 'roles' ? 'roles' : 'owners';
   let agentRosterStateFiltersOpen = savedWebviewState?.agentRosterStateFiltersOpen && typeof savedWebviewState.agentRosterStateFiltersOpen === 'object'
     ? Object.fromEntries(Object.entries(savedWebviewState.agentRosterStateFiltersOpen).filter(([id, open]) => typeof id === 'string' && id.length > 0 && id.length <= 180 && open === true).slice(-100)) : {};
-  const state = { tasks: [], fleet: [], agents: [], skills: [], providers: [], multiAgentRoles: [], toolChoices: [], taskTemplates: [], taskTemplateError: '', taskFollowups: {}, teamPlan: null, teamPlanId: '', teamPlanAgents: [], teamPlanBusy: false, followupIndex: -1, followupAccepted: false, followupPreview: false, followupOriginalGoal: '', selectedId: '', selectedTaskIds: [], taskFilesTaskId: '', taskFiles: [], taskFilesPage: 0, taskSearchResult: null, taskSearchPage: 0, queueActive: false, activeTaskId: '', activeTaskIds: [], launchingTaskId: '', fleetFilter: savedWebviewState && FLEET_VIEW_FILTERS.includes(savedWebviewState.fleetFilter) ? savedWebviewState.fleetFilter : 'attention', fleetMoreFiltersOpen: savedWebviewState?.fleetMoreFiltersOpen === true || FLEET_MORE_FILTERS.includes(savedWebviewState?.fleetFilter), fleetAgentFilter: typeof savedWebviewState?.fleetAgentFilter === 'string' ? savedWebviewState.fleetAgentFilter : '', fleetSearch: typeof savedWebviewState?.fleetSearch === 'string' ? savedWebviewState.fleetSearch.slice(0, 160) : '', fleetActiveView: typeof savedWebviewState?.fleetActiveView === 'string' ? savedWebviewState.fleetActiveView : '', fleetReturnTask: savedWebviewState?.fleetReturnTask && typeof savedWebviewState.fleetReturnTask.id === 'string' && typeof savedWebviewState.fleetReturnTask.workspaceRoot === 'string' ? savedWebviewState.fleetReturnTask : null, fleetScrollTop: Number.isFinite(savedWebviewState?.fleetScrollTop) ? Math.max(0, Math.min(1000000, savedWebviewState.fleetScrollTop)) : 0, graphZoom: 1, graphConfigPendingId: '', editorDraftDirty: false, editorDraftTaskId: '', graphConfigDraftDirty: false, graphConfigDraftIds: [] };
+  const state = { tasks: [], fleet: [], fleetCoverageStale: false, agents: [], skills: [], providers: [], multiAgentRoles: [], toolChoices: [], taskTemplates: [], taskTemplateError: '', taskFollowups: {}, teamPlan: null, teamPlanId: '', teamPlanAgents: [], teamPlanBusy: false, teamPlanDraftDirty: false, followupIndex: -1, followupAccepted: false, followupPreview: false, followupOriginalGoal: '', selectedId: '', selectedTaskIds: [], taskFilesTaskId: '', taskFiles: [], taskFilesPage: 0, taskSearchResult: null, taskSearchPage: 0, queueActive: false, activeTaskId: '', activeTaskIds: [], launchingTaskId: '', fleetFilter: savedWebviewState && FLEET_VIEW_FILTERS.includes(savedWebviewState.fleetFilter) ? savedWebviewState.fleetFilter : 'attention', fleetMoreFiltersOpen: savedWebviewState?.fleetMoreFiltersOpen === true || FLEET_MORE_FILTERS.includes(savedWebviewState?.fleetFilter), fleetAgentFilter: typeof savedWebviewState?.fleetAgentFilter === 'string' ? savedWebviewState.fleetAgentFilter : '', fleetSearch: typeof savedWebviewState?.fleetSearch === 'string' ? savedWebviewState.fleetSearch.slice(0, 160) : '', fleetActiveView: typeof savedWebviewState?.fleetActiveView === 'string' ? savedWebviewState.fleetActiveView : '', fleetReturnTask: savedWebviewState?.fleetReturnTask && typeof savedWebviewState.fleetReturnTask.id === 'string' && typeof savedWebviewState.fleetReturnTask.workspaceRoot === 'string' ? savedWebviewState.fleetReturnTask : null, fleetScrollTop: Number.isFinite(savedWebviewState?.fleetScrollTop) ? Math.max(0, Math.min(1000000, savedWebviewState.fleetScrollTop)) : 0, graphZoom: 1, graphMultiSelectMode: false, graphConfigPendingId: '', graphConfigPendingFields: [], editorDraftDirty: false, editorDraftTaskId: '', graphConfigDraftDirty: false, graphConfigDraftIds: [] };
+  const kanbanDetailKey = (taskId, className) => `${state.workspaceRoot || kanbanWorkspaceRoot || ''}\u0000${taskId}\u0000${className}`;
   if (!fleetSavedViews.some((view) => view.name === state.fleetActiveView)) state.fleetActiveView = '';
   const TASK_FILE_PAGE_SIZE = 100;
   kanbanFilter = ['all', 'attention', 'active', 'review', 'ready', 'draft', 'queued', 'done'].includes(kanbanFilter) ? kanbanFilter : 'all';
@@ -54,54 +108,444 @@
   let graphConfigRequestCounter = 0;
   let multiplexerFullscreen = false;
   let activeMultiplexerTab = 'board';
-  const post = (command, extra = {}) => vscode.postMessage({ command, ...extra });
+  let pendingEditorDiscard = null;
+  let acceptedEditTaskResponse = null;
+  const requestEditorDiscard = (onConfirm, { clearGraph = false, focusTarget = document.activeElement } = {}) => {
+    const hasEditorDraft = !!state.editorDraftDirty, hasGraphDraft = !!state.graphConfigDraftDirty;
+    if (!hasEditorDraft && !(clearGraph && hasGraphDraft)) { onConfirm(); return true; }
+    if (pendingEditorDiscard) return false;
+    const requestId = `task-editor-discard-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    pendingEditorDiscard = { requestId, onConfirm, clearGraph, hasEditorDraft, focusTarget };
+    post('confirmTaskEditorClose', { requestId, scope: editingGlobalTemplate ? 'template' : 'task', includeEditorDraft: hasEditorDraft, includeGraphDraft: clearGraph && hasGraphDraft });
+    return false;
+  };
+  const post = (command, extra = {}) => {
+    const discardsEditorDraft = ['openFleetTask', 'selectWorkspace', 'removeWorkspaceProject', 'switchTaskWorktree', 'editTask'].includes(command)
+      || (['deleteTask', 'archiveTask'].includes(command) && extra.id === state.editorDraftTaskId);
+    if ((state.editorDraftDirty || state.graphConfigDraftDirty) && discardsEditorDraft) { requestEditorDiscard(() => { clearEditorDraft(); clearGraphDraft(); vscode.postMessage({ command, ...extra }); }, { clearGraph: true }); return; }
+    vscode.postMessage({ command, ...extra });
+  };
+  const requestTaskDelete = (task, focusSnapshot = null) => {
+    if (pendingTaskDeleteId || !task) return false;
+    requestEditorDiscard(() => {
+      pendingTaskDeleteId = task.id; pendingTaskDeleteFocus = focusSnapshot;
+      pendingTaskDeleteRequestFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      pendingTaskDeleteRequestId = `task-delete-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      for (const control of document.querySelectorAll('[data-task-delete], .task-queue-actions .danger')) {
+        const matchesTask = control.dataset.taskId === task.id || control.closest?.('[data-task-id]')?.dataset.taskId === task.id;
+        control.disabled = true;
+        if (matchesTask) {
+          control.textContent = 'Confirming…'; control.title = `Confirm deletion of ${task.title}.`;
+          control.setAttribute('aria-label', `Confirming deletion of ${task.title}`); control.setAttribute('aria-description', control.title); control.setAttribute('aria-busy', 'true');
+        } else {
+          control.title = `Wait for deletion of ${task.title} to finish.`; control.setAttribute('aria-description', control.title);
+        }
+      }
+      vscode.postMessage({ command: 'confirmDeleteTask', id: task.id, requestId: pendingTaskDeleteRequestId });
+    }, { clearGraph: true });
+    return true;
+  };
+  const approvalScopes = document.createElement('fieldset'); approvalScopes.className = 'auto-approve-scopes';
+  approvalScopes.append(Object.assign(document.createElement('legend'), { textContent: 'Apply settings to' }));
+  const permissionScopeInput = (id, value, label, title) => { const wrapper = document.createElement('label'); wrapper.className = 'check'; const input = document.createElement('input'); input.id = id; input.type = 'radio'; input.name = 'permission-scope'; input.value = value; input.title = title; input.setAttribute('aria-label', label); wrapper.append(input, document.createTextNode(label)); approvalScopes.append(wrapper); return input; };
+  const permissionScopeGlobal = permissionScopeInput('permission-scope-global', 'global', 'Global', 'Set defaults used by all workspaces unless overridden.');
+  const permissionScopeWorkspace = permissionScopeInput('permission-scope-workspace', 'workspace', 'Workspace', 'Set defaults for the current workspace; unset fields inherit global defaults.');
+  const permissionScopeTask = permissionScopeInput('permission-scope-task', 'task', 'Selected task', 'Set permissions for the currently selected built-in task.');
+  const permissionScopeNewTask = permissionScopeInput('permission-scope-new-task', 'newTask', 'New task', 'Set defaults copied into new task drafts; unset fields inherit workspace defaults.');
+  const permissionResetButton = (id, label, title) => { const button = document.createElement('button'); button.id = id; button.type = 'button'; button.textContent = label; button.title = title; return button; };
+  $('auto-approve-runs')?.replaceWith(approvalScopes);
+  const newTaskDefaults = document.createElement('fieldset'); newTaskDefaults.className = 'new-task-permission-defaults';
+  const permissionSettingsLegend = Object.assign(document.createElement('legend'), { textContent: 'New task permission defaults' });
+  newTaskDefaults.append(permissionSettingsLegend);
+  const newTaskDefaultInput = (id, label, title) => { const wrapper = document.createElement('label'); wrapper.className = 'check'; const input = document.createElement('input'); input.id = id; input.type = 'checkbox'; input.title = title; input.setAttribute('aria-label', label); wrapper.append(input, document.createTextNode(label)); newTaskDefaults.append(wrapper); return input; };
+  const newTaskEditsDefault = newTaskDefaultInput('new-task-default-edits', 'Allow edits', 'Allow new tasks to edit workspace files by default.');
+  const newTaskToolsDefault = newTaskDefaultInput('new-task-default-tools', 'Commands and tools', 'Allow new tasks to use commands and local tools by default.');
+  const newTaskAutoApproveDefault = newTaskDefaultInput('new-task-default-auto-approve', 'Auto-approve', 'Skip the Start run confirmation for new built-in tasks by default.');
+  const newTaskEditsReset = permissionResetButton('permission-edits-inherit', 'Inherit', 'Remove this scope override and inherit from its parent.');
+  const newTaskToolsReset = permissionResetButton('permission-tools-inherit', 'Inherit', 'Remove this scope override and inherit from its parent.');
+  const newTaskAutoApproveReset = permissionResetButton('permission-auto-approve-inherit', 'Inherit', 'Remove this scope override and inherit from its parent.');
+  newTaskEditsDefault.closest('label').after(newTaskEditsReset);
+  newTaskToolsDefault.closest('label').after(newTaskToolsReset);
+  newTaskAutoApproveDefault.closest('label').after(newTaskAutoApproveReset);
+  const permissionSettingsDescription = Object.assign(document.createElement('small'), { className: 'permission-settings-description' });
+  newTaskDefaults.append(permissionSettingsDescription);
+  const headerDefaultsToggle = document.createElement('button'); headerDefaultsToggle.type = 'button'; headerDefaultsToggle.className = 'header-defaults-toggle'; headerDefaultsToggle.textContent = 'Permission settings'; headerDefaultsToggle.title = 'Show or hide permission scopes and settings.'; headerDefaultsToggle.setAttribute('aria-controls', 'auto-approve-scopes new-task-permission-defaults'); headerDefaultsToggle.setAttribute('aria-expanded', 'false'); headerDefaultsToggle.hidden = true;
+  approvalScopes.classList.add('auto-approve-scopes'); approvalScopes.id = 'auto-approve-scopes'; newTaskDefaults.id = 'new-task-permission-defaults';
+  approvalScopes.after(newTaskDefaults); newTaskDefaults.after(headerDefaultsToggle);
+  const narrowHeaderDefaults = window.matchMedia('(max-width: 520px)');
+  let headerDefaultsExpanded = false;
+  function syncHeaderDefaults(view = activeMultiplexerTab, reset = false) {
+    const compact = view === 'quick-task' || narrowHeaderDefaults.matches;
+    if (compact) {
+      if (reset) headerDefaultsExpanded = false;
+      approvalScopes.hidden = newTaskDefaults.hidden = !headerDefaultsExpanded;
+      headerDefaultsToggle.hidden = false;
+      headerDefaultsToggle.textContent = headerDefaultsExpanded ? 'Hide permission settings' : 'Permission settings';
+      headerDefaultsToggle.setAttribute('aria-expanded', String(headerDefaultsExpanded));
+    } else {
+      headerDefaultsExpanded = false;
+      approvalScopes.hidden = newTaskDefaults.hidden = false;
+      headerDefaultsToggle.hidden = true;
+      headerDefaultsToggle.setAttribute('aria-expanded', 'false');
+    }
+  }
+  headerDefaultsToggle.onclick = () => {
+    headerDefaultsExpanded = approvalScopes.hidden || newTaskDefaults.hidden;
+    syncHeaderDefaults(activeMultiplexerTab);
+  };
+  const onHeaderDefaultsViewportChange = () => syncHeaderDefaults(activeMultiplexerTab, true);
+  if (typeof narrowHeaderDefaults.addEventListener === 'function') narrowHeaderDefaults.addEventListener('change', onHeaderDefaultsViewportChange);
+  else narrowHeaderDefaults.addListener(onHeaderDefaultsViewportChange);
+  syncHeaderDefaults();
   const tabBar = document.createElement('nav'); tabBar.className = 'multiplexer-tabs'; tabBar.setAttribute('role', 'tablist'); tabBar.setAttribute('aria-label', 'Agent Multiplexer views');
   const tabDefinitions = [
-    { id: 'tab-board', label: 'Board', panel: 'board' },
-    { id: 'tab-fleet', label: 'Fleet', panel: 'fleet' },
-    { id: 'tab-attention', label: 'Attention needed', panel: 'attention' },
-    { id: 'tab-info', label: 'Info', panel: 'info' },
-    { id: 'workspace-projects', label: 'Projects', panel: 'projects' },
-    { id: 'global-task-config', label: 'Global task config', panel: 'global-config' },
-    { id: 'guided-setup', label: 'Quick task', panel: 'quick-task' },
-    { id: 'open-team-planner', label: 'Plan a team', panel: 'team-planner' },
-    { id: 'review-diffs', label: 'Review task hunks', panel: 'review' },
+    { id: 'tab-board', label: 'Board', accessibleLabel: 'Project task board', panel: 'board' },
+    { id: 'tab-fleet', label: 'Fleet', accessibleLabel: 'Cross-project task fleet', panel: 'fleet' },
+    { id: 'tab-attention', label: 'Attention', accessibleLabel: 'Attention needed', panel: 'attention' },
+    { id: 'tab-info', label: 'Info', accessibleLabel: 'Workspace overview', panel: 'info' },
+    { id: 'workspace-projects', label: 'Projects', accessibleLabel: 'Workspace projects', panel: 'projects' },
+    { id: 'global-task-config', label: 'Config', accessibleLabel: 'Global task configuration', panel: 'global-config' },
+    { id: 'guided-setup', label: 'Quick task', accessibleLabel: 'Create a quick task', panel: 'quick-task' },
+    { id: 'open-team-planner', label: 'Plan a team', accessibleLabel: 'Plan a multi-agent team', panel: 'team-planner' },
+    { id: 'review-diffs', label: 'Review', accessibleLabel: 'Review task changes', panel: 'review' },
   ];
   const tabButtons = new Map();
   const mainPanel = document.querySelector('main');
   const taskConfigDialog = document.createElement('dialog'); taskConfigDialog.id = 'task-config-dialog'; taskConfigDialog.className = 'task-config-dialog';
   const taskDialogHeader = document.createElement('div'); taskDialogHeader.className = 'task-dialog-header';
-  const taskDialogTitle = document.createElement('h2'); taskDialogTitle.textContent = 'Task configuration';
+  const taskDialogTitle = document.createElement('h2'); taskDialogTitle.id = 'task-config-title'; taskDialogTitle.textContent = 'Task configuration';
+  taskConfigDialog.setAttribute('aria-labelledby', taskDialogTitle.id);
+  const taskDialogStatus = document.createElement('p'); taskDialogStatus.id = 'task-dialog-status'; taskDialogStatus.className = 'task-dialog-status'; taskDialogStatus.setAttribute('role', 'status'); taskDialogStatus.setAttribute('aria-live', 'polite'); taskDialogStatus.hidden = true;
+  const taskDialogDirty = document.createElement('span'); taskDialogDirty.className = 'task-dialog-dirty'; taskDialogDirty.textContent = 'Unsaved changes'; taskDialogDirty.setAttribute('role', 'status'); taskDialogDirty.setAttribute('aria-live', 'polite'); taskDialogDirty.hidden = true;
   const closeTaskDialog = document.createElement('button'); closeTaskDialog.type = 'button'; closeTaskDialog.textContent = 'Close'; closeTaskDialog.setAttribute('aria-label', 'Close task configuration');
-  closeTaskDialog.onclick = () => taskConfigDialog.close(); taskDialogHeader.append(taskDialogTitle, closeTaskDialog); taskConfigDialog.append(taskDialogHeader);
+  let taskDialogReturnFocus = null, taskDialogCloseRequestId = '';
+  const requestCloseTaskDialog = () => {
+    if (pendingTaskAction) { statusText(`Wait for ${taskActionPendingLabel(pendingTaskAction)} to finish before closing.`); return false; }
+    if (taskDialogCloseRequestId) return false;
+    if (state.editorDraftDirty) {
+      taskDialogCloseRequestId = `task-editor-close-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      closeTaskDialog.disabled = true;
+      post('confirmTaskEditorClose', { requestId: taskDialogCloseRequestId, scope: editingGlobalTemplate ? 'template' : 'task' });
+      return false;
+    }
+    taskConfigDialog.close(); return true;
+  };
+  closeTaskDialog.onclick = requestCloseTaskDialog; taskDialogHeader.append(taskDialogTitle, taskDialogDirty, closeTaskDialog); taskConfigDialog.append(taskDialogHeader, taskDialogStatus);
+  taskConfigDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    requestCloseTaskDialog();
+  });
   const taskEditor = document.querySelector('.editor');
+  $('editor-title')?.remove();
+  taskEditor?.setAttribute('aria-label', 'Task settings');
   let editingGlobalTemplate = null;
   const templateEditBanner = document.createElement('section'); templateEditBanner.className = 'global-template-editor-banner'; templateEditBanner.hidden = true;
   templateEditBanner.append(Object.assign(document.createElement('h3'), { textContent: 'Edit global task template' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Edit the same detailed task settings used for project tasks. Saving updates this reusable template only; it does not change existing tasks or start work.' }));
-  const templateEditNameLabel = document.createElement('label'); templateEditNameLabel.textContent = 'Template name'; const templateEditName = document.createElement('input'); templateEditName.id = 'template-edit-name'; templateEditName.maxLength = 80; templateEditName.required = true; templateEditNameLabel.append(templateEditName); templateEditBanner.append(templateEditNameLabel);
-  if (taskEditor) { taskConfigDialog.append(templateEditBanner, taskEditor); } document.body.append(taskConfigDialog);
-  taskConfigDialog.addEventListener('close', () => { if (!editingGlobalTemplate) return; editingGlobalTemplate = null; templateEditBanner.hidden = true; taskConfigDialog.removeAttribute('data-editing-template'); taskDialogTitle.textContent = 'Task configuration'; $('save-task').textContent = 'Save task'; });
+  const templateEditNameLabel = document.createElement('label'); templateEditNameLabel.textContent = 'Template name'; const templateEditName = document.createElement('input'); templateEditName.id = 'template-edit-name'; templateEditName.maxLength = 80; templateEditName.required = true; templateEditName.setAttribute('aria-describedby', 'template-edit-name-error'); const templateEditNameError = document.createElement('small'); templateEditNameError.id = 'template-edit-name-error'; templateEditNameError.className = 'template-field-error'; templateEditNameError.hidden = true; templateEditNameLabel.append(templateEditName, templateEditNameError); templateEditBanner.append(templateEditNameLabel);
+  if (taskEditor) { taskEditor.insertBefore(templateEditBanner, taskEditor.firstChild); taskConfigDialog.append(taskEditor); } document.body.append(taskConfigDialog);
+  taskConfigDialog.addEventListener('close', () => { if (editingGlobalTemplate) { clearEditorDraft(); editingGlobalTemplate = null; templateEditBanner.hidden = true; taskConfigDialog.removeAttribute('data-editing-template'); taskDialogTitle.textContent = 'Task configuration'; $('save-task').textContent = 'Save task'; statusText('Global template edits were not saved.'); return; } if (state.editorDraftDirty) statusText('Task edits are unsaved. Reopen this task configuration to save them; switching tasks will discard these edits.'); });
+  taskConfigDialog.addEventListener('close', () => {
+    const previous = taskDialogReturnFocus;
+    taskDialogReturnFocus = null;
+    requestAnimationFrame(() => {
+      const card = [...document.querySelectorAll('.kanban-task,.task-card')].find((item) => item.dataset.taskId === state.selectedId);
+      const fallback = card?.querySelector('.kanban-task-config,.task-title');
+      const target = previous?.isConnected && !previous.matches(':disabled') && previous.getClientRects().length ? previous : fallback?.isConnected && !fallback.matches(':disabled') && fallback.getClientRects().length ? fallback : $('kanban-view-button');
+      target?.focus({ preventScroll: true });
+    });
+  });
   const graphConfigDialog = $('graph-config-dialog');
   const graphConfigPanel = graphConfigDialog?.querySelector('.graph-config');
   const graphConfigHeader = graphConfigDialog?.querySelector('.graph-config-dialog-header');
   const graphConfigClose = $('close-graph-config');
   if (graphConfigDialog && graphConfigPanel && graphConfigHeader) {
+    let graphConfigReturnFocus = null;
+    const graphConfigDirty = document.createElement('span'); graphConfigDirty.className = 'task-dialog-dirty'; graphConfigDirty.textContent = 'Unapplied changes'; graphConfigDirty.setAttribute('role', 'status'); graphConfigDirty.setAttribute('aria-live', 'polite'); graphConfigDirty.hidden = true; graphConfigHeader.insertBefore(graphConfigDirty, graphConfigClose);
     document.body.append(graphConfigDialog);
-    graphConfigClose.onclick = () => graphConfigDialog.close();
-    graphConfigDialog.addEventListener('click', (event) => { if (event.target === graphConfigDialog) graphConfigDialog.close(); });
+    const requestCloseGraphConfig = () => {
+      if (state.graphConfigPendingId) { statusText('Wait for the selected task settings to finish saving before closing.'); return false; }
+      return requestEditorDiscard(() => graphConfigDialog.close(), { clearGraph: true });
+    };
+    graphConfigClose.onclick = requestCloseGraphConfig;
+    graphConfigDialog.addEventListener('cancel', (event) => { event.preventDefault(); requestCloseGraphConfig(); });
+    graphConfigDialog.addEventListener('click', (event) => { if (event.target === graphConfigDialog) requestCloseGraphConfig(); });
+    graphConfigDialog.addEventListener('close', () => {
+      const previous = graphConfigReturnFocus; graphConfigReturnFocus = null;
+      requestAnimationFrame(() => {
+        const opener = $('graph-config-open');
+        const target = previous?.isConnected && !previous.matches(':disabled') && previous.getClientRects().length
+          ? previous : opener?.isConnected && !opener.disabled && opener.getClientRects().length ? opener : $('task-graph');
+        target?.focus({ preventScroll: true });
+      });
+    });
     const toolbar = document.querySelector('.graph-toolbar');
     if (toolbar) {
+      const zoomLevel = document.createElement('span'); zoomLevel.id = 'graph-zoom-level'; zoomLevel.className = 'graph-zoom-level'; zoomLevel.setAttribute('role', 'status'); zoomLevel.setAttribute('aria-live', 'polite'); zoomLevel.setAttribute('aria-atomic', 'true');
+      $('graph-zoom-in').after(zoomLevel);
+      syncGraphZoomControls(false);
+      const multiSelect = document.createElement('button'); multiSelect.type = 'button'; multiSelect.id = 'graph-multi-select';
+      multiSelect.setAttribute('aria-pressed', String(!!state.graphMultiSelectMode));
+      multiSelect.textContent = state.graphMultiSelectMode ? 'Done selecting' : 'Select multiple';
+      multiSelect.title = 'Turn on selection mode, then activate task cards to add or remove them from the selection.';
+      multiSelect.onclick = () => { state.graphMultiSelectMode = !state.graphMultiSelectMode; multiSelect.setAttribute('aria-pressed', String(state.graphMultiSelectMode)); multiSelect.textContent = state.graphMultiSelectMode ? 'Done selecting' : 'Select multiple'; multiSelect.title = state.graphMultiSelectMode ? 'Activate task cards to add or remove them from the selection. Finish selecting to edit or arrange tasks.' : 'Turn on selection mode, then activate task cards to add or remove them from the selection.'; };
       const openGraphConfig = document.createElement('button'); openGraphConfig.type = 'button'; openGraphConfig.id = 'graph-config-open'; openGraphConfig.textContent = 'Configure selected'; openGraphConfig.disabled = true;
-      openGraphConfig.onclick = () => { if (!openGraphConfig.disabled && !graphConfigDialog.open) graphConfigDialog.showModal(); };
+      openGraphConfig.onclick = () => { if (!openGraphConfig.disabled && !graphConfigDialog.open) { graphConfigReturnFocus = openGraphConfig; graphConfigDialog.showModal(); $('graph-title').focus({ preventScroll: true }); } };
       toolbar.insertBefore(openGraphConfig, $('graph-queue-selected'));
+      toolbar.insertBefore(multiSelect, openGraphConfig);
+      const arrange = document.createElement('details'); arrange.id = 'graph-arrange'; arrange.className = 'graph-arrange';
+      const arrangeSummary = document.createElement('summary'); arrangeSummary.textContent = 'Arrange';
+      const arrangeActions = document.createElement('div'); arrangeActions.className = 'graph-arrange-actions';
+      arrange.append(arrangeSummary, arrangeActions);
+      for (const id of ['graph-align-left', 'graph-align-top', 'graph-distribute', 'graph-duplicate', 'graph-fanout']) arrangeActions.append($(id));
+      toolbar.insertBefore(arrange, $('graph-auto-layout'));
+      const graphHelpText = document.querySelector('.graph-help');
+      if (graphHelpText) graphHelpText.textContent = 'Drag nodes to arrange them and the background to pan; Shift-drag to box-select. Select tasks with Select multiple, Shift-click, or Shift+Enter on a focused node, then drag selected nodes together. Connect an output to a prerequisite input by dragging or pressing Enter on each port; select an edge and press Delete to remove it. Select task nodes to apply settings in one validated save. Shared codeiX skills load automatically for built-in tasks.';
     }
   }
-  const taskQueueView = document.createElement('section'); taskQueueView.id = 'task-queue-view'; taskQueueView.className = 'task-queue-view'; taskQueueView.hidden = true; taskQueueView.setAttribute('aria-label','Tasks in queue from top to bottom'); document.querySelector('.board').append(taskQueueView);
-  function renderTaskQueue() { if (!taskQueueView) return; taskQueueView.replaceChildren(); const tasks = (state.tasks || []).filter(task => !task.archived); if (!tasks.length) { taskQueueView.textContent = 'No tasks yet. Create a task to start the queue.'; return; } for (const [index, task] of tasks.entries()) { const row = document.createElement('article'); row.className = 'task-queue-row'; row.dataset.status = task.status; const number = document.createElement('span'); number.className = 'task-queue-number'; number.textContent = String(index + 1).padStart(2,'0'); const content = document.createElement('div'); content.className = 'task-queue-content'; const title = document.createElement('strong'); title.textContent = task.title; const detail = document.createElement('small'); detail.textContent = `${task.status} · ${task.agentId || 'Unassigned'}`; const goal = document.createElement('p'); goal.textContent = task.goal; content.append(title, detail, goal); const actions = document.createElement('div'); actions.className = 'task-queue-actions'; const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'task-icon-button'; edit.textContent = '✎'; edit.title = `Edit ${task.title}`; edit.setAttribute('aria-label', `Edit ${task.title}`); edit.onclick = () => post('editTask',{id:task.id}); actions.append(edit); const hasDependents = state.tasks.some(item => item.dependsOn?.includes(task.id)); const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'task-icon-button danger'; remove.textContent = '×'; remove.title = `Delete ${task.title}`; remove.setAttribute('aria-label', `Delete ${task.title}`); remove.disabled = task.status === 'running' || state.queueActive || hasDependents; if (hasDependents) remove.title = 'Remove this task as a prerequisite from dependent tasks before deleting it.'; remove.onclick = () => { if (remove.disabled || !confirm(`Delete “${task.title}” from this task board?`)) return; post('deleteTask', {id:task.id}); }; actions.append(remove); row.append(number,content,actions); taskQueueView.append(row); } }
-  function showTaskConfiguration() { if (!taskConfigDialog.open) taskConfigDialog.showModal(); }
-  taskConfigDialog.addEventListener('click', (event) => { if (event.target === taskConfigDialog) taskConfigDialog.close(); });
+  const taskQueueView = document.createElement('section'); taskQueueView.id = 'task-queue-view'; taskQueueView.className = 'task-queue-view'; taskQueueView.hidden = true; taskQueueView.setAttribute('aria-label', 'All non-archived project tasks'); taskQueueView.tabIndex = 0; document.querySelector('.board').append(taskQueueView);
+  function renderTaskQueue() {
+    if (!taskQueueView) return;
+    const scrollTop = taskQueueView.scrollTop;
+    const focused = taskQueueView.contains(document.activeElement) ? document.activeElement : null;
+    const focusedRow = focused?.closest?.('.task-queue-row');
+    const focusSnapshot = focused ? { taskId: focusedRow?.dataset.taskId || '', index: focusedRow ? [...taskQueueView.querySelectorAll('.task-queue-row')].indexOf(focusedRow) : -1, isRow: focused === focusedRow, tagName: focused.tagName, className: focused.className || '', ariaLabel: focused.getAttribute('aria-label') || '', text: (focused.textContent || '').trim() } : null;
+    const detailStates = new Map([...taskQueueView.querySelectorAll('.task-queue-row details')].map((details) => [`${details.closest('.task-queue-row')?.dataset.taskId || ''}\u0000${details.className}`, details.open]));
+    taskQueueView.replaceChildren();
+    const tasks = (state.tasks || []).filter((task) => !task.archived);
+    const taskList = document.createElement('div'); taskList.className = 'task-queue-list'; taskList.setAttribute('role', 'list'); taskList.setAttribute('aria-label', 'Project tasks');
+    if (tasks.length) {
+      const help = document.createElement('p'); help.className = 'task-queue-help';
+      help.textContent = `All non-archived tasks are listed here. Queue execution resolves prerequisites first, so the next task to run may differ from the row order. Adding a draft to the queue does not start it; use Queue all pending and run when ready. ${mixedQueueApprovalGuidance()}`;
+      taskQueueView.append(help);
+    }
+    if (!tasks.length) {
+      const empty = document.createElement('div'); empty.className = 'task-queue-empty';
+      const message = document.createElement('p'); message.setAttribute('role', 'status');
+      message.textContent = !state.hasWorkspace
+        ? 'Add a project folder before creating tasks. Each project has its own local task board and history.'
+        : state.tasks.some((task) => task.archived)
+          ? 'All existing tasks are archived and hidden from this queue. Create a new task draft to begin.'
+          : `No non-archived tasks on this board. Create a task draft to begin. Queue it and start the queue to run it. ${mixedQueueApprovalGuidance()}`;
+      const create = document.createElement('button'); create.type = 'button'; create.className = 'primary'; create.textContent = state.hasWorkspace ? 'Create quick task' : 'Open project folders'; create.onclick = () => $('guided-setup').click();
+      if (state.hasWorkspace) create.setAttribute('aria-label', 'Create a quick task from the empty task queue');
+      empty.append(message, create); taskQueueView.append(empty);
+    }
+    for (const [index, task] of tasks.entries()) {
+      const scheduledFor = task.status === 'scheduled' && Number.isFinite(task.scheduledAt)
+        ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(task.scheduledAt)
+        : '';
+      const taskDetail = `${taskStatusLabel(task)}${scheduledFor ? ` · ${scheduledFor}` : ''} · ${taskAgentName(task)}`;
+      const runBlockedReason = task.status === 'queued' ? taskRunBlockedReason(task) : '';
+      const dueState = task.dueDate ? dueDateState(task.dueDate, task.status) : '';
+      const dueLabel = task.dueDate ? taskDueDateLabel(task) : '';
+      const row = document.createElement('article'); row.className = 'task-queue-row'; row.dataset.status = task.status; row.dataset.taskId = task.id; row.tabIndex = -1; row.setAttribute('role', 'listitem'); row.setAttribute('aria-label', `${task.title} · ${taskDetail}${dueLabel ? ` · ${dueLabel}` : ''}`);
+      const number = document.createElement('span'); number.className = 'task-queue-number'; number.textContent = String(index + 1).padStart(2, '0');
+      const content = document.createElement('div'); content.className = 'task-queue-content';
+      const title = document.createElement('strong'); title.textContent = task.title;
+      const detail = document.createElement('small'); detail.className = 'task-queue-detail';
+      const status = document.createElement('span'); status.className = 'task-queue-status'; status.dataset.status = task.status; status.textContent = taskStatusLabel(task);
+      detail.append(status);
+      if (scheduledFor) detail.append(document.createTextNode(` · ${scheduledFor}`));
+      detail.append(document.createTextNode(` · ${taskAgentName(task)}`));
+      const goalText = task.goal || 'No task goal written yet.';
+      const goal = document.createElement('p'); goal.textContent = goalText.length > 220 ? `${goalText.slice(0, 220).trimEnd()}…` : goalText;
+      content.append(title, detail, goal);
+      if (runBlockedReason) {
+        const blocked = document.createElement('small'); blocked.className = 'task-queue-blocked'; blocked.id = `task-queue-blocked-${index}`; blocked.textContent = runBlockedReason;
+        content.insertBefore(blocked, goal);
+      }
+      if (dueLabel) {
+        const due = document.createElement('small'); due.className = 'task-queue-due'; due.dataset.state = dueState; due.textContent = dueLabel;
+        content.insertBefore(due, goal);
+      }
+      if (goalText.length > 220) {
+        const fullGoal = document.createElement('details'); fullGoal.className = 'task-queue-goal';
+        const summary = document.createElement('summary'); summary.textContent = 'Show full outcome';
+        const fullText = document.createElement('p'); fullText.textContent = goalText;
+        const detailKey = `${task.id}\u0000${fullGoal.className}`;
+        fullGoal.open = detailStates.has(detailKey) ? detailStates.get(detailKey) : false;
+        fullGoal.append(summary, fullText); content.append(fullGoal);
+      }
+      const taskContext = task.status === 'paused' && task.pendingQuestion
+        ? { label: 'Agent question', text: task.pendingQuestion, open: true }
+        : task.status === 'review' && task.resultSummary
+          ? { label: 'Review summary', text: task.resultSummary }
+          : ['failed', 'cancelled', 'interrupted', 'paused'].includes(task.status) && task.lastMessage
+            ? { label: 'Latest update', text: task.lastMessage }
+            : null;
+      if (taskContext) {
+        const context = document.createElement('details'); context.className = 'task-queue-context';
+        const summary = document.createElement('summary'); summary.textContent = taskContext.label;
+        const text = document.createElement('p'); text.textContent = taskContext.text;
+        const detailKey = `${task.id}\u0000${context.className}`;
+        context.open = detailStates.has(detailKey) ? detailStates.get(detailKey) : !!taskContext.open;
+        context.append(summary, text); content.append(context);
+      }
+      const actions = document.createElement('div'); actions.className = 'task-queue-actions';
+      const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'task-icon-button'; edit.textContent = '✎'; edit.setAttribute('aria-label', `Edit ${task.title}`);
+      edit.disabled = taskNavigationBusy(task); edit.title = edit.disabled ? activeWorkWaitLabel() : `Edit ${task.title}`; edit.setAttribute('aria-description', edit.title);
+      edit.onclick = () => { if (taskNavigationBusy(task)) { statusText(activeWorkWaitLabel(), true); return; } post('editTask', { id: task.id }); }; actions.append(edit);
+      const taskActionsBusy = taskControlsBusy();
+      if (task.status === 'review') {
+        const reviewActionDescription = (command, description) => pendingTaskReviewAction
+          ? pendingTaskReviewAction.id === task.id && pendingTaskReviewAction.command === command
+            ? 'This review action is in progress.'
+            : 'Wait for the current review action to finish.'
+          : taskActionsBusy ? activeWorkActionWaitLabel(description) : description;
+        const requestChanges = task.executor === 'builtin' && task.sessionId
+          ? button('Request changes', 'requestTaskChanges', task.id, taskActionsBusy)
+          : null;
+        if (requestChanges) {
+          const description = `Enter review feedback; the saved session continues after that decision. ${taskQueueApprovalGuidance(task)}`;
+          requestChanges.setAttribute('aria-label', `Request changes to ${task.title}`);
+          requestChanges.title = reviewActionDescription('requestTaskChanges', description);
+          requestChanges.setAttribute('aria-description', requestChanges.title);
+          actions.append(requestChanges);
+        }
+        const approve = button('Approve result', 'approveTaskResult', task.id, taskActionsBusy);
+        const description = resultApprovalDescription(task);
+        approve.setAttribute('aria-label', `Approve result for ${task.title}`);
+        approve.title = reviewActionDescription('approveTaskResult', description);
+        approve.setAttribute('aria-description', approve.title);
+        actions.append(approve);
+      } else if (task.status === 'paused' && task.pendingQuestion && task.executor === 'builtin' && task.sessionId) {
+        const answer = button('Answer', 'answerTask', task.id, taskActionsBusy);
+        answer.setAttribute('aria-label', `Answer question for ${task.title}`);
+        answer.title = taskActionsBusy ? activeWorkWaitLabel() : 'Answer the agent question. Continuing the task still follows the normal run-approval setting.';
+        answer.setAttribute('aria-description', answer.title);
+        actions.append(answer);
+      } else if (['paused', 'failed', 'interrupted'].includes(task.status) && task.executor === 'builtin' && task.sessionId) {
+        const resumeLabel = task.status === 'paused' ? 'Resume' : 'Resume saved session';
+        const resume = taskRunButton(resumeLabel, task);
+        resume.setAttribute('aria-label', `${resumeLabel} for ${task.title}`);
+        actions.append(resume);
+      } else if (['failed', 'interrupted', 'cancelled'].includes(task.status)) {
+        const retry = button('Queue fresh retry', 'queueTask', task.id, taskActionsBusy);
+        retry.setAttribute('aria-label', `Queue a fresh retry for ${task.title}`);
+        if (retry.disabled && !retry.title) {
+          retry.title = activeWorkWaitLabel(); retry.setAttribute('aria-description', retry.title);
+        } else if (!retry.disabled) {
+          retry.title = `Queue a fresh run after ${task.status === 'cancelled' ? 'reviewing the cancellation' : 'reviewing the task'}. It starts only when you run the queue. ${taskQueueApprovalGuidance(task)}`;
+          retry.setAttribute('aria-description', retry.title);
+        }
+        actions.append(retry);
+      } else if (task.status === 'draft') {
+        const queue = button('Queue', 'queueTask', task.id, taskActionsBusy);
+        queue.setAttribute('aria-label', `Queue ${task.title}`);
+        if (queue.disabled && !queue.title) {
+          queue.title = activeWorkWaitLabel(); queue.setAttribute('aria-description', queue.title);
+        } else if (!queue.disabled) {
+          queue.title = `Add this draft to the queue. It will not start until you run the queue. ${taskQueueApprovalGuidance(task)}`;
+          queue.setAttribute('aria-description', queue.title);
+        }
+        actions.append(queue);
+      } else if (task.status === 'queued') {
+        const run = taskRunButton('Run', task);
+        run.setAttribute('aria-label', `Run ${task.title}`);
+        if (runBlockedReason) run.setAttribute('aria-describedby', `task-queue-blocked-${index}`);
+        actions.append(run);
+      } else if (task.status === 'scheduled') {
+        const unschedule = button('Unschedule', 'unscheduleTask', task.id, taskActionsBusy);
+        unschedule.setAttribute('aria-label', `Unschedule ${task.title}`);
+        if (unschedule.disabled && !unschedule.title) {
+          unschedule.title = activeWorkWaitLabel(); unschedule.setAttribute('aria-description', unschedule.title);
+        } else if (!unschedule.disabled) {
+          unschedule.title = `Return this task to the queue. It will not start until you run the queue. ${taskQueueApprovalGuidance(task)}`;
+          unschedule.setAttribute('aria-description', unschedule.title);
+        }
+        actions.append(unschedule);
+      }
+      if (task.worktree?.status === 'ready') {
+        const reviewDiff = button('Review diff', 'showTaskDiff', task.id, taskActionsBusy);
+        reviewDiff.setAttribute('aria-label', `Review diff for ${task.title}`);
+        reviewDiff.title = taskActionsBusy ? activeWorkWaitLabel() : 'Inspect the task changes before deciding whether to merge the branch.';
+        reviewDiff.setAttribute('aria-description', reviewDiff.title);
+        actions.append(reviewDiff);
+        if (task.status === 'completed') {
+          const merge = button('Merge branch', 'mergeWorktree', task.id, taskActionsBusy);
+          const mergeDescription = 'Merge the completed task branch after the host confirms both workspaces are clean and the base branch has not changed.';
+          merge.setAttribute('aria-label', `Merge branch for ${task.title}`);
+          merge.title = pendingTaskWorktreeAction
+            ? pendingTaskWorktreeAction.id === task.id && pendingTaskWorktreeAction.command === 'mergeWorktree'
+              ? 'This merge is in progress.'
+              : 'Wait for the current worktree operation to finish.'
+            : taskActionsBusy ? activeWorkActionWaitLabel(mergeDescription) : mergeDescription;
+          merge.setAttribute('aria-description', merge.title);
+          actions.append(merge);
+        }
+      }
+      const hasDependents = state.tasks.some((item) => item.dependsOn?.includes(task.id));
+      const deletePending = !!pendingTaskDeleteId;
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'task-icon-button danger'; remove.textContent = pendingTaskDeleteId === task.id ? '…' : '×'; remove.title = `Delete ${task.title}`; remove.setAttribute('aria-label', pendingTaskDeleteId === task.id ? `Deleting ${task.title}` : `Delete ${task.title}`); remove.disabled = deletePending || task.status === 'running' || taskActionsBusy || hasDependents;
+      const deleteBlockedReason = pendingTaskDeleteId
+        ? pendingTaskDeleteId === task.id ? 'Deleting this task from the board.' : 'Wait for the current task deletion to finish.'
+        : task.status === 'running'
+          ? 'A running task cannot be deleted. Stop it first.'
+          : taskActionsBusy
+            ? activeWorkWaitLabel()
+            : hasDependents
+              ? 'Remove this task as a prerequisite from dependent tasks before deleting it.'
+              : '';
+      if (deleteBlockedReason) { remove.title = deleteBlockedReason; remove.setAttribute('aria-description', deleteBlockedReason); }
+      if (pendingTaskDeleteId === task.id) remove.setAttribute('aria-busy', 'true');
+      remove.onclick = () => {
+        if (pendingTaskDeleteId || remove.disabled) return;
+        const row = remove.closest('.task-queue-row'); row?.focus({ preventScroll: true });
+        requestTaskDelete(task, { taskId: task.id, isRow: true, restoreFocus: true, index: [...taskQueueView.querySelectorAll('.task-queue-row')].indexOf(row) });
+      };
+      actions.append(remove); row.append(number, content, actions); taskList.append(row);
+    }
+    if (tasks.length) taskQueueView.append(taskList);
+    taskQueueView.scrollTop = scrollTop;
+    if (!focusSnapshot) return;
+    if (!focusSnapshot.taskId) {
+      const control = [...taskQueueView.querySelectorAll('button,a,input,select,textarea,summary,[tabindex]')].find((item) => item.tagName === focusSnapshot.tagName && item.className === focusSnapshot.className && item.getAttribute('aria-label') === focusSnapshot.ariaLabel && (item.textContent || '').trim() === focusSnapshot.text);
+      (control || taskQueueView).focus({ preventScroll: true }); return;
+    }
+    const row = [...taskQueueView.querySelectorAll('.task-queue-row')].find((item) => item.dataset.taskId === focusSnapshot.taskId);
+    if (!row) {
+      const rows = [...taskQueueView.querySelectorAll('.task-queue-row')];
+      const nextRow = rows[Math.min(Math.max(0, focusSnapshot.index), rows.length - 1)];
+      const emptyAction = taskQueueView.querySelector('.task-queue-empty button');
+      const nextTarget = nextRow || emptyAction || taskQueueView;
+      nextTarget.focus({ preventScroll: true });
+      if (nextRow) statusText(`The focused task left the queue. Focus moved to ${nextRow.querySelector('.task-queue-content strong')?.textContent || 'the nearest remaining task'}.`);
+      else if (emptyAction) statusText('The focused task left the queue. Focus moved to the create task action.');
+      else statusText('The focused task left the queue. Focus returned to the task list.');
+      return;
+    }
+    if (focusSnapshot.isRow) { row.focus({ preventScroll: true }); return; }
+    const control = [...row.querySelectorAll('button,a,input,select,textarea,summary,[tabindex]')].find((item) => item.tagName === focusSnapshot.tagName && item.className === focusSnapshot.className && item.getAttribute('aria-label') === focusSnapshot.ariaLabel && (item.textContent || '').trim() === focusSnapshot.text);
+    (control && !control.disabled ? control : row).focus({ preventScroll: true });
+  }
+  function showTaskConfiguration() { if (!taskConfigDialog.open) { const active = document.activeElement; taskDialogReturnFocus = active instanceof HTMLElement && active !== document.body && !taskConfigDialog.contains(active) && active.isConnected ? active : null; taskConfigDialog.showModal(); taskDialogStatus.textContent = $('status').textContent; taskDialogStatus.classList.toggle('error', $('status').classList.contains('error')); taskDialogStatus.hidden = !taskDialogStatus.textContent; $('title').focus({ preventScroll: true }); } }
+  taskConfigDialog.addEventListener('cancel', (event) => { event.preventDefault(); requestCloseTaskDialog(); });
+  taskConfigDialog.addEventListener('click', (event) => { if (event.target === taskConfigDialog) requestCloseTaskDialog(); });
   const kanbanToolbar = document.querySelector('.kanban-toolbar');
-  if (kanbanToolbar) { const openNewConfig = document.createElement('button'); openNewConfig.type = 'button'; openNewConfig.id = 'open-task-config'; openNewConfig.textContent = 'New task configuration'; openNewConfig.onclick = () => { clearEditorDraft(); clearGraphDraft(); state.selectedId = ''; setForm(null); renderSkills([]); showTaskConfiguration(); $('title').focus({ preventScroll: true }); }; kanbanToolbar.prepend(openNewConfig); }
+  if (kanbanToolbar) {
+    const createActions = document.createElement('div'); createActions.className = 'kanban-create-actions'; createActions.setAttribute('role', 'group'); createActions.setAttribute('aria-label', 'Create a task');
+    const createTask = document.createElement('button'); createTask.type = 'button'; createTask.id = 'open-task-config'; createTask.className = 'primary'; createTask.textContent = 'Create task'; createTask.title = 'Start with a short task draft. It will not be queued or run until you choose to do so.'; createTask.onclick = () => createQuickTask();
+    const advancedTask = document.createElement('button'); advancedTask.type = 'button'; advancedTask.id = 'open-advanced-task-config'; advancedTask.setAttribute('aria-label', 'Advanced task setup'); advancedTask.title = 'Create a task draft in the full editor for model, tools, permissions, scheduling and execution settings. It will not start automatically.';
+    const narrowCreateActions = window.matchMedia('(max-width: 230px)');
+    const updateAdvancedTaskLabel = () => { advancedTask.textContent = narrowCreateActions.matches ? 'Advanced' : 'Advanced setup'; };
+    updateAdvancedTaskLabel();
+    if (typeof narrowCreateActions.addEventListener === 'function') narrowCreateActions.addEventListener('change', updateAdvancedTaskLabel);
+    else narrowCreateActions.addListener(updateAdvancedTaskLabel);
+    advancedTask.onclick = () => requestEditorDiscard(() => { clearGraphDraft(); advancedTaskCreationPending = true; advancedTask.disabled = true; statusText('Creating an advanced task draft…'); post('newTask'); }, { clearGraph: true });
+    createActions.append(createTask, advancedTask); kanbanToolbar.prepend(createActions);
+    const compactVisible = document.createElement('button'); compactVisible.type = 'button'; compactVisible.id = 'kanban-compact-visible';
+    compactVisible.textContent = 'Compact visible cards'; compactVisible.title = 'Show only the title and short outcome for every task in the current Kanban view.';
+    compactVisible.onclick = () => {
+      const cards = [...document.querySelectorAll('#kanban-board .kanban-task')];
+      const shouldCompact = !cards.every((card) => card.classList.contains('is-compact'));
+      for (const card of cards) {
+        if (shouldCompact) kanbanCollapsedTasks.add(card.dataset.taskId);
+        else kanbanCollapsedTasks.delete(card.dataset.taskId);
+      }
+      saveKanbanView(); renderKanban(); $('kanban-compact-visible').focus({ preventScroll: true });
+    };
+    kanbanToolbar.append(compactVisible);
+  }
   const infoPanel = document.createElement('section'); infoPanel.id = 'workspace-info-panel'; infoPanel.className = 'workspace-info tool-tab-panel'; infoPanel.hidden = true; infoPanel.setAttribute('role', 'tabpanel'); infoPanel.setAttribute('aria-labelledby', 'tab-info');
   infoPanel.append(Object.assign(document.createElement('h2'), { textContent: 'Workspace overview' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Projects, task queues, prepared worktrees and their current status across open project folders.' }));
   const infoSummary = document.createElement('div'); infoSummary.id = 'workspace-info-summary'; infoSummary.className = 'workspace-info-summary'; infoPanel.append(infoSummary); mainPanel.append(infoPanel);
@@ -110,27 +554,47 @@
   const addWorkspaceProject = document.createElement('button'); addWorkspaceProject.id = 'add-workspace-project'; addWorkspaceProject.type = 'button'; addWorkspaceProject.textContent = 'Add project folder'; projectsHeader.append(projectsHeading, addWorkspaceProject);
   const projectList = document.createElement('div'); projectList.id = 'workspace-project-list'; projectList.className = 'workspace-project-list'; projectsPanel.append(projectsHeader, projectList); mainPanel.append(projectsPanel);
   const globalConfigPanel = document.createElement('section'); globalConfigPanel.id = 'global-task-config-panel'; globalConfigPanel.className = 'global-task-config tool-tab-panel'; globalConfigPanel.hidden = true; globalConfigPanel.setAttribute('role', 'tabpanel'); globalConfigPanel.setAttribute('aria-labelledby', 'global-task-config');
-  globalConfigPanel.append(Object.assign(document.createElement('h2'), { textContent: 'Global task configuration' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Manage reusable task configurations and queue-wide concurrency settings. Templates are shared across workspaces; editing one never starts a task.' }));
+  globalConfigPanel.append(Object.assign(document.createElement('h2'), { textContent: 'Config' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Manage reusable task configurations and queue-wide concurrency settings. Templates are shared across workspaces; editing one never starts a task.' }));
   const globalTemplateLibrary = document.querySelector('.task-template-library');
   if (globalTemplateLibrary) {
     globalConfigPanel.append(globalTemplateLibrary);
     const actions = globalTemplateLibrary.querySelector('.actions');
     if (actions) { const edit = document.createElement('button'); edit.id = 'edit-task-template'; edit.type = 'button'; edit.textContent = 'Edit template details'; edit.disabled = true; actions.append(edit); }
   }
-  const globalExecution = document.createElement('fieldset'); globalExecution.className = 'global-task-execution'; globalExecution.append(Object.assign(document.createElement('legend'), { textContent: 'Queue execution defaults' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Parallel execution is opt-in. The queue still checks dependencies, prepared worktrees and each task’s run approval.' }));
+  const globalExecution = document.createElement('fieldset'); globalExecution.className = 'global-task-execution'; globalExecution.append(Object.assign(document.createElement('legend'), { textContent: 'Queue execution defaults' }), Object.assign(document.createElement('p'), { className: 'hint', textContent: 'New tasks inherit auto-approval unless their selected template or task configuration overrides it. Tool, browser and command approvals still apply.' }));
+  const globalAutoApproveLabel = document.createElement('label'); globalAutoApproveLabel.className = 'check'; const globalAutoApprove = document.createElement('input'); globalAutoApprove.id = 'global-auto-approve'; globalAutoApprove.type = 'checkbox'; globalAutoApproveLabel.append(globalAutoApprove, document.createTextNode(' Auto-approve built-in task runs by default')); globalExecution.append(globalAutoApproveLabel); globalAutoApprove.onchange = () => post('setAutoApproveDefault', { enabled: globalAutoApprove.checked });
   for (const selector of ['.parallel-cli-toggle', '.parallel-cli-limit-label']) { const control = document.querySelector(selector); if (control) globalExecution.append(control); }
   globalConfigPanel.append(globalExecution); mainPanel.append(globalConfigPanel);
-  const boardTab = document.createElement('button'); boardTab.id = 'tab-board'; boardTab.type = 'button'; boardTab.textContent = 'Board'; boardTab.setAttribute('role', 'tab'); boardTab.setAttribute('aria-controls', 'quick-task-tab');
+  const boardTab = document.createElement('button'); boardTab.id = 'tab-board'; boardTab.type = 'button'; boardTab.textContent = 'Board'; boardTab.title = 'Project task board'; boardTab.setAttribute('aria-label', 'Project task board'); boardTab.setAttribute('role', 'tab'); boardTab.setAttribute('aria-controls', 'quick-task-tab');
   tabBar.append(boardTab); tabButtons.set('board', boardTab);
   for (const definition of tabDefinitions.slice(1)) {
-    const button = ['fleet', 'attention', 'global-config', 'projects', 'info'].includes(definition.panel) ? document.createElement('button') : $(definition.id); button.id = definition.id; button.type = 'button'; button.textContent = definition.label; button.classList.remove('primary'); button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', ['fleet', 'attention'].includes(definition.panel) ? 'fleet' : definition.panel === 'quick-task' ? 'setup-wizard' : definition.panel === 'team-planner' ? 'team-planner' : definition.panel === 'global-config' ? globalConfigPanel.id : definition.panel === 'projects' ? projectsPanel.id : definition.panel === 'info' ? infoPanel.id : 'diff-review'); button.onclick = () => selectMultiplexerTab(definition.panel);
+    const button = ['fleet', 'attention', 'global-config', 'projects', 'info'].includes(definition.panel) ? document.createElement('button') : $(definition.id); button.id = definition.id; button.type = 'button'; button.textContent = definition.label; button.title = definition.accessibleLabel; button.setAttribute('aria-label', definition.accessibleLabel); button.classList.remove('primary'); button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', ['fleet', 'attention'].includes(definition.panel) ? 'fleet' : definition.panel === 'quick-task' ? 'setup-wizard' : definition.panel === 'team-planner' ? 'team-planner' : definition.panel === 'global-config' ? globalConfigPanel.id : definition.panel === 'projects' ? projectsPanel.id : definition.panel === 'info' ? infoPanel.id : 'diff-review'); button.onclick = () => selectMultiplexerTab(definition.panel);
     tabBar.append(button); tabButtons.set(definition.panel, button);
   }
   document.querySelector('header').after(tabBar);
-  function selectMultiplexerTab(name) {
+  const tabScrollHint = document.createElement('div'); tabScrollHint.className = 'multiplexer-tabs-scroll-hint'; tabScrollHint.setAttribute('aria-hidden', 'true'); tabBar.after(tabScrollHint);
+  const updateTabScrollHint = () => {
+    const canScrollLeft = tabBar.scrollLeft > 1, canScrollRight = tabBar.scrollLeft + tabBar.clientWidth < tabBar.scrollWidth - 1;
+    tabScrollHint.hidden = !canScrollLeft && !canScrollRight;
+    tabScrollHint.textContent = canScrollLeft && canScrollRight ? 'More tabs on either side ↔' : canScrollRight ? 'More tabs →' : '← More tabs';
+  };
+  const keepSelectedTabVisible = () => {
+    tabButtons.get(activeMultiplexerTab)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+    updateTabScrollHint();
+  };
+  tabBar.addEventListener('scroll', updateTabScrollHint, { passive: true }); window.addEventListener('resize', keepSelectedTabVisible); requestAnimationFrame(keepSelectedTabVisible);
+  let preserveTabFocusOnActivation = false;
+  const tabPanelReturnFocus = new Map();
+  document.addEventListener('focusin', (event) => {
+    const panel = activeMultiplexerTab === 'team-planner' ? $('team-planner') : activeMultiplexerTab === 'quick-task' ? $('setup-wizard') : null;
+    if (panel?.contains(event.target)) tabPanelReturnFocus.set(activeMultiplexerTab, event.target);
+  });
+  function selectMultiplexerTab(name, { focusContent = !preserveTabFocusOnActivation } = {}) {
     const active = tabButtons.get(name) ? name : 'board';
+    if (active !== activeMultiplexerTab) syncHeaderDefaults(active, true);
     activeMultiplexerTab = active;
     for (const [panel, button] of tabButtons) { const selected = panel === active; button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1; }
+    tabButtons.get(active)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
     const boardVisible = active === 'board';
     const fleetVisible = active === 'fleet' || active === 'attention';
     $('fleet').hidden = !fleetVisible; $('fleet').setAttribute('aria-labelledby', active === 'attention' ? 'tab-attention' : 'tab-fleet'); mainPanel.hidden = active === 'team-planner' || fleetVisible;
@@ -143,23 +607,48 @@
     globalConfigPanel.hidden = active !== 'global-config';
     projectsPanel.hidden = active !== 'projects';
     mainPanel.dataset.activeTab = active;
-    if (active === 'team-planner') $('team-goal').focus({ preventScroll: true });
-    if (active === 'quick-task') $('quick-goal').focus({ preventScroll: true });
-    if (active === 'global-config') tabButtons.get('global-config').focus({ preventScroll: true });
+    if (focusContent && ['team-planner', 'quick-task'].includes(active)) {
+      const panel = active === 'team-planner' ? $('team-planner') : $('setup-wizard');
+      const fallback = active === 'team-planner' ? $('team-goal') : $('quick-goal');
+      const remembered = tabPanelReturnFocus.get(active);
+      const target = remembered?.isConnected && !remembered.disabled && remembered.getClientRects().length ? remembered : fallback;
+      if (panel.contains(target)) target.focus({ preventScroll: true });
+    }
+    if (focusContent && active === 'global-config') tabButtons.get('global-config').focus({ preventScroll: true });
     if (fleetVisible) renderFleet();
   }
   boardTab.onclick = () => selectMultiplexerTab('board');
-  tabBar.addEventListener('keydown', (event) => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const buttons = [...tabBar.querySelectorAll('[role="tab"]')]; const index = buttons.indexOf(document.activeElement); const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length; buttons[next].focus(); buttons[next].click(); });
+  tabBar.addEventListener('keydown', (event) => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const buttons = [...tabBar.querySelectorAll('[role="tab"]')]; const index = buttons.indexOf(document.activeElement); if (index < 0) return; const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length; const target = buttons[next]; target.focus(); preserveTabFocusOnActivation = true; try { target.click(); } finally { preserveTabFocusOnActivation = false; } });
   selectMultiplexerTab('board');
-  const statusText = (text, error = false) => { $('status').textContent = text || ''; $('status').classList.toggle('error', error); };
+  const statusText = (text, error = false) => {
+    $('status').textContent = text || ''; $('status').classList.toggle('error', error);
+    taskDialogStatus.textContent = text || ''; taskDialogStatus.hidden = !text || !taskConfigDialog.open;
+    taskDialogStatus.classList.toggle('error', error);
+  };
+  let lastRenderStatusText = '';
+  const markTaskFieldInvalid = (field) => { field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-errormessage', taskConfigDialog.open ? taskDialogStatus.id : 'status'); };
+  const focusTaskField = (field) => { field.focus({ preventScroll: true }); field.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' }); };
+  const clearTaskFieldInvalid = (field) => {
+    const hadError = field.hasAttribute('aria-errormessage');
+    field.removeAttribute('aria-invalid'); field.removeAttribute('aria-errormessage');
+    if (hadError && $('status')?.classList.contains('error')) statusText('');
+  };
   const runShortcutModifier = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || '') ? 'Meta' : 'Control';
   const runShortcutLabel = runShortcutModifier === 'Meta' ? '⌘+Enter' : 'Ctrl+Enter';
   $('run-task').setAttribute('aria-keyshortcuts', `${runShortcutModifier}+Enter`);
   $('run-task-shortcut').textContent = runShortcutLabel;
-  $('run-task').title = `Run the selected task after the normal approval · ${runShortcutLabel}`;
+  $('run-task').title = `Run the selected task using its configured approval setting · ${runShortcutLabel}`;
   const resetFollowupPreviewForTask = (id) => { if (state.selectedId !== id) { state.followupIndex = -1; state.followupAccepted = false; state.followupPreview = false; state.followupOriginalGoal = ''; } };
-  const TASK_FORM_IDS = ['task-id','title','goal','priority','labels','due-date','dependencies','input-schema','output-schema','issue-key','agent','provider','model','mode','executor','cli-mode','cli-executable','cli-args','setup-executable','setup-args','setup-timeout','teardown-executable','teardown-args','teardown-timeout','tool-restrict','tool-names','commands','edits','multi-agent','multi-agent-roles','resume-on-rate-limit','timeout','verification-commands','review-required','auto-restart-cli','schedule-at'];
+  let autoApproveRunTouched = false;
+  $('auto-approve-run').addEventListener('change', () => { autoApproveRunTouched = true; });
+  const TASK_FORM_IDS = ['task-id','title','goal','priority','labels','due-date','dependencies','input-schema','output-schema','agent','provider','model','mode','executor','cli-mode','cli-executable','cli-args','setup-executable','setup-args','setup-timeout','teardown-executable','teardown-args','teardown-timeout','tool-restrict','tool-names','commands','edits','multi-agent','multi-agent-roles','resume-on-rate-limit','timeout','verification-commands','review-required','auto-approve-run','auto-restart-cli','schedule-at','template-edit-name'];
   const GRAPH_FORM_IDS = ['graph-title','graph-goal','graph-priority','graph-agent','graph-provider','graph-model','graph-mode','graph-edits','graph-commands','graph-review-required','graph-timeout','graph-verification','graph-input-schema','graph-output-schema','graph-skills','graph-tools-restricted','graph-tools'];
+  const GRAPH_JSON_FIELDS = ['graph-verification', 'graph-input-schema', 'graph-output-schema'];
+  for (const id of GRAPH_JSON_FIELDS) $(id).addEventListener('input', () => $(id).removeAttribute('aria-invalid'));
+  $('graph-timeout').addEventListener('input', () => $('graph-timeout').removeAttribute('aria-invalid'));
+  for (const id of ['task-template-name', 'template-edit-name']) $(id).addEventListener('input', () => $(id).removeAttribute('aria-invalid'));
+  $('task-template-name').addEventListener('input', () => { const error = $('task-template-name-error'), previous = error.textContent; error.textContent = ''; error.hidden = true; if (previous && $('status').textContent === previous) statusText('Ready to save template.'); });
+  templateEditName.addEventListener('input', () => { const previous = templateEditNameError.textContent; templateEditNameError.textContent = ''; templateEditNameError.hidden = true; if (previous && $('status').textContent === previous) statusText('Ready to save.'); });
   function captureControls(ids) {
     return Object.fromEntries(ids.map((id) => {
       const element = $(id);
@@ -178,10 +667,15 @@
     }
     renderTaskRoleChoices([...($('multi-agent-roles')?.selectedOptions || [])].map((item) => item.value));
   }
-  function markEditorDraftDirty() { state.editorDraftDirty = true; state.editorDraftTaskId = state.selectedId; }
-  function markGraphDraftDirty() { state.graphConfigDraftDirty = true; state.graphConfigDraftIds = [...(state.selectedTaskIds || [])]; }
-  function clearEditorDraft() { state.editorDraftDirty = false; state.editorDraftTaskId = ''; }
-  function clearGraphDraft() { state.graphConfigDraftDirty = false; state.graphConfigDraftIds = []; }
+  function editorDraftTaskWasRemoved() { return !!state.editorDraftTaskId && !state.tasks.some((task) => task.id === state.editorDraftTaskId); }
+  function markEditorDraftDirty() { state.editorDraftDirty = true; state.editorDraftTaskId = state.selectedId; taskDialogDirty.textContent = editorDraftTaskWasRemoved() ? 'Task removed · unsaved changes' : 'Unsaved changes'; taskDialogDirty.hidden = false; }
+  function markGraphDraftDirty() { state.graphConfigDraftDirty = true; state.graphConfigDraftIds = [...(state.selectedTaskIds || [])]; const indicator = graphConfigDialog?.querySelector('.graph-config-dialog-header .task-dialog-dirty'); if (indicator) indicator.hidden = false; }
+  function clearEditorDraft() { state.editorDraftDirty = false; state.editorDraftTaskId = ''; taskDialogDirty.textContent = 'Unsaved changes'; taskDialogDirty.hidden = true; }
+  function clearGraphDraft() { state.graphConfigDraftDirty = false; state.graphConfigDraftIds = []; const indicator = graphConfigDialog?.querySelector('.graph-config-dialog-header .task-dialog-dirty'); if (indicator) indicator.hidden = true; }
+  function hasUnappliedGraphChanges() {
+    const snapshot=state.graphConfigSnapshot||{},sameList=(left,right)=>JSON.stringify([...(left||[])].sort())===JSON.stringify([...(right||[])].sort()),selected=id=>[...$(id).selectedOptions].map(item=>item.value);
+    return $('graph-title').value!==snapshot.title||$('graph-goal').value!==snapshot.goal||$('graph-priority').value!==snapshot.priority||$('graph-agent').value!==snapshot.agentId||($('graph-provider').value||'default')!==snapshot.providerId||($('graph-model').value||'')!==snapshot.modelId||$('graph-mode').value!==snapshot.mode||$('graph-edits').checked!==snapshot.edits||$('graph-commands').checked!==snapshot.commands||$('graph-review-required').checked!==snapshot.reviewRequired||String($('graph-timeout').value||0)!==snapshot.maxRunSeconds||$('graph-verification').value!==snapshot.verificationCommands||$('graph-input-schema').value!==snapshot.inputSchema||$('graph-output-schema').value!==snapshot.outputSchema||!sameList(selected('graph-skills'),snapshot.skillNames)||$('graph-tools-restricted').checked!==snapshot.toolsRestricted||$('graph-tools-restricted').checked&&!sameList(selected('graph-tools'),snapshot.toolNames);
+  }
 
   function option(select, value, label) { const item = document.createElement('option'); item.value = value; item.textContent = label; select.append(item); }
   function fillChoices({ preserveForm = false, preserveGraph = false } = {}) {
@@ -279,8 +773,10 @@
     quickSelect.replaceChildren(new Option('Blank quick task', ''));
     for (const template of state.taskTemplates || []) quickSelect.append(new Option(`${template.name} · ${template.title}`, template.id));
     if ((state.taskTemplates || []).some((template) => template.id === quickPrevious)) quickSelect.value = quickPrevious;
-    $('quick-template-use').disabled = !state.hasWorkspace || !quickSelect.value || state.queueActive || state.tasks.length >= 100;
-    $('quick-template-hint').textContent = state.taskTemplates?.length ? 'Creates an editable draft with the saved setup.' : 'Save a reusable setup from Advanced settings to use it here.';
+    const templateCreateBlocked = !state.hasWorkspace ? 'Open a project workspace first.' : !state.taskTemplates?.length ? 'Save a reusable setup from Advanced settings first.' : !quickSelect.value ? 'Choose a saved setup first.' : state.queueActive ? 'Pause the task queue before creating another task.' : state.tasks.length >= 100 ? 'The task board has reached its 100 task limit. Archive or delete a task first.' : '';
+    $('quick-template-use').disabled = !!templateCreateBlocked;
+    $('quick-template-use').title = templateCreateBlocked || `Create an editable draft with ${quickSelect.selectedOptions[0]?.textContent || 'the selected setup'}.`;
+    $('quick-template-hint').textContent = state.taskTemplates?.length ? templateCreateBlocked || 'Creates an editable draft with the saved setup.' : 'Save a reusable setup from Advanced settings to use it here.';
     const planSelect = $('team-plan-template'), planPrevious = planSelect?.value;
     if (planSelect) { planSelect.replaceChildren(new Option('No template defaults', '')); for (const template of state.taskTemplates || []) planSelect.append(new Option(`${template.name} · ${template.title}`, template.id)); if ((state.taskTemplates || []).some(template => template.id === planPrevious)) planSelect.value = planPrevious; }
     updateTeamPlanGlobalSummary();
@@ -296,6 +792,11 @@
     $('delete-task-template').disabled = !select.value;
     $('edit-task-template').disabled = !state.hasWorkspace || !select.value || state.queueActive || !!state.activeTaskId;
     $('save-task-template').disabled = !state.hasWorkspace || state.queueActive || !!state.activeTaskId || !state.selectedId || $('executor').value === 'cli';
+    const templateActionHelp = (id, disabledReason, available) => { const button = $(id); button.title = button.disabled ? disabledReason : available; button.setAttribute('aria-description', button.title); };
+    templateActionHelp('use-task-template', !state.hasWorkspace ? 'Open a project workspace first.' : !state.taskTemplates?.length ? 'Save a reusable task configuration first.' : !select.value ? 'Choose a saved template first.' : state.queueActive ? 'Pause the task queue before creating a task from a template.' : state.tasks.length >= 100 ? 'The task board has reached its 100 task limit. Archive or delete a task first.' : '', 'Create an editable draft from the selected template.');
+    templateActionHelp('delete-task-template', !select.value ? 'Choose a saved template to remove.' : '', 'Remove the selected reusable template. Existing tasks will not change.');
+    templateActionHelp('edit-task-template', !state.hasWorkspace ? 'Open a project workspace first.' : !select.value ? 'Choose a saved template to edit.' : state.queueActive || state.activeTaskId ? 'Wait for active task work to finish before editing template details.' : '', 'Edit the selected template. Existing tasks will not change.');
+    templateActionHelp('save-task-template', !state.hasWorkspace ? 'Open a project workspace first.' : state.queueActive || state.activeTaskId ? 'Wait for active task work to finish before saving a template.' : !state.selectedId ? 'Select or create a task configuration first.' : $('executor').value === 'cli' ? 'Only built-in task configurations can be saved as global templates.' : '', 'Save the current built-in task configuration as a reusable global template.');
   }
   function renderToolChoices(preserveSelections = false) {
     const current = state.tasks.find((task) => task.id === state.selectedId);
@@ -322,36 +823,141 @@
     $('graph-tools').disabled = !canConfigureTools || !$('graph-tools-restricted').checked;
     $('tool-discovery-status').textContent = state.toolChoices.length ? `${state.toolChoices.length} native and task-browser tools discovered. Browser actions require per-action review.` : 'Discover native and task-browser tools. This starts the local worker only; it sends no model request.';
   }
-  function readForm() {
+  function readScheduledAt() {
+    const field = $('schedule-at'), scheduledAt = Date.parse(field.value), now = Date.now();
+    if (!Number.isSafeInteger(scheduledAt) || scheduledAt < now + 60_000 || scheduledAt > now + 366 * 24 * 60 * 60 * 1000) {
+      markTaskFieldInvalid(field); focusTaskField(field);
+      throw Error('Choose a run time at least one minute from now and within one year.');
+    }
+    clearTaskFieldInvalid(field); return field.value;
+  }
+  function readForm({ requireGoal = false } = {}) {
     const id = $('task-id').value;
+    const existingTask = state.tasks.find((task) => task.id === id);
     if (!id) throw Error('Create a task before saving.');
+    for (const [fieldId, label, required] of [['title', 'Task title', true], ['goal', 'Task goal', requireGoal]]) {
+      const field = $(fieldId);
+      if (required && !field.value.trim()) { markTaskFieldInvalid(field); focusTaskField(field); throw Error(`${label} is required.`); }
+      clearTaskFieldInvalid(field);
+    }
+    const labelField = $('labels'), labels = labelField.value.split(',').map((label) => label.trim()).filter(Boolean);
+    const invalidLabel = labels.find((label) => new TextEncoder().encode(label).length > 32);
+    if (labels.length > 8 || invalidLabel) {
+      markTaskFieldInvalid(labelField); focusTaskField(labelField);
+      throw Error(labels.length > 8 ? 'A task can have at most 8 labels.' : `Task labels must be 32 UTF-8 bytes or fewer; “${invalidLabel}” is too long.`);
+    }
+    clearTaskFieldInvalid(labelField);
+    const autoApproveRun = $('executor').value === 'builtin'
+      ? existingTask && existingTask.autoApproveRun == null && !autoApproveRunTouched ? null : $('auto-approve-run').checked
+      : null;
+    const readJson = (fieldId, label, fallback) => {
+      const field = $(fieldId), raw = field.value.trim();
+      if (!raw) { clearTaskFieldInvalid(field); return fallback; }
+      try { const value = JSON.parse(raw); clearTaskFieldInvalid(field); return value; }
+      catch (error) { markTaskFieldInvalid(field); for (let parent = field.parentElement; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true; focusTaskField(field); throw Error(`${label} must contain valid JSON: ${error.message}`); }
+    };
+    const readInteger = (fieldId, label, min, max, fallback) => {
+      const field = $(fieldId), raw = field.value.trim();
+      if (!raw) { clearTaskFieldInvalid(field); return fallback; }
+      const value = Number(raw);
+      if (!Number.isInteger(value) || value < min || value > max) {
+        markTaskFieldInvalid(field); for (let parent = field.parentElement; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true;
+        focusTaskField(field); throw Error(`${label} must be a whole number from ${min.toLocaleString()} to ${max.toLocaleString()}.`);
+      }
+      clearTaskFieldInvalid(field); return value;
+    };
     return {
       id, title: $('title').value, goal: $('goal').value, agentId: $('agent').value, priority: $('priority').value,
-      labels: $('labels').value.split(',').map((label) => label.trim()).filter(Boolean),
+      labels,
       dueDate: $('due-date').value,
-      issueKey: $('issue-key').value,
       providerId: $('provider').value || 'default', modelId: $('model').value || '',
       executor: $('executor').value || 'builtin', mode: $('mode').value || 'build',
       cliMode: $('cli-mode').value || 'detached',
       toolNames: $('executor').value === 'cli' || !$('tool-restrict').checked ? null : [...$('tool-names').selectedOptions].map((item) => item.value),
-      ...( $('executor').value === 'cli' ? { cli: { executable: $('cli-executable').value, args: JSON.parse($('cli-args').value || '[]') } } : {}),
+      ...( $('executor').value === 'cli' ? { cli: { executable: $('cli-executable').value, args: readJson('cli-args', 'CLI arguments', []) } } : {}),
       skillNames: [...$('skills').querySelectorAll('input:checked')].map((input) => input.value),
       sharedSkillRefs: (() => { const task = editingGlobalTemplate || state.tasks.find((item) => item.id === id); return [...$('shared-skill-pins').querySelectorAll('input:checked')].map(input => task?.sharedSkillRefs?.[Number(input.value)]).filter(Boolean); })(),
       edits: $('edits').checked, commands: $('commands').checked, multiAgent: $('multi-agent').checked,
       multiAgentRoles: [...$('multi-agent-roles').selectedOptions].map((item) => item.value),
       resumeOnRateLimit: $('executor').value !== 'cli' && $('resume-on-rate-limit').checked,
-      maxRunSeconds: Number($('timeout').value || 0),
-      verificationCommands: $('verification-commands').value.trim() ? JSON.parse($('verification-commands').value) : [],
+      maxRunSeconds: readInteger('timeout', 'Run timeout', 0, 86400, 0),
+      verificationCommands: readJson('verification-commands', 'Verification commands', []),
       reviewRequired: $('review-required').checked,
+      autoApproveRun,
       autoRestartOnHostRestart: $('auto-restart-cli').checked,
-      setup: $('setup-executable').value.trim() ? { executable: $('setup-executable').value, args: JSON.parse($('setup-args').value || '[]'), timeoutMs: Number($('setup-timeout').value || 120000) } : null,
-      teardown: $('teardown-executable').value.trim() ? { executable: $('teardown-executable').value, args: JSON.parse($('teardown-args').value || '[]'), timeoutMs: Number($('teardown-timeout').value || 120000) } : null,
+      setup: $('setup-executable').value.trim() ? { executable: $('setup-executable').value, args: readJson('setup-args', 'Setup arguments', []), timeoutMs: readInteger('setup-timeout', 'Setup timeout', 1000, 600000, 120000) } : null,
+      teardown: $('teardown-executable').value.trim() ? { executable: $('teardown-executable').value, args: readJson('teardown-args', 'Teardown arguments', []), timeoutMs: readInteger('teardown-timeout', 'Teardown timeout', 1000, 600000, 120000) } : null,
       dependsOn: [...$('dependencies').selectedOptions].map((item) => item.value),
-      inputSchema: $('input-schema').value.trim() ? JSON.parse($('input-schema').value) : null,
-      outputSchema: $('output-schema').value.trim() ? JSON.parse($('output-schema').value) : null,
+      inputSchema: readJson('input-schema', 'Input schema', null),
+      outputSchema: readJson('output-schema', 'Output schema', null),
     };
   }
+  const taskWorktreeReceiptNotice = document.createElement('p');
+  taskWorktreeReceiptNotice.id = 'task-worktree-receipt-notice';
+  taskWorktreeReceiptNotice.className = 'hint task-worktree-receipt-notice';
+  taskWorktreeReceiptNotice.setAttribute('role', 'status');
+  taskWorktreeReceiptNotice.setAttribute('aria-live', 'polite');
+  taskWorktreeReceiptNotice.hidden = true;
+  const taskWorktreeConfig = $('task-worktree-config');
+  taskWorktreeConfig?.insertBefore(taskWorktreeReceiptNotice, taskWorktreeConfig.querySelector('fieldset'));
+  function formWorktreeConfig(prefix) {
+    const executable = $(`${prefix}-executable`).value.trim();
+    if (!executable) return { valid: true, config: null };
+    try {
+      const args = JSON.parse($(`${prefix}-args`).value || '[]');
+      const rawTimeout = $(`${prefix}-timeout`).value.trim();
+      const timeoutMs = rawTimeout ? Number(rawTimeout) : 120000;
+      if (!Array.isArray(args) || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600000) return { valid: false, config: null };
+      return { valid: true, config: { executable, args, timeoutMs } };
+    } catch { return { valid: false, config: null }; }
+  }
+  function sameWorktreeConfig(left, right) {
+    const saved = right ? { executable: String(right.executable || '').trim(), args: Array.isArray(right.args) ? right.args : [], timeoutMs: Number.isInteger(right.timeoutMs) ? right.timeoutMs : 120000 } : null;
+    return left.valid && JSON.stringify(left.config) === JSON.stringify(saved);
+  }
+  function updateTaskWorktreeReceiptNotice() {
+    if (!taskWorktreeReceiptNotice) return;
+    const task = !editingGlobalTemplate ? state.tasks.find((item) => item.id === state.selectedId) : null;
+    const notices = [];
+    if (task) {
+      const setupForm = formWorktreeConfig('setup');
+      if (!sameWorktreeConfig(setupForm, task.setup)) {
+        notices.push(!setupForm.valid ? 'Setup fields are incomplete or invalid; fix them before saving.'
+          : !setupForm.config ? 'Saving will remove the setup requirement and its receipt.'
+            : state.setupReceipts?.[task.id] ? 'Saving will clear the successful setup receipt. Run and review setup again before this task can run.'
+              : 'This setup change needs a successful, reviewed setup run before the task can run.');
+      }
+      const teardownForm = formWorktreeConfig('teardown');
+      if (!sameWorktreeConfig(teardownForm, task.teardown)) {
+        notices.push(!teardownForm.valid ? 'Teardown fields are incomplete or invalid; fix them before saving.'
+          : !teardownForm.config ? 'Saving will remove the teardown requirement.'
+            : state.teardownReceipts?.[task.id] ? 'Saving will clear the successful teardown receipt. Run and review teardown again before closing or archiving this worktree.'
+              : 'Run and review this teardown before closing or archiving the worktree.');
+      }
+    }
+    const message = notices.join(' ');
+    if (taskWorktreeReceiptNotice.textContent !== message) taskWorktreeReceiptNotice.textContent = message;
+    taskWorktreeReceiptNotice.hidden = !message;
+  }
+  for (const id of ['setup-executable', 'setup-args', 'setup-timeout', 'teardown-executable', 'teardown-args', 'teardown-timeout']) $(id).addEventListener('input', updateTaskWorktreeReceiptNotice);
+  const JSON_TASK_FIELDS = ['cli-args', 'verification-commands', 'setup-args', 'teardown-args', 'input-schema', 'output-schema'];
+  for (const id of JSON_TASK_FIELDS) $(id).addEventListener('input', () => clearTaskFieldInvalid($(id)));
+  const INTEGER_TASK_FIELDS = ['timeout', 'setup-timeout', 'teardown-timeout'];
+  for (const id of INTEGER_TASK_FIELDS) $(id).addEventListener('input', () => clearTaskFieldInvalid($(id)));
+  for (const id of ['title', 'goal']) $(id).addEventListener('input', () => clearTaskFieldInvalid($(id)));
+  $('labels').addEventListener('input', () => clearTaskFieldInvalid($('labels')));
+  $('schedule-at').addEventListener('input', () => clearTaskFieldInvalid($('schedule-at')));
+  $('setup-executable').addEventListener('input', () => { if (!$('setup-executable').value.trim()) { clearTaskFieldInvalid($('setup-args')); clearTaskFieldInvalid($('setup-timeout')); } });
+  $('teardown-executable').addEventListener('input', () => { if (!$('teardown-executable').value.trim()) { clearTaskFieldInvalid($('teardown-args')); clearTaskFieldInvalid($('teardown-timeout')); } });
   function setForm(task) {
+    autoApproveRunTouched = false;
+    const taskNote = $('quick-task-note');
+    if (taskNote) taskNote.textContent = editingGlobalTemplate
+      ? 'Template defaults are copied into newly created tasks. Saving changes this template only; existing tasks stay unchanged.'
+      : task
+        ? 'Edit this task’s settings. Save updates the task; Queue, Schedule and Run are separate actions.'
+        : 'Create a task draft with an agent and outcome. Open Advanced settings only when you need to change model, tools, skills, permissions or execution details.';
+    for (const id of [...JSON_TASK_FIELDS, ...INTEGER_TASK_FIELDS, 'title', 'goal', 'labels', 'schedule-at']) clearTaskFieldInvalid($(id));
     $('save-task').textContent = task ? 'Save task' : 'Save draft';
     $('task-id').value = task?.id || ''; $('title').value = task?.title || '';
     $('goal').value = task?.goal || ''; $('agent').value = task?.agentId || '';
@@ -362,14 +968,20 @@
     $('due-date').value = task?.dueDate || '';
     for (const id of ['quick-title', 'quick-goal', 'quick-agent']) $(id).disabled = !!task && task.status === 'running';
     $('wizard-save').disabled = !!task && task.status === 'running';
-    $('issue-key').value = task?.issueKey || '';
+    const trackerLink = task?.trackerLink;
+    $('tracker-link-display').value = trackerLink ? `${trackerLink.provider} · ${trackerLink.remoteKey}` : 'Not linked';
+    $('tracker-link-note').textContent = trackerLink
+      ? `${trackerLink.remoteStatus ? `Source status: ${trackerLink.remoteStatus}. ` : ''}${trackerLink.url || 'Linked to the configured external tracker.'}`
+      : state.trackerSource ? `New tasks can be published to ${state.trackerSource.label}. Credentials are requested only when you publish.` : 'Configure an external task source from More tools to publish this task.';
+    $('sync-task-tracker').textContent = trackerLink ? 'Update remote issue' : 'Create in tracker';
+    $('sync-task-tracker').disabled = !task || task.archived || task.status === 'running' || (!trackerLink && !state.trackerSource) || state.queueActive;
     $('input-schema').value = task?.inputSchema ? JSON.stringify(task.inputSchema, null, 2) : ''; $('output-schema').value = task?.outputSchema ? JSON.stringify(task.outputSchema, null, 2) : '';
-    $('task-advanced-meta').open = !!(task?.inputSchema || task?.outputSchema || task?.issueKey);
+    $('task-advanced-meta').open = !!(task?.inputSchema || task?.outputSchema || task?.trackerLink);
     $('task-skills-config').open = !!(task?.skillNames?.length || task?.sharedSkillRefs?.length);
     $('task-permissions-config').open = !!(task?.edits || task?.commands || task?.multiAgent || task?.multiAgentRoles?.length || task?.reviewRequired || task?.autoRestartOnHostRestart);
     $('input-schema').disabled = $('executor').value === 'cli'; $('output-schema').disabled = $('executor').value === 'cli';
     for (const option of $('dependencies').options) option.selected = (task?.dependsOn || []).includes(option.value);
-    $('provider').value = task?.providerId || 'default'; $('model').value = task?.modelId || ''; $('mode').value = task?.mode || 'build'; $('edits').checked = task?.edits === true;
+    $('provider').value = task?.providerId || 'default'; $('model').value = task?.modelId || ''; $('mode').value = task?.mode || 'build'; $('edits').checked = task ? task.edits === true : state.newTaskDefaults?.edits === true;
     $('executor').value = task?.executor || 'builtin'; $('cli-mode').value = task?.cliMode || 'detached'; $('cli-executable').value = task?.cli?.executable || '';
     $('cli-args').value = JSON.stringify(task?.cli?.args || ['--prompt', '{{goal}}'], null, 2);
     $('setup-executable').value = task?.setup?.executable || '';
@@ -382,37 +994,133 @@
     $('tool-restrict').checked = Array.isArray(task?.toolNames);
     for (const option of $('tool-names').options) option.selected = (task?.toolNames || []).includes(option.value);
     $('cli-config-details').hidden = $('executor').value !== 'cli'; $('cli-config-details').open = $('executor').value === 'cli';
-    $('commands').checked = task?.commands === true; $('multi-agent').checked = task?.multiAgent === true; $('resume-on-rate-limit').checked = task?.resumeOnRateLimit !== false; $('resume-on-rate-limit').disabled = $('executor').value === 'cli'; syncModeControls();
+    $('commands').checked = task ? task.commands === true : state.newTaskDefaults?.commands === true; $('multi-agent').checked = task?.multiAgent === true; $('resume-on-rate-limit').checked = task?.resumeOnRateLimit !== false; $('resume-on-rate-limit').disabled = $('executor').value === 'cli'; syncModeControls();
     for (const option of $('multi-agent-roles').options) option.selected = (task?.multiAgentRoles || []).includes(option.value);
     $('multi-agent-roles').disabled = !state.multiAgentRoles?.some((role) => role.enabled);
     renderTaskRoleChoices(task?.multiAgentRoles || []);
     $('timeout').value = String(task?.maxRunSeconds || 0);
     $('verification-commands').value = task?.verificationCommands?.length ? JSON.stringify(task.verificationCommands, null, 2) : '';
     $('review-required').checked = task?.reviewRequired === true;
+    $('auto-approve-run').checked = task ? (task.autoApproveRun ?? (editingGlobalTemplate ? state.autoApproveDefault : state.autoApproveRuns ?? state.autoApproveDefault ?? true)) : state.newTaskDefaults?.autoApproveRun === true;
     $('auto-restart-cli').checked = task?.autoRestartOnHostRestart === true;
     const minSchedule = Date.now() + 60_000;
+    const maxSchedule = Date.now() + 366 * 24 * 60 * 60 * 1000;
     $('schedule-at').min = new Date(minSchedule - new Date(minSchedule).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    $('schedule-at').max = new Date(maxSchedule - new Date(maxSchedule).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
     const scheduleDefault = task?.scheduledAt || Date.now() + 10 * 60_000;
     $('schedule-at').value = new Date(scheduleDefault - new Date(scheduleDefault).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
     for (const input of $('skills').querySelectorAll('input')) input.checked = (task?.skillNames || []).includes(input.value);
     renderSharedSkillPins(task?.sharedSkillRefs || []);
-    $('save-task').disabled = !!task && task.status === 'running';
-    $('queue-task').disabled = !!task && (task.status === 'running' || task.status === 'review' || task.status === 'interrupted' && task.executor === 'builtin' && !!task.sessionId);
-    $('run-task').disabled = !task || task.status === 'running' || task.status === 'scheduled' || task.status === 'review' || task.status === 'interrupted' && !(task.executor === 'builtin' && task.sessionId) || task.archived;
-    $('schedule-task').disabled = !task || task.status === 'running' || task.status === 'scheduled' || task.status === 'review' || task.archived;
-    if (task?.setup && !state.setupReceipts?.[task.id]) { $('run-task').disabled = true; $('queue-task').disabled = true; $('schedule-task').disabled = true; }
+    const taskBusy = taskWorkBusy() || (state.activeSetupTaskIds || []).length > 0 || !!pendingTaskAction;
+    const setupUnprepared = !!task?.setup && !state.setupReceipts?.[task.id];
+    const teardownComplete = !!task?.teardown && !!state.teardownReceipts?.[task.id];
+    const queueBlockedByStatus = !!task && (task.status === 'running' || task.status === 'review' || task.status === 'interrupted' && task.executor === 'builtin' && !!task.sessionId || task.archived);
+    const runBlockedByStatus = !!task && (task.status === 'running' || task.status === 'scheduled' || task.status === 'review' || task.status === 'interrupted' && !(task.executor === 'builtin' && task.sessionId) || task.archived);
+    const scheduleBlockedByStatus = !!task && (task.status === 'running' || task.status === 'scheduled' || task.status === 'review' || task.archived);
+    $('save-task').disabled = !state.hasWorkspace || taskBusy || !!task && task.status === 'running';
+    $('queue-task').disabled = !task || !state.hasWorkspace || taskBusy || queueBlockedByStatus || setupUnprepared || teardownComplete;
+    $('run-task').disabled = !task || !state.hasWorkspace || taskBusy || runBlockedByStatus || setupUnprepared || teardownComplete;
+    $('schedule-task').disabled = !task || !state.hasWorkspace || taskBusy || scheduleBlockedByStatus || setupUnprepared || teardownComplete;
+    const taskActionReason = (action) => {
+      if (!state.hasWorkspace) return 'Open a workspace folder before changing or running tasks.';
+      if (pendingTaskAction) return `Wait for ${taskActionPendingLabel(pendingTaskAction)} to finish.`;
+      if (taskBusy) return activeWorkWaitLabel();
+      if (!task) return 'Create a task draft before using this action.';
+      if (setupUnprepared) return 'Run and confirm the configured worktree setup before queueing, scheduling or running this task.';
+      if (teardownComplete) return 'Run worktree setup again before queueing, scheduling or running this task.';
+      if (action === 'save' && task.status === 'running') return 'Wait for this task to finish before changing its configuration.';
+      if (action === 'queue' && task.archived) return 'Archived tasks cannot be added to the queue.';
+      if (action === 'queue' && task.status === 'running') return 'This task is already running.';
+      if (action === 'queue' && task.status === 'review') return 'Approve or reject this task result before queueing it again.';
+      if (action === 'queue' && task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) return 'Resume this saved session from the task card.';
+      if (action === 'run' && task.archived) return 'Archived tasks cannot be run.';
+      if (action === 'run' && task.status === 'running') return 'This task is already running.';
+      if (action === 'run' && task.status === 'scheduled') return 'Unschedule this task before running it now.';
+      if (action === 'run' && task.status === 'review') return 'Approve or reject this task result before running it again.';
+      if (action === 'run' && task.status === 'interrupted' && !(task.executor === 'builtin' && task.sessionId)) return 'Review the interrupted task on its card before running it again.';
+      if (action === 'schedule' && task.archived) return 'Archived tasks cannot be scheduled.';
+      if (action === 'schedule' && task.status === 'running') return 'Wait for this task to finish before scheduling it.';
+      if (action === 'schedule' && task.status === 'scheduled') return 'This task already has a schedule. Change its schedule from the task card.';
+      if (action === 'schedule' && task.status === 'review') return 'Approve or reject this task result before scheduling it again.';
+      return '';
+    };
+    const describeTaskAction = (id, action, available) => {
+      const button = $(id), reason = button.disabled ? taskActionReason(action) : '';
+      button.title = reason || available;
+      button.setAttribute('aria-description', button.title);
+    };
+    describeTaskAction('save-task', 'save', 'Save the task configuration to the project board.');
+    describeTaskAction('queue-task', 'queue', 'Save changes and add this task to the queue.');
+    describeTaskAction('run-task', 'run', `Run this task using its configured approval setting · ${runShortcutLabel}`);
+    describeTaskAction('schedule-task', 'schedule', 'Save changes and schedule this task for the selected time.');
     const setupActive = !!task && state.activeSetupTaskIds?.includes(task.id);
     for (const id of ['setup-executable', 'setup-args', 'setup-timeout']) $(id).disabled = setupActive;
     for (const id of ['teardown-executable', 'teardown-args', 'teardown-timeout']) $(id).disabled = setupActive;
-    $('run-setup').disabled = !task?.setup || task?.worktree?.status !== 'ready' || setupActive || state.activeSetupTaskIds?.length > 0 || state.queueActive || !!state.activeTaskId;
+    $('run-setup').disabled = !task?.setup || task?.worktree?.status !== 'ready' || setupActive || taskBusy;
+    $('run-setup').title = !task?.setup ? 'Configure a setup command before running environment setup.' : task?.worktree?.status !== 'ready' ? 'Prepare a ready worktree before running environment setup.' : $('run-setup').disabled ? activeWorkWaitLabel() : 'Save and run the configured environment setup.';
+    $('run-setup').setAttribute('aria-description', $('run-setup').title);
     const teardownActive = !!task && state.activeSetupOperations?.[task.id] === 'teardown';
     $('run-teardown').textContent = teardownActive ? 'Stop teardown' : 'Save and run teardown';
-    $('run-teardown').disabled = teardownActive ? false : !task?.teardown || task?.worktree?.status !== 'ready' || setupActive || state.activeSetupTaskIds?.length > 0 || state.queueActive || !!state.activeTaskId;
+    $('run-teardown').disabled = !!pendingTaskAction || (teardownActive ? false : !task?.teardown || task?.worktree?.status !== 'ready' || setupActive || taskBusy);
+    $('run-teardown').title = pendingTaskAction ? `Wait for ${taskActionPendingLabel(pendingTaskAction)} to finish.` : teardownActive ? 'Stop the active environment teardown.' : !task?.teardown ? 'Configure a teardown command before running environment teardown.' : task?.worktree?.status !== 'ready' ? 'Prepare a ready worktree before running environment teardown.' : $('run-teardown').disabled ? activeWorkWaitLabel() : 'Save and run the configured environment teardown.';
+    $('run-teardown').setAttribute('aria-description', $('run-teardown').title);
     if (task?.teardown && state.teardownReceipts?.[task.id]) { $('run-task').disabled = true; $('queue-task').disabled = true; $('schedule-task').disabled = true; }
+    updateTaskWorktreeReceiptNotice();
+  }
+  function beginTaskEditorAction(command) {
+    if (pendingTaskAction) return false;
+    pendingTaskAction = command;
+    pendingTaskActionId = $('task-id')?.value || state.selectedId || '';
+    const active = document.activeElement;
+    pendingTaskActionFocusId = active?.id || '';
+    pendingTaskActionButtonNodes = active?.tagName === 'BUTTON' ? [...active.childNodes] : null;
+    if (active?.tagName === 'BUTTON') active.textContent = ({ updateTaskTemplate: 'Saving…', saveAndQueueTask: 'Adding to queue…', saveAndScheduleTask: 'Scheduling…', saveAndRunTask: 'Preparing…' })[command] || 'Saving…';
+    lockTaskEditorControls();
+    return true;
+  }
+  function lockTaskEditorControls() {
+    closeTaskDialog.disabled = true;
+    const controls = [...(taskEditor?.querySelectorAll('input, select, textarea, button') || []), ...($('save-task') ? [$('save-task')] : [])];
+    pendingTaskActionControlStates = controls.map((control) => [control, control.disabled]);
+    for (const control of controls) {
+      control.disabled = true;
+    }
+  }
+  function taskActionPendingLabel(command) {
+    return ({ saveTask: 'the task save', updateTaskTemplate: 'the template save', saveAndQueueTask: 'adding this task to the queue', saveAndScheduleTask: 'scheduling this task', saveAndRunTask: 'preparing this task to run' })[command] || 'the task action';
+  }
+  function taskActionPendingStatus(command) {
+    return ({ saveTask: 'Saving task to the project board…', updateTaskTemplate: 'Saving global task template…', saveAndQueueTask: 'Saving task and adding it to the queue…', saveAndScheduleTask: 'Saving task and schedule…', saveAndRunTask: 'Saving task and preparing the run…' })[command] || 'Saving task changes…';
+  }
+  function restoreTaskEditorControls() {
+    for (const [control, wasDisabled] of pendingTaskActionControlStates || []) if (control.isConnected) control.disabled = wasDisabled;
+    pendingTaskActionControlStates = null;
+  }
+  function finishTaskEditorAction(command, refresh = false) {
+    if (pendingTaskAction !== command) return false;
+    const editorDetails = refresh && taskConfigDialog.open
+      ? [...taskConfigDialog.querySelectorAll('.editor details')].map((details) => [details, details.open])
+      : [];
+    const actionButton = $(pendingTaskActionFocusId);
+    if (actionButton && pendingTaskActionButtonNodes) actionButton.replaceChildren(...pendingTaskActionButtonNodes);
+    pendingTaskAction = '';
+    pendingTaskActionId = '';
+    pendingTaskActionButtonNodes = null;
+    closeTaskDialog.disabled = false;
+    restoreTaskEditorControls();
+    if (refresh) render();
+    for (const [details, wasOpen] of editorDetails) if (details.isConnected) details.open = wasOpen;
+    if (document.activeElement === document.body && pendingTaskActionFocusId) {
+      const target = $(pendingTaskActionFocusId);
+      if (target && !target.disabled && target.getClientRects().length) target.focus({ preventScroll: true });
+    }
+    pendingTaskActionFocusId = '';
+    return true;
   }
   function syncModeControls() {
     if ($('executor').value === 'cli') $('mode').value = 'build';
     $('mode').disabled = $('executor').value === 'cli'; $('input-schema').disabled = $('executor').value === 'cli'; $('output-schema').disabled = $('executor').value === 'cli'; $('tool-names').disabled = $('executor').value === 'cli' || !$('tool-restrict').checked || !state.toolChoices.length;
+    $('auto-approve-run').disabled = $('executor').value === 'cli';
     $('auto-restart-cli').disabled = $('executor').value !== 'cli' || $('cli-mode').value !== 'detached';
     const readOnly = $('mode').value === 'plan';
     $('edits').disabled = readOnly; $('commands').disabled = readOnly;
@@ -442,17 +1150,35 @@
       label.append(input, name, hash); host.append(label);
     }
   }
+  let taskFilesReturnFocus = null;
   function button(label, command, id, disabled = false, payload = {}) {
     const item = document.createElement('button'); item.type = 'button'; item.textContent = label; item.disabled = disabled;
+    if (command === 'approveTaskResult' || command === 'requestTaskChanges') { item.dataset.taskReviewAction = command; item.dataset.taskId = id; if (pendingTaskReviewAction) { item.disabled = true; if (pendingTaskReviewAction.id === id && pendingTaskReviewAction.command === command) { item.textContent = command === 'approveTaskResult' ? 'Approving…' : 'Requesting changes…'; item.title = 'This review action is in progress.'; item.setAttribute('aria-busy', 'true'); item.setAttribute('aria-description', item.title); } else { item.title = 'Wait for the current review action to finish.'; item.setAttribute('aria-description', item.title); } } }
+    if (command === 'runTask') { item.dataset.taskRun = 'true'; item.dataset.taskId = id; if (pendingTaskRunId) { item.disabled = true; if (pendingTaskRunId === id) { item.textContent = 'Preparing…'; item.title = 'This task is being prepared for launch.'; item.setAttribute('aria-busy', 'true'); item.setAttribute('aria-description', item.title); } else { item.title = 'Wait for the current task launch to finish.'; item.setAttribute('aria-description', item.title); } } }
+    if (command === 'queueTask') { item.dataset.taskQueue = 'true'; item.dataset.taskId = id; if (pendingTaskQueueId) { item.disabled = true; if (pendingTaskQueueId === id) { item.textContent = 'Queueing…'; item.title = 'This task is being added to the queue.'; item.setAttribute('aria-busy', 'true'); item.setAttribute('aria-description', item.title); } else { item.title = 'Wait for the current task to be queued.'; item.setAttribute('aria-description', item.title); } } }
+    if (command === 'deleteTask') { item.dataset.taskDelete = 'true'; item.dataset.taskId = id; if (pendingTaskDeleteId) { item.disabled = true; if (pendingTaskDeleteId === id) { item.textContent = pendingTaskDeleteRequestId ? 'Confirming…' : 'Deleting…'; item.title = pendingTaskDeleteRequestId ? 'Waiting for deletion confirmation.' : 'Deleting this task from the board.'; item.setAttribute('aria-busy', 'true'); item.setAttribute('aria-description', item.title); } else { item.title = 'Wait for the current task deletion to finish.'; item.setAttribute('aria-description', item.title); } } }
+    if (command === 'mergeWorktree' || command === 'closeWorktree') { item.dataset.taskWorktreeAction = command; item.dataset.taskId = id; if (pendingTaskWorktreeAction) { item.disabled = true; if (pendingTaskWorktreeAction.id === id && pendingTaskWorktreeAction.command === command) { item.textContent = command === 'mergeWorktree' ? 'Merging…' : 'Closing…'; item.title = 'This worktree operation is in progress.'; item.setAttribute('aria-busy', 'true'); item.setAttribute('aria-description', item.title); } else { item.title = 'Wait for the current worktree operation to finish.'; item.setAttribute('aria-description', item.title); } } }
+    if (command === 'pauseTask' || command === 'stopTask') { item.dataset.taskControl = command; item.dataset.taskId = id; const pending = pendingTaskControl?.id === id && pendingTaskControl.command === command; item.disabled = item.disabled || !!pendingTaskControl; if (pendingTaskControl) { item.title = `Wait for the current ${pendingTaskControl.command === 'pauseTask' ? 'pause' : 'stop'} request to finish.`; item.setAttribute('aria-description', item.title); } if (pending) { item.textContent = command === 'pauseTask' ? 'Pausing…' : 'Stopping…'; item.setAttribute('aria-busy', 'true'); } }
+    if (item.disabled && taskWorkBusy() && !item.title) { item.title = activeWorkWaitLabel(); item.setAttribute('aria-description', item.title); }
     item.onclick = () => {
-      if (command === 'suggestTaskResolution') { item.disabled = true; item.textContent = 'Asking AI…'; statusText('Asking the configured model for a recovery suggestion…'); }
+      if (command === 'approveTaskResult' || command === 'requestTaskChanges') { if (pendingTaskReviewAction) return; if (taskControlsBusy()) { statusText(activeWorkWaitLabel(), true); return; } pendingTaskReviewAction = { id, command }; item.disabled = true; item.textContent = command === 'approveTaskResult' ? 'Approving…' : 'Requesting changes…'; item.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-review-action]')) control.disabled = true; }
+      if (command === 'runTask') { if (pendingTaskRunId) return; pendingTaskRunId = id; item.disabled = true; item.textContent = 'Preparing…'; item.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-run]')) control.disabled = true; }
+      if (command === 'queueTask') { if (pendingTaskQueueId) return; pendingTaskQueueId = id; item.disabled = true; item.textContent = 'Queueing…'; item.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-queue]')) control.disabled = true; }
+      if (command === 'mergeWorktree' || command === 'closeWorktree') { if (pendingTaskWorktreeAction) return; pendingTaskWorktreeAction = { id, command, restoreFocus: document.activeElement === item }; item.disabled = true; item.textContent = command === 'mergeWorktree' ? 'Merging…' : 'Closing…'; item.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-worktree-action]')) control.disabled = true; }
+      if (command === 'pauseTask' || command === 'stopTask') { if (pendingTaskControl) return; pendingTaskControl = { id, command }; item.disabled = true; item.textContent = command === 'pauseTask' ? 'Pausing…' : 'Stopping…'; item.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-control]')) control.disabled = true; }
+      if (command === 'suggestTaskResolution') { item.dataset.idleAriaLabel = item.getAttribute('aria-label') || ''; item.dataset.idleAriaDescription = item.getAttribute('aria-description') || ''; item.disabled = true; item.textContent = 'Asking AI…'; item.setAttribute('aria-busy', 'true'); item.setAttribute('aria-label', `Asking the model for a resolution · ${state.tasks.find((task) => task.id === id)?.title || 'task'}`); item.setAttribute('aria-description', 'Drafting a recovery follow-up for review. The task resumes only after you accept it.'); statusText('Asking the configured model for a recovery suggestion…'); }
+      if (command === 'listTaskFiles') taskFilesReturnFocus = item;
       post(command, { id, ...payload });
     }; return item;
   }
+  function settleTaskControl(task) { if (pendingTaskControl && task?.id === pendingTaskControl.id && task.status !== 'running') { pendingTaskControl = null; return true; } return false; }
   function resetResolutionButtons() {
     for (const item of document.querySelectorAll('button')) {
       if (item.textContent !== 'Asking AI…') continue;
       item.textContent = 'Ask AI to suggest a resolution';
+      if (item.dataset.idleAriaLabel) item.setAttribute('aria-label', item.dataset.idleAriaLabel); else item.removeAttribute('aria-label');
+      if (item.dataset.idleAriaDescription) item.setAttribute('aria-description', item.dataset.idleAriaDescription); else item.removeAttribute('aria-description');
+      delete item.dataset.idleAriaLabel; delete item.dataset.idleAriaDescription; item.removeAttribute('aria-busy');
       item.disabled = taskWorkBusy();
     }
   }
@@ -464,16 +1190,32 @@
   }
   function renderTasks({ renderGraph = true, updatedTaskIds = [] } = {}) {
     const host = $('tasks'), updatedIds = new Set(updatedTaskIds), incremental = !renderGraph && updatedIds.size > 0;
+    host.tabIndex = 0;
+    const focused = host.contains(document.activeElement) ? document.activeElement : null;
+    const focusedCard = focused?.closest?.('.task-card');
+    const focusSnapshot = focused ? { taskId: focusedCard?.dataset.taskId || '', isCard: focused === focusedCard, tagName: focused.tagName, id: focused.id || '', className: typeof focused.className === 'string' ? focused.className : '', ariaLabel: focused.getAttribute('aria-label') || '', text: (focused.textContent || '').trim() } : null;
+    const restoreTaskListFocus = () => {
+      if (!focusSnapshot) return;
+      if (!focusSnapshot.taskId) { host.focus({ preventScroll: true }); return; }
+      const card = [...host.querySelectorAll('.task-card')].find((item) => item.dataset.taskId === focusSnapshot.taskId);
+      if (!card) { host.focus({ preventScroll: true }); return; }
+      if (focusSnapshot.isCard) { card.focus({ preventScroll: true }); return; }
+      const control = [...card.querySelectorAll('button,a,input,select,textarea,summary,[tabindex]')].find((item) => item.tagName === focusSnapshot.tagName
+        && (focusSnapshot.id ? item.id === focusSnapshot.id
+          : focusSnapshot.ariaLabel ? item.getAttribute('aria-label') === focusSnapshot.ariaLabel
+            : item.className === focusSnapshot.className && (item.textContent || '').trim() === focusSnapshot.text));
+      (control && !control.disabled ? control : card).focus({ preventScroll: true });
+    };
     if (!incremental) host.replaceChildren();
     const visible = state.tasks.filter((task) => !task.archived);
     if (renderGraph) renderTaskGraph(visible);
-    if (!visible.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = 'No tasks yet. Create a draft, configure its agent and permissions, then queue it for an explicit run.'; host.append(empty); }
+    if (!visible.length && taskView !== 'flow') { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = 'No tasks yet. Create a draft, configure its agent and permissions, then queue it for an explicit run.'; host.append(empty); }
     for (const task of visible) {
       if (incremental && !updatedIds.has(task.id)) continue;
-      const card = document.createElement('article'); card.className = 'task-card'; card.setAttribute('role', 'listitem'); card.dataset.taskId = task.id; card.dataset.status = task.status;
+      const card = document.createElement('article'); card.className = 'task-card'; card.tabIndex = -1; card.setAttribute('role', 'listitem'); card.setAttribute('aria-label', `${task.title} · ${taskStatusLabel(task)}`); card.dataset.taskId = task.id; card.dataset.status = task.status;
       const header = document.createElement('div'); header.className = 'task-header';
-      const title = document.createElement('button'); title.type = 'button'; title.className = 'task-title'; title.textContent = task.title; title.setAttribute('aria-label', 'Edit ' + task.title); title.onclick = () => { clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedId = task.id; setForm(task); renderSkills(task.skillNames); fillTaskTemplates(); showTaskConfiguration(); };
-      const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = task.status; const priority = document.createElement('span'); priority.className = 'priority-badge'; priority.dataset.priority = task.priority || 'normal'; priority.textContent = ({ urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' })[task.priority] || 'Normal'; header.append(title, badge, priority);
+      const title = document.createElement('button'); title.type = 'button'; title.className = 'task-title'; title.textContent = task.title; title.setAttribute('aria-label', 'Edit ' + task.title); title.onclick = () => requestEditorDiscard(() => { resetFollowupPreviewForTask(task.id); state.selectedId = task.id; setForm(task); renderSkills(task.skillNames); fillTaskTemplates(); showTaskConfiguration(); });
+      const badge = document.createElement('span'); badge.className = 'badge task-status-badge'; badge.dataset.status = task.status; badge.textContent = taskStatusLabel(task); const priority = document.createElement('span'); priority.className = 'priority-badge'; priority.dataset.priority = task.priority || 'normal'; priority.textContent = ({ urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' })[task.priority] || 'Normal'; header.append(title, badge, priority);
       const summary = document.createElement('p'); summary.className = 'task-goal'; summary.textContent = task.goal || 'Task goal not written yet.';
       if (task.status === 'review') {
         const review = document.createElement('details'); review.className = 'task-result-review';
@@ -487,25 +1229,26 @@
       const actions = document.createElement('div'); actions.className = 'actions task-actions';
       actions.append(button('Edit', 'editTask', task.id, state.queueActive));
       if (task.sessionId) actions.append(button('Inspect session', 'inspectTask', task.id));
-      if (task.executor === 'builtin' && task.sessionId && !task.archived && task.status !== 'running') { const pending = (state.taskFollowupPendingIds || []).includes(task.id); const suggest = button(pending ? 'Suggesting next steps…' : 'Suggest next steps', 'suggestTaskFollowups', task.id, state.queueActive || pending); suggest.title = pending ? 'A next-step request is already in progress.' : 'Use this task session and its repository facts to create editable follow-up prompt suggestions.'; suggest.onclick = () => { clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedId = task.id; setForm(task); renderSkills(task.skillNames); post('suggestTaskFollowups', { id: task.id }); }; actions.append(suggest); }
+      if (task.executor === 'builtin' && task.sessionId && !task.archived && task.status !== 'running') { const pending = (state.taskFollowupPendingIds || []).includes(task.id); const suggest = button(pending ? 'Suggesting next steps…' : 'Suggest next steps', 'suggestTaskFollowups', task.id, state.queueActive || pending); suggest.title = pending ? 'A next-step request is already in progress.' : 'Use this task session and its repository facts to create editable follow-up prompt suggestions.'; suggest.onclick = () => requestEditorDiscard(() => { resetFollowupPreviewForTask(task.id); state.selectedId = task.id; setForm(task); renderSkills(task.skillNames); post('suggestTaskFollowups', { id: task.id }); }); actions.append(suggest); }
+      if (!task.archived && task.executor === 'builtin' && task.sessionId && ['paused', 'failed', 'interrupted'].includes(task.status)) { const dialog = button('Resolution dialog', 'resolutionDialog', task.id, taskWorkBusy()); dialog.title = 'Discuss this task issue with its configured model. The conversation does not change the task until you explicitly resume it.'; dialog.setAttribute('aria-description', dialog.title); actions.append(dialog); }
       if (task.pendingQuestion && task.status === 'paused') { actions.append(button('Configure run', 'editTask', task.id, taskWorkBusy())); actions.append(button('Answer question', 'answerTask', task.id, taskWorkBusy())); }
-      else if (task.status === 'paused') { actions.append(taskRunButton('Resume', task)); if (task.executor === 'builtin' && task.sessionId) { actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Just define done', 'completeTaskManually', task.id, taskWorkBusy())); } }
-      else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) { actions.append(taskRunButton('Resume saved session', task)); actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Just define done', 'completeTaskManually', task.id, taskWorkBusy())); }
-      else if (task.status === 'interrupted') actions.append(button('Queue fresh retry', 'queueTask', task.id, taskWorkBusy()));
-      else if (task.status === 'failed' && task.executor === 'builtin' && task.sessionId) { actions.append(taskRunButton('Resume saved session', task)); actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Just define done', 'completeTaskManually', task.id, taskWorkBusy())); }
+      else if (task.status === 'paused') { actions.append(taskRunButton('Resume', task)); if (task.executor === 'builtin' && task.sessionId) { actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Mark done manually', 'completeTaskManually', task.id, taskWorkBusy())); } }
+      else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) { actions.append(taskRunButton('Resume saved session', task)); actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Mark done manually', 'completeTaskManually', task.id, taskWorkBusy())); }
+      else if (['interrupted', 'cancelled'].includes(task.status)) actions.append(button('Queue fresh retry', 'queueTask', task.id, taskWorkBusy()));
+      else if (task.status === 'failed' && task.executor === 'builtin' && task.sessionId) { actions.append(taskRunButton('Resume saved session', task)); actions.append(button('Ask AI to suggest a resolution', 'suggestTaskResolution', task.id, taskWorkBusy())); actions.append(button('Mark done manually', 'completeTaskManually', task.id, taskWorkBusy())); }
       else if (['queued', 'failed'].includes(task.status)) actions.append(taskRunButton(task.status === 'failed' ? 'Retry' : 'Run', task));
       if (task.status === 'review') {
-        const reviewActionBusy = taskWorkBusy();
+        const reviewActionBusy = taskControlsBusy();
         if (task.executor === 'builtin' && task.sessionId) {
           const requestChanges = button('Request changes', 'requestTaskChanges', task.id, reviewActionBusy);
-          const changesDescription = 'Enter review feedback; the saved session resumes only after the normal run approval.';
-          requestChanges.title = reviewActionBusy ? `${activeWorkWaitLabel()} ${changesDescription}` : changesDescription;
+          const changesDescription = `Enter review feedback; the saved session resumes after that decision. ${taskQueueApprovalGuidance(task)}`;
+          requestChanges.title = reviewActionBusy ? activeWorkActionWaitLabel(changesDescription) : changesDescription;
           requestChanges.setAttribute('aria-description', requestChanges.title);
           actions.append(requestChanges);
         }
         const approve = button('Approve result', 'approveTaskResult', task.id, reviewActionBusy);
         const approvalDescription = resultApprovalDescription(task);
-        approve.title = reviewActionBusy ? `${activeWorkWaitLabel()} ${approvalDescription}` : approvalDescription;
+        approve.title = reviewActionBusy ? activeWorkActionWaitLabel(approvalDescription) : approvalDescription;
         approve.setAttribute('aria-description', approve.title);
         actions.append(approve);
       }
@@ -546,7 +1289,7 @@
         if (hasDependents) archive.title = 'Remove this task as a prerequisite from dependent tasks before archiving it.';
         actions.append(archive);
       }
-      if (task.status !== 'running') { const remove = button('Delete', 'deleteTask', task.id, state.queueActive || state.tasks.some((item) => item.dependsOn?.includes(task.id))); remove.onclick = () => { if (!remove.disabled && confirm(`Delete “${task.title}” from this task board?`)) post('deleteTask', { id: task.id }); }; actions.append(remove); }
+      if (task.status !== 'running') { const remove = button('Delete', 'deleteTask', task.id, state.queueActive || state.tasks.some((item) => item.dependsOn?.includes(task.id))); remove.onclick = () => { if (!remove.disabled) requestTaskDelete(task); }; actions.append(remove); }
       card.append(header, summary, meta);
       for (const [index, prompt] of (state.taskFollowups?.[task.id] || []).entries()) { const suggestion = document.createElement('div'); suggestion.className = 'task-meta task-followup'; const text = document.createElement('span'); text.textContent = prompt; const draft = button('Create follow-up draft', 'createSuggestedTask', task.id, state.queueActive); draft.dataset.suggestionIndex = String(index); draft.title = `Create a draft attributed to ${taskAgentName(task)} and dependent on “${task.title}”. It will not run automatically.`; draft.setAttribute('aria-label', `Create follow-up draft from ${taskAgentName(task)} for ${task.title}`); draft.onclick = () => post('createSuggestedTask', { id: task.id, index }); suggestion.append(text, draft); card.append(suggestion); }
       if (task.pendingQuestion) { const question = document.createElement('p'); question.className = 'task-question'; question.textContent = 'Agent asks: ' + task.pendingQuestion; card.append(question); }
@@ -594,12 +1337,7 @@
         const blocked = unresolved.filter((item) => ['failed', 'cancelled', 'interrupted'].includes(item.status));
         const missingResults = prerequisites.filter((item) => item.status === 'completed' && !item.resultSummary && !item.resultData);
         const readiness = document.createElement('p'); readiness.className = 'task-dependency-status';
-        const describePrerequisite = (item) => {
-          const stateLabel = item.status === 'review' ? 'awaiting human review'
-            : item.status === 'paused' && item.pendingQuestion ? 'waiting for your answer'
-              : item.status;
-          return `${item.title} (${stateLabel})`;
-        };
+        const describePrerequisite = (item) => `${item.title} (${taskStatusLabel(item)})`;
         if (blocked.length) {
           readiness.dataset.state = 'blocked';
           readiness.textContent = 'Blocked by prerequisite: ' + blocked.map((item) => `${describePrerequisite(item)}${item.lastMessage ? ' · ' + item.lastMessage : ''}`).join('; ');
@@ -643,7 +1381,7 @@
           const partyName = document.createElement('strong'); partyName.textContent = attemptAgent; party.append(partyName); item.append(party);
           const title = document.createElement('strong');
           const started = Number.isSafeInteger(attempt.startedAt) ? new Date(attempt.startedAt).toLocaleString() : 'Start time unavailable';
-          title.textContent = `${attempt.status} · ${started}${attempt.id === task.runAttemptId ? ' · latest attempt' : ''}`; item.append(title);
+          title.textContent = `${taskStatusLabel({ status: attempt.status })} · ${started}${attempt.id === task.runAttemptId ? ' · latest attempt' : ''}`; item.append(title);
           const context = document.createElement('small');
           const reviewLabel = attempt.reviewDecision ? ` · ${attempt.reviewDecision === 'approved' ? 'human approved' : 'changes requested'}${Number.isSafeInteger(attempt.reviewedAt) ? ` · ${new Date(attempt.reviewedAt).toLocaleString()}` : ''}` : '';
           const elapsed = Number.isSafeInteger(attempt.finishedAt) && attempt.finishedAt >= attempt.startedAt ? ` · ${((attempt.finishedAt - attempt.startedAt) / 1000).toFixed(1)} s` : '';
@@ -660,12 +1398,13 @@
           if (attempt.summary) { const summary = document.createElement('p'); summary.textContent = attempt.summary; item.append(summary); }
           if (task.verificationRunAttemptId === attempt.id && Array.isArray(task.verificationChecks) && task.verificationChecks.length) {
             const receipt = document.createElement('button'); receipt.type = 'button'; receipt.className = 'attempt-verification-link';
-            receipt.textContent = `Open verification receipt · ${task.verificationChecks.length} checks`;
-            receipt.setAttribute('aria-label', `Open verification receipt for attempt ${started}, ${task.verificationChecks.length} checks`);
+            const checkCount = `${task.verificationChecks.length} check${task.verificationChecks.length === 1 ? '' : 's'}`;
+            receipt.textContent = `Open verification receipt · ${checkCount}`;
+            receipt.setAttribute('aria-label', `Open verification receipt for attempt ${started}, ${checkCount}`);
             receipt.onclick = () => {
               const evidence = card.querySelector('[data-verification-attempt]');
               if (!evidence) return;
-              evidence.open = true; evidence.scrollIntoView({ block: 'center', behavior: 'smooth' }); evidence.querySelector('summary')?.focus();
+              evidence.open = true; evidence.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); evidence.querySelector('summary')?.focus();
             };
             item.append(receipt);
           }
@@ -683,7 +1422,8 @@
         const evidence = document.createElement('details'); evidence.className = 'task-verification';
         evidence.dataset.verificationAttempt = task.verificationRunAttemptId || '';
         const summary = document.createElement('summary');
-        summary.textContent = `${reportAttemptLabel} · ${counts.passed || 0} passed · ${counts.failed || 0} failed · ${checks.length} total`;
+        const checkCount = (count) => `${count} check${count === 1 ? '' : 's'}`;
+        summary.textContent = `${reportAttemptLabel} · ${checkCount(counts.passed || 0)} passed · ${checkCount(counts.failed || 0)} failed · ${checkCount(checks.length)} total`;
         evidence.append(summary);
         const note = document.createElement('small'); note.textContent = 'Reported check state; inspect its receipt and source freshness before treating it as current evidence.'; evidence.append(note);
         const list = document.createElement('ul');
@@ -721,6 +1461,7 @@
         card.append(inbox);
       }
       card.append(actions);
+      for (const action of card.querySelectorAll('button')) if (!action.hasAttribute('aria-label')) action.setAttribute('aria-label', `${action.textContent.trim()} · ${task.title}`);
       if (incremental) {
         const previous = [...host.children].find((item) => item.dataset?.taskId === task.id);
         if (previous) previous.replaceWith(card); else host.append(card);
@@ -728,8 +1469,9 @@
     }
     if (state.activeTaskIds?.length) {
       const current = state.tasks.find((task) => task.id === state.activeTaskId);
-      $('stop-queue').hidden = !state.queueActive; $('run-queue').disabled = true; $('run-queue').textContent = `${state.activeTaskIds.length} task${state.activeTaskIds.length === 1 ? '' : 's'} running`; $('pauseTask').hidden = true; $('stopTask').hidden = true;
-      const activeSummary = `${state.activeTaskIds.length} task${state.activeTaskIds.length === 1 ? '' : 's'} running${current ? ` · Active: ${current.title}` : ''}${state.queueActive ? ' · Queue is processing tasks; each run still needs approval.' : ''}`;
+      const queuedRemaining = state.tasks.filter((task) => task.status === 'queued' && !task.archived).length;
+      $('stop-queue').hidden = !state.queueActive; $('queue-all-pending').disabled = true; $('run-queue').disabled = true; $('run-queue').textContent = `${state.activeTaskIds.length} task${state.activeTaskIds.length === 1 ? '' : 's'} running`; $('pauseTask').hidden = true; $('stopTask').hidden = true;
+      const activeSummary = `${state.activeTaskIds.length} task${state.activeTaskIds.length === 1 ? '' : 's'} running${current ? ` · Active: ${current.title}` : ''}${state.queueActive ? ` · Queue active${queuedRemaining ? ` · ${queuedRemaining} queued next` : ' · no queued tasks remain'}; ${mixedQueueApprovalGuidance()}` : ''}`;
       $('run-queue').title = activeSummary; $('run-queue').setAttribute('aria-label', activeSummary); $('queue-readiness').textContent = activeSummary;
     } else {
       const queued = visible.filter((task) => task.status === 'queued' && !task.archived);
@@ -755,40 +1497,67 @@
         dependencyWaits.answer ? `${dependencyWaits.answer} waiting for a prerequisite answer` : '',
         dependencyWaits.other ? `${dependencyWaits.other} waiting on other prerequisites` : '',
         schemaBlocked ? `${schemaBlocked} with prerequisite results that don't fit their inputs` : '',
-        worktreeBlocked ? `${worktreeBlocked} needing a ready worktree` : '',
-        setupBlocked ? `${setupBlocked} needing setup` : '',
-        teardownBlocked ? `${teardownBlocked} needing setup again` : '',
+        worktreeBlocked ? `${worktreeBlocked} needing worktree preparation` : '',
+        setupBlocked ? `${setupBlocked} needing environment setup` : '',
+        teardownBlocked ? `${teardownBlocked} needing setup after teardown` : '',
       ].filter(Boolean);
-      const detail = state.queueActive ? `Queue active · ${queued.length} task${queued.length === 1 ? '' : 's'} still queued; waiting for approval or the next available task.` : queued.length ? `${runnable.length} clear of known queue blockers${counts.length ? ` · ${counts.join(' · ')}` : ''} · each run still needs approval` : 'No queued tasks';
-      $('stop-queue').hidden = !state.queueActive; $('run-queue').disabled = state.queueActive || !queued.length; $('run-queue').textContent = state.queueActive ? 'Queue active' : queued.length ? `Run queue · ${queued.length}` : 'Run queued tasks'; $('run-queue').title = detail; $('run-queue').setAttribute('aria-label', state.queueActive ? detail : queued.length ? `Run queued tasks. ${detail}. Each run still requires its normal approval.` : 'Run queued tasks. No tasks are queued.'); $('pauseTask').hidden = true; $('stopTask').hidden = true;
+      const detail = state.queueActive
+        ? queued.length
+          ? `Queue active · ${queued.length} task${queued.length === 1 ? '' : 's'} remain queued${counts.length ? ` · ${counts.join(' · ')}` : ''} · ${mixedQueueApprovalGuidance()}`
+          : `Queue active · no queued tasks remain; finishing queue updates. ${mixedQueueApprovalGuidance()}`
+        : queued.length ? `${runnable.length} ready to start now${counts.length ? ` · ${counts.join(' · ')}` : ''} · ${mixedQueueApprovalGuidance()}` : 'No queued tasks';
+      const pendingDrafts = visible.filter((task) => task.status === 'draft' && !task.archived).length;
+      $('queue-all-pending').disabled = !state.hasWorkspace || state.queueActive || !!state.activeTaskId || !!state.launchingTaskId || !!state.workspaceSwitchBusy || (!pendingDrafts && !queued.length);
+      $('queue-all-pending').title = !state.hasWorkspace ? 'Open a workspace folder before queueing tasks.' : taskWorkBusy() || !!state.workspaceSwitchBusy ? activeWorkWaitLabel() : !pendingDrafts && !queued.length ? 'No draft or queued tasks match the current board view.' : pendingDrafts ? `Queue all ${pendingDrafts} active draft${pendingDrafts === 1 ? '' : 's'} and run the queue. ${mixedQueueApprovalGuidance()}` : `Run the tasks already in the queue. ${mixedQueueApprovalGuidance()}`;
+      $('queue-all-pending').setAttribute('aria-description', $('queue-all-pending').title);
+      $('stop-queue').hidden = !state.queueActive; $('run-queue').disabled = state.queueActive || !queued.length; $('run-queue').textContent = state.queueActive ? 'Queue active' : queued.length ? `Run queue · ${queued.length}` : 'Run queued tasks'; $('run-queue').title = detail; $('run-queue').setAttribute('aria-label', state.queueActive ? detail : queued.length ? `Run queued tasks. ${detail}.` : 'Run queued tasks. No tasks are queued.'); $('pauseTask').hidden = true; $('stopTask').hidden = true;
       $('queue-readiness').textContent = detail;
     }
+    const stopQueueButton = $('stop-queue'); if (pendingQueueStop) { stopQueueButton.disabled = true; stopQueueButton.textContent = 'Stopping…'; stopQueueButton.setAttribute('aria-busy', 'true'); stopQueueButton.title = 'Stopping active tasks and clearing the remaining queue.'; } else { stopQueueButton.disabled = !state.queueActive; stopQueueButton.textContent = 'Stop queue'; stopQueueButton.removeAttribute('aria-busy'); stopQueueButton.title = 'Stop active tasks and prevent remaining queued tasks from starting.'; }
+    for (const id of ['queue-all-pending', 'run-queue']) { const button = $(id); if (!button) continue; if (pendingQueueAction) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.textContent = pendingQueueAction === 'queueAllPendingAndRun' ? 'Queueing and starting…' : 'Starting queue…'; } else button.removeAttribute('aria-busy'); }
     const parallel = $('parallel-cli'), queuedCli = visible.filter((task) => task.status === 'queued' && task.executor === 'cli').length;
     parallel.checked = state.parallelCli === true; parallel.disabled = state.queueActive || queuedCli < 2;
+    parallel.title = state.queueActive ? 'Stop the active queue before changing CLI parallelism.' : queuedCli < 2 ? 'Queue at least two external CLI tasks to enable parallel CLI runs.' : 'Run external CLI tasks concurrently; each needs its own ready prepared worktree.';
+    parallel.setAttribute('aria-description', parallel.title);
     const parallelBuiltin = $('parallel-builtin'), queuedBuiltin = visible.filter((task) => task.status === 'queued' && task.executor === 'builtin' && task.worktree?.status === 'ready').length;
     parallelBuiltin.checked = state.parallelBuiltin === true; parallelBuiltin.disabled = state.queueActive || queuedBuiltin < 2;
+    parallelBuiltin.title = state.queueActive ? 'Stop the active queue before changing built-in parallelism.' : queuedBuiltin < 2 ? 'Queue at least two built-in tasks with ready worktrees to enable parallel built-in runs.' : 'Run built-in tasks concurrently; each needs its own ready prepared worktree.';
+    parallelBuiltin.setAttribute('aria-description', parallelBuiltin.title);
     const parallelLimit = $('parallel-cli-limit');
     parallelLimit.value = String(state.parallelCliLimit || 8);
     parallelLimit.disabled = state.queueActive || !(parallel.checked || parallelBuiltin.checked);
+    parallelLimit.title = state.queueActive ? 'Stop the active queue before changing the concurrency limit.' : !(parallel.checked || parallelBuiltin.checked) ? 'Enable parallel CLI or built-in runs before changing the concurrency limit.' : 'Maximum number of external CLI tasks that may run concurrently.';
+    parallelLimit.setAttribute('aria-description', parallelLimit.title);
     renderKanban();
+    restoreTaskListFocus();
   }
   function syncTaskView() {
     const showKanban = taskView === 'kanban';
     const showQueue = taskView === 'queue';
+    const showFlowEmpty = taskView === 'flow' && !state.tasks.some((task) => !task.archived);
     const grouping = kanbanGroupBy === 'agent' ? 'agent' : 'status';
     document.querySelector('main').dataset.taskView = taskView;
     $('kanban-board').hidden = !showKanban;
+    const keyboardHelp = document.querySelector('.kanban-keyboard-help');
+    if (keyboardHelp) keyboardHelp.hidden = !showKanban;
     $('task-queue-view').hidden = !showQueue;
     document.querySelector('.kanban-toolbar').hidden = !showKanban;
     $('agent-roster').hidden = !showKanban;
     $('local-board-note').hidden = !showKanban;
-    $('kanban-first-run').hidden = !showKanban || state.tasks.some((task) => !task.archived && !['draft'].includes(task.status));
+    $('kanban-first-run').hidden = !showKanban || !state.tasks.some((task) => !task.archived) || state.tasks.some((task) => !task.archived && task.status !== 'draft');
     $('board-title').textContent = showKanban ? `Kanban · grouped by ${grouping}` : showQueue ? 'Task queue' : 'Task flow';
     $('kanban-board').setAttribute('aria-label', `Kanban task board grouped by ${grouping}`);
+    $('kanban-board').setAttribute('aria-describedby', 'kanban-keyboard-help');
     $('local-board-note').textContent = grouping === 'agent'
       ? 'Local task Kanban · grouped by owner.'
       : 'Local task Kanban · grouped by lifecycle status.';
     $('flow-view').hidden = showKanban || showQueue;
+    const taskListEmpty = $('tasks').querySelector('.empty');
+    if (taskListEmpty) taskListEmpty.hidden = showFlowEmpty;
+    const boardQueueActions = $('queue-all-pending')?.closest('.actions');
+    if (boardQueueActions) boardQueueActions.hidden = showFlowEmpty;
+    $('queue-readiness').hidden = showFlowEmpty;
+    $('runtime-note').hidden = showFlowEmpty;
     $('queue-view-button').setAttribute('aria-pressed', String(showQueue));
     $('kanban-view-button').setAttribute('aria-pressed', String(showKanban));
     renderTaskQueue();
@@ -800,7 +1569,61 @@
   }
   function saveKanbanView() {
     const saved = vscode.getState?.();
-    vscode.setState?.({ ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}), kanbanWorkspaceRoot: state.workspaceRoot || kanbanWorkspaceRoot, kanbanTaskOrderByWorkspace, kanbanFilter, kanbanPriorityFilter, kanbanDueFilter, kanbanLabelFilter, kanbanAgentFilter, kanbanRoleFilter, kanbanGroupBy, kanbanSearch, kanbanSavedViews, kanbanActiveView, kanbanCollapsedLanes, kanbanCollapsedTasks: [...kanbanCollapsedTasks].slice(0, 100), agentRosterOpen, agentRosterMode, agentRosterStateFiltersOpen });
+    vscode.setState?.({ ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}), permissionScope: selectedPermissionScope, kanbanWorkspaceRoot: state.workspaceRoot || kanbanWorkspaceRoot, kanbanTaskOrderByWorkspace, kanbanColumnWidthsByWorkspace, kanbanFilter, kanbanPriorityFilter, kanbanDueFilter, kanbanLabelFilter, kanbanAgentFilter, kanbanRoleFilter, kanbanGroupBy, kanbanSearch, kanbanSavedViews, kanbanActiveView, kanbanCollapsedLanes, kanbanCollapsedTasks: [...kanbanCollapsedTasks].slice(0, 100), kanbanDetailStates: Object.fromEntries([...kanbanDetailStates].slice(-1000)), agentRosterOpen, agentRosterMode, agentRosterStateFiltersOpen, fleetSavedViews, fleetActiveView: state.fleetActiveView || '' });
+  }
+  function kanbanColumnWorkspaceRoot() { return state.workspaceRoot || kanbanWorkspaceRoot || ''; }
+  function defaultKanbanColumnWidth() {
+    const viewportWidth = window.innerWidth || 1024;
+    const responsiveWidth = viewportWidth <= 520 ? viewportWidth - 56 : 230;
+    return Math.max(KANBAN_COLUMN_WIDTH_MIN, Math.min(KANBAN_COLUMN_WIDTH_MAX, responsiveWidth));
+  }
+  function boundedKanbanColumnWidth(width) {
+    return Math.max(KANBAN_COLUMN_WIDTH_MIN, Math.min(KANBAN_COLUMN_WIDTH_MAX, Math.round(width)));
+  }
+  function kanbanColumnWidth(laneKey) {
+    const root = kanbanColumnWorkspaceRoot();
+    return kanbanColumnWidthsByWorkspace[root]?.[laneKey] || defaultKanbanColumnWidth();
+  }
+  function rememberKanbanColumnWidth(laneKey, width) {
+    const root = kanbanColumnWorkspaceRoot();
+    if (!root || root.length > 2048 || !isKanbanLaneKey(laneKey)) return;
+    if (!kanbanColumnWidthsByWorkspace[root]) kanbanColumnWidthsByWorkspace[root] = {};
+    const widths = kanbanColumnWidthsByWorkspace[root];
+    delete widths[laneKey]; widths[laneKey] = boundedKanbanColumnWidth(width);
+    const laneKeys = Object.keys(widths);
+    for (const oldLane of laneKeys.slice(0, Math.max(0, laneKeys.length - 200))) delete widths[oldLane];
+    const roots = Object.keys(kanbanColumnWidthsByWorkspace);
+    for (const oldRoot of roots.slice(0, Math.max(0, roots.length - 20))) delete kanbanColumnWidthsByWorkspace[oldRoot];
+    delete kanbanColumnWidthsByWorkspace[root]; kanbanColumnWidthsByWorkspace[root] = widths;
+  }
+  function saveKanbanLaneOrder(column, laneKey) {
+    const root = state.workspaceRoot || '';
+    kanbanTaskOrderByWorkspace[root] ||= {};
+    kanbanTaskOrderByWorkspace[root][laneKey] = [...column.querySelectorAll('.kanban-task')].map((item) => item.dataset.taskId);
+    for (const oldRoot of Object.keys(kanbanTaskOrderByWorkspace).slice(0, Math.max(0, Object.keys(kanbanTaskOrderByWorkspace).length - 20))) delete kanbanTaskOrderByWorkspace[oldRoot];
+    saveKanbanView();
+  }
+  function moveKanbanTaskWithinLane(taskId, column, lane, direction, focusCard = true) {
+    const cards = [...column.querySelectorAll('.kanban-task')].filter((candidate) => candidate.getClientRects().length > 0);
+    const index = cards.findIndex((candidate) => candidate.dataset.taskId === taskId), nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= cards.length) {
+      statusText(direction > 0 ? `This task is already last in ${lane.title}.` : `This task is already first in ${lane.title}.`);
+      return false;
+    }
+    const card = cards[index];
+    if (direction > 0) column.insertBefore(card, cards[nextIndex].nextSibling);
+    else column.insertBefore(card, cards[nextIndex]);
+    saveKanbanLaneOrder(column, lane.key);
+    renderKanban();
+    const moved = document.querySelector(`.kanban-task[data-task-id="${CSS.escape(taskId)}"]`);
+    if (focusCard) moved?.focus({ preventScroll: true });
+    else {
+      const controls = [...(moved?.querySelectorAll('.kanban-task-reorder-touch') || [])];
+      (controls.find((control) => control.dataset.direction === String(direction) && !control.disabled)
+        || controls.find((control) => !control.disabled) || moved)?.focus({ preventScroll: true });
+    }
+    statusText(`Moved “${card.querySelector('.kanban-task-head strong')?.textContent || 'Task'}” ${direction > 0 ? 'down' : 'up'} to position ${nextIndex + 1} of ${cards.length} in ${lane.title}.`);
+    return true;
   }
   function clearKanbanNarrowing() {
     kanbanFilter = 'all'; $('kanban-filter').value = 'all';
@@ -820,11 +1643,11 @@
     const chip = document.querySelector('.kanban-filter-chip');
     if (chip) chip.focus(); else $('kanban-filter')?.focus();
   }
-  function focusTaskOnBoard(taskId) {
+  function focusTaskOnBoard(taskId, { openDetails = false } = {}) {
     requestAnimationFrame(() => {
       if (taskView === 'flow') {
         const group = state.graphNodes?.get(taskId)?.group;
-        if (group) { group.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); group.focus({ preventScroll: true }); }
+        if (group) { group.scrollIntoView({ block: 'center', inline: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); group.focus({ preventScroll: true }); }
         return;
       }
       let card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === taskId);
@@ -833,8 +1656,22 @@
         clearKanbanNarrowing(); saveKanbanView(); renderKanban(); filtersCleared = true;
         card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === taskId);
       }
+      const column = card?.closest('.kanban-column');
+      if (column?.classList.contains('is-collapsed')) {
+        const laneKey = column.querySelector('.kanban-lane-toggle')?.dataset.laneKey;
+        if (laneKey) kanbanCollapsedLanes = kanbanCollapsedLanes.filter((key) => key !== laneKey);
+        saveKanbanView(); renderKanban();
+        card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === taskId);
+      }
       if (card) {
-        card.tabIndex = 0; card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' }); card.focus({ preventScroll: true });
+        card.tabIndex = 0; card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); card.focus({ preventScroll: true });
+        if (openDetails) {
+          const details = card.querySelector('.kanban-task-details');
+          if (details) {
+            details.open = true; details.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
+            details.querySelector('summary')?.focus({ preventScroll: true });
+          }
+        }
         if (filtersCleared) statusText('Kanban filters were cleared to show the task you opened.');
       }
     });
@@ -842,10 +1679,10 @@
   function focusCreatedTask(taskId) {
     if (taskView === 'flow') {
       let group = state.graphNodes?.get(taskId)?.group;
-      if (group) { group.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); group.focus({ preventScroll: true }); return; }
+      if (group) { group.scrollIntoView({ block: 'center', inline: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); group.focus({ preventScroll: true }); return; }
       renderTaskGraph(state.tasks.filter((task) => !task.archived));
       group = state.graphNodes?.get(taskId)?.group;
-      if (group) { group.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); group.focus({ preventScroll: true }); }
+      if (group) { group.scrollIntoView({ block: 'center', inline: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); group.focus({ preventScroll: true }); }
       return;
     }
     let card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === taskId);
@@ -862,7 +1699,7 @@
     }
     if (!card) { focusTaskOnBoard(taskId); return; }
     card.tabIndex = 0;
-    card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+    card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
     card.focus({ preventScroll: true });
   }
   function saveFleetView() {
@@ -873,7 +1710,7 @@
     const select = $('kanban-saved-view');
     const shortcuts = $('kanban-saved-view-shortcuts');
     const focusedViewName = shortcuts?.contains(document.activeElement) ? document.activeElement.dataset.savedViewName || '' : '';
-    select.replaceChildren(new Option(kanbanSavedViews.length ? 'Choose a saved view…' : 'No saved views yet', ''));
+    select.replaceChildren(new Option('Custom view', ''));
     shortcuts?.replaceChildren();
     if (shortcuts) shortcuts.hidden = !kanbanSavedViews.length;
     const tasks = state.tasks.filter((task) => !task.archived), taskById = new Map(state.tasks.map((task) => [task.id, task]));
@@ -885,11 +1722,13 @@
         && (!view.agent || taskAgentKey(task) === view.agent)
         && (!view.role || taskDelegationRoles(task).some((role) => role.id === view.role))
         && (!view.search || kanbanSearchText(task, taskById).includes(view.search.toLocaleLowerCase()))).length;
-      select.append(new Option(`${view.name} · ${count}`, view.name));
+      const taskCount = `${count} task${count === 1 ? '' : 's'}`;
+      select.append(new Option(`${view.name} · ${taskCount}`, view.name));
       if (shortcuts) {
         const shortcut = document.createElement('button'); shortcut.type = 'button'; shortcut.className = 'kanban-saved-view-chip';
-        shortcut.dataset.savedViewName = view.name; shortcut.textContent = `${view.name} · ${count}`;
-        shortcut.title = `Show ${count} tasks in saved view “${view.name}”.`;
+        shortcut.dataset.savedViewName = view.name; shortcut.textContent = `${view.name} · ${taskCount}`;
+        shortcut.setAttribute('aria-label', `Show saved view “${view.name}” with ${taskCount}`);
+        shortcut.title = `Show ${taskCount} in saved view “${view.name}”.`;
         shortcut.setAttribute('aria-pressed', String(kanbanActiveView === view.name));
         shortcut.onclick = () => { select.value = view.name; select.dispatchEvent(new Event('change')); };
         shortcuts.append(shortcut);
@@ -904,10 +1743,12 @@
   function updateSaveKanbanViewAction() {
     const name = $('kanban-view-name')?.value.trim().toLocaleLowerCase() || '';
     const existing = name && kanbanSavedViews.some((view) => view.name.toLocaleLowerCase() === name);
+    const limitReached = !existing && kanbanSavedViews.length >= 12;
     const save = $('kanban-save-view');
     if (!save) return;
     save.textContent = existing ? 'Update view' : 'Save view';
-    save.title = existing ? 'Replace this saved view with the current search, filters and grouping.' : 'Save the current search, filters and grouping as a named view.';
+    save.disabled = !name || limitReached;
+    save.title = !name ? 'Enter a name to save this view.' : limitReached ? 'You can save up to 12 views. Delete one before adding another.' : existing ? 'Replace this saved view with the current search, filters and grouping.' : 'Save the current search, filters and grouping as a named view.';
     save.setAttribute('aria-description', save.title);
   }
   function partyAvatar(name, key, kind = 'agent') {
@@ -941,6 +1782,19 @@
     }
     return state.agents.find(agent => agent.id === task.agentId)?.name || (task.agentId ? `Unavailable · ${task.agentId}` : 'Workspace default');
   }
+  function taskStatusLabel(task) {
+    if (task.status === 'paused' && task.pendingQuestion) return 'Waiting on you';
+    if (task.status === 'completed' && task.lastMessage?.startsWith('Marked completed manually by the user.')) return 'Marked done manually';
+    return ({ draft: 'Draft', queued: 'Queued', scheduled: 'Scheduled', running: 'Running', paused: 'Paused', review: 'Ready for review', completed: 'Run complete', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' })[task.status] || task.status;
+  }
+  function taskQueueApprovalGuidance(task) {
+    return task?.executor === 'cli'
+      ? 'An external CLI launch always requires its own approval.'
+      : 'This built-in task follows its configured run-approval setting.';
+  }
+  function mixedQueueApprovalGuidance() {
+    return 'Built-in tasks follow configured auto-approval settings; external CLI queue runs require individual approval. Opted-in one-time recovery restarts follow their saved restart policy.';
+  }
   function taskDelegationRoles(task) {
     if (!task?.multiAgent || task.executor === 'cli') return [];
     if (Array.isArray(task.delegatedRoles)) return task.delegatedRoles.map((role) => ({ id: role.id, name: role.title || role.id, available: role.enabled === true }));
@@ -973,10 +1827,21 @@
   function renderPlanRoleChoices(host, select, roles, selectedIds, enabled) {
     if (!host || !select) return;
     const selected = new Set(selectedIds);
+    const active = host.contains(document.activeElement) && document.activeElement.matches('input[type="checkbox"]') ? document.activeElement : null;
+    const previousInputs = [...host.querySelectorAll('input[type="checkbox"]')];
+    const focusSnapshot = active ? { roleId: active.dataset.planRoleId || '', index: previousInputs.indexOf(active) } : null;
+    const restoreRoleFocus = () => {
+      if (!focusSnapshot) return;
+      const inputs = [...host.querySelectorAll('input[type="checkbox"]')];
+      const target = inputs.find((item) => item.dataset.planRoleId === focusSnapshot.roleId)
+        || inputs[Math.min(Math.max(focusSnapshot.index, 0), inputs.length - 1)]
+        || host.closest('.team-plan-delegation')?.querySelector('[data-plan-field="multiAgent"]');
+      target?.focus({ preventScroll: true });
+    };
     host.replaceChildren();
     if (!roles.length) {
       const empty = document.createElement('small'); empty.className = 'role-checklist-empty';
-      empty.textContent = 'No delegation roles are configured. Add roles in Multi-Agent settings first.'; host.append(empty); return;
+      empty.textContent = 'No delegation roles are configured. Add roles in Multi-Agent settings first.'; host.append(empty); restoreRoleFocus(); return;
     }
     for (const role of roles) {
       let option = [...select.options].find((item) => item.value === role.id);
@@ -984,6 +1849,7 @@
       option.selected = selected.has(role.id);
       const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = selected.has(role.id);
       checkbox.disabled = !enabled && !checkbox.checked;
+      checkbox.dataset.planRoleId = role.id;
       checkbox.setAttribute('aria-label', `${role.title || role.id}${role.enabled ? '' : ' unavailable or disabled'}`);
       const identity = document.createElement('span'); identity.className = 'role-checklist-identity';
       const name = document.createElement('strong'); name.textContent = role.title || role.id; identity.append(name);
@@ -996,6 +1862,7 @@
         select.dispatchEvent(new Event('change', { bubbles: true }));
       });
     }
+    restoreRoleFocus();
   }
   function externalCliAgentKey(executable) {
     let hash = 0xcbf29ce484222325n;
@@ -1031,22 +1898,97 @@
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
   function dueDateState(dueDate, status) {
-    return status !== 'completed' && dueDate < localDateKey() ? 'overdue' : dueDate === localDateKey() ? 'today' : 'upcoming';
+    if (['completed', 'cancelled'].includes(status)) return 'terminal';
+    return dueDate < localDateKey() ? 'overdue' : dueDate === localDateKey() ? 'today' : 'upcoming';
+  }
+  function taskDueDateLabel(task) {
+    const date = formatDueDate(task.dueDate);
+    if (['completed', 'cancelled'].includes(task.status)) return `Due date ${date}`;
+    const state = dueDateState(task.dueDate, task.status);
+    return `${state === 'overdue' ? 'Overdue' : state === 'today' ? 'Due today' : 'Due'}${state === 'today' ? '' : ` ${date}`}`;
   }
   function matchesDueFilter(task, filter) {
     if (filter === 'all') return true;
     if (filter === 'none') return !task.dueDate;
-    if (task.status === 'completed' || !task.dueDate) return false;
+    if (['completed', 'cancelled'].includes(task.status) || !task.dueDate) return false;
     if (filter === 'overdue') return dueDateState(task.dueDate, task.status) === 'overdue';
     if (filter === 'today') return task.dueDate === localDateKey();
     return filter === 'next7' && task.dueDate >= localDateKey() && task.dueDate <= localDateKeyOffset(7);
   }
-  function updateTeamPlanGlobalSummary() { const target = $('team-plan-global-summary'); if (!target) return; const template = (state.taskTemplates || []).find(item => item.id === $('team-plan-template')?.value); const parallel = [state.parallelBuiltin ? 'parallel built-in tasks on' : 'parallel built-in tasks off', state.parallelCli ? 'parallel CLI tasks on' : 'parallel CLI tasks off', `${state.parallelCliLimit || 2} CLI slots`].join(' · '); target.textContent = `${template && $('team-plan-apply-template')?.checked ? `Every planned task will inherit “${template.name}” settings (agent, model, skills, tools, permissions and verification).` : 'Planned tasks will use workspace defaults.'} Global queue execution: ${parallel}.`; }
+  function updateTeamPlanGlobalSummary() { const target = $('team-plan-global-summary'); if (!target) return; const template = (state.taskTemplates || []).find(item => item.id === $('team-plan-template')?.value); const nextPlan = template && $('team-plan-apply-template')?.checked ? `Next plan: every task will inherit “${template.name}” settings (agent, model, skills, tools, permissions and verification).` : 'Next plan: tasks will use workspace defaults.'; const currentPlan = state.teamPlan ? ` Current proposal: ${state.teamPlan.templateName ? `generated with “${state.teamPlan.templateName}”.` : 'generated with workspace defaults.'}` : ''; const parallel = [state.parallelBuiltin ? 'parallel built-in tasks on' : 'parallel built-in tasks off', state.parallelCli ? 'parallel CLI tasks on' : 'parallel CLI tasks off', `${state.parallelCliLimit || 2} CLI slots`].join(' · '); target.textContent = `${nextPlan}${currentPlan} Global queue execution: ${parallel}.`; const planSelect = $('team-plan-template'), templateLabel = planSelect?.closest('label'), templateText = [...(templateLabel?.childNodes || [])].find(node => node.nodeType === Node.TEXT_NODE); if (templateText) templateText.nodeValue = 'Template for next plan'; if (planSelect) planSelect.setAttribute('aria-label', 'Global task template for the next team plan'); const apply = $('team-plan-apply-template'), applyLabel = apply?.closest('label'), applyText = [...(applyLabel?.childNodes || [])].find(node => node.nodeType === Node.TEXT_NODE); if (applyText) applyText.nodeValue = ' Apply settings to every task in the next plan'; if (apply) apply.setAttribute('aria-label', 'Apply template settings to every task in the next team plan'); }
+  function markTeamPlanDirty() { if (!state.teamPlan) return; if (!state.teamPlanDraftDirty) $('team-plan-status').textContent = 'This proposal has edits. Save to add these tasks as drafts, or create a new plan to replace this proposal.'; state.teamPlanDraftDirty = true; }
+  function teamPlanTaskLabel(index) {
+    const card = $('team-plan-preview').querySelectorAll('.team-plan-card')[index];
+    const title = card?.querySelector('[data-plan-field="title"]')?.value.trim() || `Task ${index + 1}`;
+    return `Task ${index + 1} · ${title}`;
+  }
+  function updateTeamPlanTaskTitle(card) {
+    const cards = [...$('team-plan-preview').querySelectorAll('.team-plan-card')];
+    const index = cards.indexOf(card);
+    if (index < 0) return;
+    const title = card.querySelector('[data-plan-field="title"]')?.value.trim() || `Task ${index + 1}`;
+    const remove = card.querySelector('.team-plan-remove');
+    if (remove) remove.setAttribute('aria-label', `Remove proposed task ${index + 1}: ${title}`);
+    for (const dependent of cards) {
+      for (const label of dependent.querySelectorAll('[data-plan-dependency]')) {
+        if (Number(label.value) !== index) continue;
+        const text = label.closest('label')?.querySelector('span');
+        if (text) text.textContent = `Task ${index + 1} · ${title}`;
+      }
+      const dependencies = [...dependent.querySelectorAll('[data-plan-dependency]:checked')].map((input) => Number(input.value));
+      const dependencySummary = dependent.querySelector('.team-plan-card-head > .hint');
+      if (dependencySummary) dependencySummary.textContent = dependencies.length
+        ? `Runs after ${dependencies.map((dependency) => `Task ${dependency + 1} · ${cards[dependency]?.querySelector('[data-plan-field="title"]')?.value.trim() || `Task ${dependency + 1}`}`).join(', ')}`
+        : 'Can start independently';
+    }
+  }
   function updateTeamPlanControls() {
     $('create-team-plan').disabled = !state.hasWorkspace || state.teamPlanBusy || state.queueActive;
+    $('create-team-plan').title = !state.hasWorkspace ? 'Open a workspace folder before planning a team.' : state.teamPlanBusy ? 'Wait for the current planning request to finish.' : state.queueActive ? 'Wait for the active task queue to finish before starting a new team plan.' : 'Generate an editable team task proposal; saving adds drafts and does not start agents.';
+    $('create-team-plan').setAttribute('aria-description', $('create-team-plan').title);
     $('load-team-specification').disabled = state.teamPlanBusy || state.queueActive;
-    $('save-team-plan').hidden = !state.teamPlan;
-    $('save-team-plan').disabled = !state.teamPlan || state.teamPlanBusy || state.queueActive || (state.activeTaskIds || []).length > 0;
+    $('load-team-specification').title = state.teamPlanBusy ? 'Wait for the current planning request to finish.' : state.queueActive ? 'Wait for the active task queue to finish before loading a new team plan.' : 'Load a project specification as context for the team plan.';
+    $('load-team-specification').setAttribute('aria-description', $('load-team-specification').title);
+    $('close-team-planner').disabled = state.teamPlanBusy;
+    $('close-team-planner').setAttribute('aria-label', 'Close team planning and return to the Board');
+    $('close-team-planner').title = state.teamPlanBusy ? 'Wait for the current planning request to finish before closing this panel. You can switch views from the tab bar.' : 'Close team planning and return to the Board.';
+    $('close-team-planner').setAttribute('aria-description', $('close-team-planner').title);
+    teamPlanSaveButton.hidden = !state.teamPlan;
+    teamPlanSaveButton.disabled = !state.teamPlan || state.teamPlanBusy || state.queueActive || (state.activeTaskIds || []).length > 0;
+    teamPlanSaveButton.title = state.teamPlanBusy ? 'Wait for the current planning request to finish before saving.' : state.queueActive ? 'Wait for the active task queue to finish before saving these drafts.' : (state.activeTaskIds || []).length > 0 ? 'Wait for active tasks to finish before saving these drafts.' : 'Save these proposed tasks as drafts; no agents will start.';
+    teamPlanSaveButton.setAttribute('aria-description', teamPlanSaveButton.title);
+  }
+  function refreshTeamPlanAgentChoices() {
+    if (!state.teamPlan) return;
+    for (const card of $('team-plan-preview').querySelectorAll('.team-plan-card')) {
+      const task = state.teamPlan.tasks.find((item) => String(item.sourceIndex) === card.dataset.sourceIndex);
+      const select = card.querySelector('[data-plan-field="agentId"]');
+      if (!task || !select) continue;
+      const selectedId = select.value;
+      const choices = new Map((state.teamPlanAgents || []).map((agent) => [agent.id, agent]));
+      select.replaceChildren();
+      const defaultOption = document.createElement('option'); defaultOption.value = ''; defaultOption.textContent = 'Workspace default'; select.append(defaultOption);
+      for (const agent of choices.values()) {
+        const option = document.createElement('option'); option.value = agent.id; option.textContent = agent.name || agent.id; select.append(option);
+      }
+      if (selectedId && !choices.has(selectedId)) {
+        const unavailable = document.createElement('option'); unavailable.value = selectedId; unavailable.textContent = `Unavailable agent · ${selectedId}`; select.append(unavailable);
+      }
+      select.value = selectedId;
+      task.agentId = selectedId;
+      const choice = choices.get(selectedId);
+      const displayName = choice?.name || (selectedId ? `Unavailable agent · ${selectedId}` : 'Workspace default');
+      const identity = card.querySelector('.team-plan-agent-identity');
+      if (identity) {
+        identity.replaceChildren(partyAvatar(displayName, choice?.id || selectedId || 'workspace-default'));
+        const name = document.createElement('strong'); name.textContent = displayName; identity.append(name);
+      }
+      const description = card.querySelector('.team-plan-agent-description');
+      if (description) description.textContent = selectedId && !choice
+        ? 'This assignment is not available in the current workspace catalog. Choose an available agent or explicitly select Workspace default.'
+        : choice?.description || 'Uses the configured workspace Coding Agent profile.';
+    }
+    updateTeamPlanStages();
   }
   function refreshTeamPlanDelegationRoles() {
     if (!state.teamPlan) return;
@@ -1090,7 +2032,7 @@
       const help = card.querySelector('.team-plan-delegation > .team-plan-role-help');
       if (help) help.textContent = staleIds.length
         ? 'Workspace role settings changed while this plan was open. Remove unavailable selections or choose currently enabled roles.'
-        : enabledRoles.length ? 'Check roles to include. Leaving all unchecked uses every enabled role. Delegation runs only after normal run approval; saving this plan creates drafts only.' : 'No enabled delegation roles are configured in this workspace.';
+        : enabledRoles.length ? `Check roles to include. Leaving all unchecked uses every enabled role. Delegation follows its task's configured run-approval setting; saving this plan creates drafts only.` : 'No enabled delegation roles are configured in this workspace.';
     }
     updateTeamPlanStages();
   }
@@ -1155,6 +2097,21 @@
     }
     $('team-plan-preview').querySelectorAll('.team-plan-card').forEach((card, index) => { card.dataset.stage = String(stages[index]); const badge = card.querySelector('.team-plan-card-head .badge'); if (badge) badge.textContent = `Task ${index + 1} · Stage ${stages[index] + 1}`; });
   }
+  function captureTeamPlanEdits() {
+    if (!state.teamPlan) return;
+    for (const [index, card] of [...$('team-plan-preview').querySelectorAll('.team-plan-card')].entries()) {
+      const sourceIndex = card.dataset.sourceIndex;
+      const task = state.teamPlan.tasks.find((item, taskIndex) => String(item.sourceIndex ?? taskIndex) === sourceIndex) || state.teamPlan.tasks[index];
+      if (!task) continue;
+      task.title = card.querySelector('[data-plan-field="title"]')?.value || '';
+      task.goal = card.querySelector('[data-plan-field="goal"]')?.value || '';
+      task.agentId = card.querySelector('[data-plan-field="agentId"]')?.value || '';
+      task.multiAgent = card.querySelector('[data-plan-field="multiAgent"]')?.checked === true;
+      task.multiAgentRoles = task.multiAgent ? [...(card.querySelector('[data-plan-field="multiAgentRoles"]')?.selectedOptions || [])].map((option) => option.value) : [];
+      task.reviewRequired = card.querySelector('[data-plan-field="reviewRequired"]')?.checked === true;
+      task.dependsOnIndexes = [...card.querySelectorAll('[data-plan-dependency]')].filter((input) => input.checked).map((input) => Number(input.value));
+    }
+  }
   function renderTeamPlan() {
     const host = $('team-plan-preview');
     host.replaceChildren();
@@ -1186,13 +2143,17 @@
       const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'team-plan-remove'; remove.textContent = 'Remove'; remove.setAttribute('aria-label', `Remove proposed task ${index + 1}: ${task.title}`); remove.disabled = state.teamPlan.tasks.length <= 2;
       remove.onclick = () => {
         if (state.teamPlan.tasks.length <= 2) return;
+        markTeamPlanDirty();
+        captureTeamPlanEdits();
         state.teamPlan.tasks = state.teamPlan.tasks.filter((_, taskIndex) => taskIndex !== index).map((item) => ({ ...item, dependsOnIndexes: item.dependsOnIndexes.filter((dependency) => dependency !== index).map((dependency) => dependency > index ? dependency - 1 : dependency) }));
         renderTeamPlan();
+        const nextCard = $('team-plan-preview').querySelectorAll('.team-plan-card')[Math.min(index, state.teamPlan.tasks.length - 1)];
+        (nextCard?.querySelector('.team-plan-remove:not(:disabled)') || nextCard?.querySelector('[data-plan-field="title"]') || teamPlanSaveButton)?.focus({ preventScroll: true });
       };
       top.append(remove);
       if (task.rationale) { const rationale = document.createElement('p'); rationale.className = 'team-plan-rationale'; rationale.textContent = task.rationale; rationale.setAttribute('aria-label', 'Why this task is separate'); card.append(rationale); }
       const dependencies = document.createElement('span'); dependencies.className = 'hint';
-      dependencies.textContent = task.dependsOnIndexes.length ? `Runs after ${task.dependsOnIndexes.map(dep => `Task ${dep + 1}`).join(', ')}` : 'Can start independently';
+      dependencies.textContent = task.dependsOnIndexes.length ? `Runs after ${task.dependsOnIndexes.map(teamPlanTaskLabel).join(', ')}` : 'Can start independently';
       top.append(dependencies); card.append(top);
       const dependencyGroup = document.createElement('fieldset'); dependencyGroup.className = 'team-plan-dependencies';
       const dependencyLegend = document.createElement('legend'); dependencyLegend.textContent = 'Run after'; dependencyGroup.append(dependencyLegend);
@@ -1203,7 +2164,7 @@
         const text = document.createElement('span'); text.textContent = `Task ${dependency + 1} · ${state.teamPlan.tasks[dependency].title}`;
         checkbox.addEventListener('change', () => {
           state.teamPlan.tasks[index].dependsOnIndexes = [...dependencyGroup.querySelectorAll('input:checked')].map((item) => Number(item.value));
-          dependencies.textContent = state.teamPlan.tasks[index].dependsOnIndexes.length ? `Runs after ${state.teamPlan.tasks[index].dependsOnIndexes.map(dep => `Task ${dep + 1}`).join(', ')}` : 'Can start independently';
+          dependencies.textContent = state.teamPlan.tasks[index].dependsOnIndexes.length ? `Runs after ${state.teamPlan.tasks[index].dependsOnIndexes.map(teamPlanTaskLabel).join(', ')}` : 'Can start independently';
           updateTeamPlanStages();
         });
         label.append(checkbox, text); dependencyGroup.append(label);
@@ -1250,7 +2211,7 @@
       const roleIdentity = document.createElement('span'); roleIdentity.className = 'team-plan-role-identity';
       delegation.append(roleIdentity);
       const roleHelp = document.createElement('small'); roleHelp.className = 'hint team-plan-role-help';
-      roleHelp.textContent = enabledRoles.length ? 'Check roles to include. Leaving all unchecked uses every enabled role. Delegation runs only after normal run approval; saving creates drafts only.' : 'No enabled delegation roles are configured in this workspace.';
+      roleHelp.textContent = enabledRoles.length ? `Check roles to include. Leaving all unchecked uses every enabled role. Delegation follows its task's configured run-approval setting; saving creates drafts only.` : 'No enabled delegation roles are configured in this workspace.';
       delegation.append(roleHelp);
       const updateDelegation = () => {
         task.multiAgent = delegationToggle.checked;
@@ -1271,7 +2232,7 @@
         }
         const unavailableCount = task.multiAgentRoles.filter((id) => !(state.multiAgentRoles || []).some((role) => role.id === id && role.enabled)).length;
         roleHelp.textContent = unavailableCount ? 'Workspace role settings changed while this plan was open. Uncheck unavailable roles or choose currently enabled roles.'
-          : currentlyEnabledRoles.length ? 'Check roles to include. Leaving all unchecked uses every enabled role. Delegation runs only after normal run approval; saving creates drafts only.' : 'No enabled delegation roles are configured in this workspace.';
+          : currentlyEnabledRoles.length ? `Check roles to include. Leaving all unchecked uses every enabled role. Delegation follows its task's configured run-approval setting; saving creates drafts only.` : 'No enabled delegation roles are configured in this workspace.';
         const selectedRoleIds = [...roleSelect.selectedOptions].map((option) => option.value);
         renderPlanRoleChoices(roleOptions, roleSelect, [...currentlyEnabledRoles, ...selectedRoleIds.filter((id) => !currentlyEnabledRoles.some((role) => role.id === id)).map((id) => ({ id, title: `Unavailable · ${id}`, enabled: false }))], selectedRoleIds, delegationToggle.checked);
         updateTeamPlanStages();
@@ -1288,6 +2249,8 @@
       const goal = document.createElement('textarea'); goal.rows = 4; goal.maxLength = 2400; goal.value = task.goal; goal.dataset.planField = 'goal'; goal.dataset.index = String(index); goalLabel.append(goal); card.append(goalLabel);
       host.append(card);
     });
+    const saveActions = document.createElement('div'); saveActions.className = 'actions team-plan-final-actions';
+    saveActions.append(teamPlanSaveButton); host.append(saveActions);
     updateTeamPlanStages();
     updateTeamPlanControls();
   }
@@ -1309,14 +2272,22 @@
     if (task.status === 'failed') reasons.push('Inspect failed run');
     if (task.status === 'interrupted') reasons.push('Inspect interrupted run');
     if (task.status === 'cancelled') reasons.push('Review cancelled task');
-    if (task.status !== 'completed' && task.dueDate && task.dueDate < localDateKey()) reasons.push('Overdue');
+    if (!['completed', 'cancelled'].includes(task.status) && task.dueDate && task.dueDate < localDateKey()) reasons.push('Overdue');
     return reasons;
   }
   function humanAttentionReason(task) { return humanAttentionReasons(task)[0] || ''; }
+  function needsKanbanAttentionLane(task) {
+    return humanAttentionReasons(task).some((reason) => !['Review result', 'Overdue'].includes(reason));
+  }
   function activeWorkWaitLabel() {
     const launchingTask = state.tasks.find((task) => task.id === state.launchingTaskId);
     if (launchingTask) return `Unavailable while “${launchingTask.title}” is being prepared for launch and approval.`;
     if (state.launchingTaskId) return 'Unavailable while a task is being prepared for launch and approval.';
+    if (pendingTaskWorktreeAction) {
+      const task = state.tasks.find((item) => item.id === pendingTaskWorktreeAction.id);
+      const operation = pendingTaskWorktreeAction.command === 'mergeWorktree' ? 'branch merge' : 'worktree close';
+      return `Unavailable while the ${operation}${task ? ` for “${task.title}”` : ''} is in progress.`;
+    }
     const setupIds = state.activeSetupTaskIds || [];
     if (setupIds.length) {
       const setupTasks = setupIds.map((id) => state.tasks.find((task) => task.id === id)?.title).filter(Boolean).slice(0, 2);
@@ -1330,27 +2301,89 @@
     if (state.workspaceSwitchBusy) return 'Unavailable while task, setup, planning or canvas-save work is in progress.';
     return 'Unavailable while task work is running.';
   }
+  function activeWorkActionWaitLabel(action) {
+    return `${activeWorkWaitLabel()} When available: ${action}`;
+  }
   function taskWorkBusy() {
     return !!(state.queueActive || state.activeTaskId || state.launchingTaskId || (state.activeTaskIds || []).length);
+  }
+  function taskControlsBusy() {
+    return taskWorkBusy() || !!state.workspaceSwitchBusy || !!state.teamPlanBusy
+      || (state.activeSetupTaskIds || []).length > 0 || !!pendingTaskWorktreeAction;
+  }
+  function restoreWorktreeActionFocus(id, command, shouldRestore) {
+    if (!shouldRestore || !['kanban', 'queue'].includes(taskView) || document.activeElement !== document.body) return;
+    const card = [...document.querySelectorAll(taskView === 'queue' ? '.task-queue-row' : '.kanban-task')].find((item) => item.dataset.taskId === id);
+    const action = [...(card?.querySelectorAll('[data-task-worktree-action]') || [])].find((item) => item.dataset.taskWorktreeAction === command && !item.disabled && item.getClientRects().length);
+    (action || card)?.focus({ preventScroll: true });
+  }
+  function restoreTaskDeleteFocus(snapshot, deleted) {
+    if (!snapshot?.restoreFocus || document.activeElement !== document.body) return;
+    if (snapshot.isRow) {
+      const rows = [...taskQueueView.querySelectorAll('.task-queue-row')];
+      const row = rows.find((item) => item.dataset.taskId === snapshot.taskId);
+      const target = deleted ? rows[Math.min(snapshot.index, rows.length - 1)] : row || rows[Math.min(snapshot.index, rows.length - 1)] || taskQueueView.querySelector('.task-queue-empty button') || taskQueueView;
+      target?.focus({ preventScroll: true }); return;
+    }
+    if (taskView !== 'kanban') return;
+    const host = $('kanban-board');
+    if (!deleted) {
+      const card = [...host.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === snapshot.id);
+      const remove = card?.querySelector('[data-task-delete]');
+      (remove && !remove.disabled ? remove : card || host).focus({ preventScroll: true });
+      return;
+    }
+    const lane = [...host.querySelectorAll('.kanban-column')].find((item) => item.dataset.laneKey === snapshot.laneKey);
+    const cards = [...(lane?.querySelectorAll('.kanban-task') || [])];
+    (cards[Math.min(snapshot.index, cards.length - 1)] || lane?.querySelector('.kanban-lane-toggle') || host).focus({ preventScroll: true });
   }
   function taskRunBlockedReason(task) {
     const byId = new Map((state.tasks || []).map((item) => [item.id, item]));
     for (const id of task.dependsOn || []) {
       const prerequisite = byId.get(id);
       if (!prerequisite) return 'Refresh the board: a prerequisite task is missing.';
-      if (prerequisite.status !== 'completed') return `Waiting for “${prerequisite.title}” to complete; current state is ${prerequisite.status}.`;
+      if (prerequisite.status !== 'completed') return `Waiting for “${prerequisite.title}” to complete; current state is ${taskStatusLabel(prerequisite)}.`;
     }
-    if ((state.queueInputSchemaBlockedIds || []).includes(task.id)) return 'Completed prerequisite outputs do not satisfy this task’s input schema.';
+    if ((state.queueInputSchemaBlockedIds || []).includes(task.id)) return 'Completed prerequisite results do not match this task’s input schema. Review those results, then adjust this task’s schema or rerun a prerequisite with a matching output.';
+    if (task.worktree && task.worktree.status !== 'ready') return `The worktree is ${task.worktree.status || 'not ready'}; prepare a ready worktree before starting this task.`;
+    if (task.setup && !task.worktree) return 'Prepare a ready worktree before running environment setup for this task.';
+    if (task.setup && !state.setupReceipts?.[task.id]) return state.activeSetupTaskIds?.includes(task.id)
+      ? 'Environment setup is running; wait for its result before starting this task.'
+      : 'Environment setup must complete before this task can start.';
     return '';
   }
+  function taskRunBlockerLabel(task) {
+    const reason = taskRunBlockedReason(task);
+    if (!reason) return '';
+    if (reason.includes('input schema')) return 'Input mismatch';
+    if (reason.startsWith('The worktree') || reason.startsWith('Prepare a ready worktree')) return 'Worktree';
+    if (reason.startsWith('Environment setup')) return 'Setup';
+    return 'Prerequisite';
+  }
+  function taskRunLaunchDescription(task) {
+    if (task.executor === 'cli' && !task.worktree) return `Starting first asks for approval to prepare a clean dedicated worktree. The CLI starts only if preparation succeeds. ${taskQueueApprovalGuidance(task)}`;
+    return task.executor === 'cli'
+      ? `Starting launches the configured external CLI in its prepared worktree. ${taskQueueApprovalGuidance(task)}`
+      : `Starting resumes the saved Coding Agent session. ${taskQueueApprovalGuidance(task)}`;
+  }
   function taskRunButton(label, task) {
-    const blocked = taskRunBlockedReason(task), action = button(label, 'runTask', task.id, taskWorkBusy() || !!blocked);
-    if (blocked) { action.title = blocked; action.setAttribute('aria-description', blocked); }
+    const prerequisite = taskRunBlockedReason(task);
+    const setupBusy = (state.activeSetupTaskIds || []).length > 0;
+    const busy = taskWorkBusy() || !!state.workspaceSwitchBusy || !!state.teamPlanBusy || setupBusy;
+    const explanation = prerequisite || (busy ? activeWorkWaitLabel() : taskRunLaunchDescription(task));
+    const action = button(label, 'runTask', task.id, busy || !!prerequisite);
+    action.title = explanation;
+    action.setAttribute('aria-description', explanation);
     return action;
   }
   function taskNavigationBusy(taskOrWorkspaceRoot) {
     const workspaceRoot = typeof taskOrWorkspaceRoot === 'string' ? taskOrWorkspaceRoot : taskOrWorkspaceRoot?.workspaceRoot;
     return !!state.workspaceSwitchBusy && workspaceRoot !== state.workspaceRoot;
+  }
+  function taskWorktreeActionBusy(task) {
+    return taskWorkBusy() || !!state.workspaceSwitchBusy || !!state.teamPlanBusy
+      || (state.activeSetupTaskIds || []).length > 0 || !!pendingTaskWorktreeAction
+      || taskNavigationBusy(task);
   }
   function updateLaunchingTaskNotice() {
     const notice = $('launching-task-notice');
@@ -1371,12 +2404,12 @@
       'Review handoff': 'Read the message, then accept it only when you want the recipient to run.',
       'Review status request': 'Review the request, accept it, then explicitly run the task to provide an update.',
       'Review result': 'Inspect the saved result, then approve it or request changes.',
-      'Review cancelled task': 'Review the task state and decide whether to run it again.',
+      'Review cancelled task': `Review the saved task state, then queue a fresh retry if needed. Queueing does not start it. ${taskQueueApprovalGuidance(task)}`,
       Overdue: 'Update the due date or close the task when its work is complete.',
     })[reason] || (reason === 'Inspect failed run'
-      ? task?.executor === 'builtin' && task.sessionId ? 'Inspect the failure, then resume the saved session after the normal run approval.' : 'Inspect the failure, then queue a fresh retry; its run still needs approval.'
+      ? task?.executor === 'builtin' && task.sessionId ? `Inspect the failure, then resume the saved session. ${taskQueueApprovalGuidance(task)}` : `Inspect the failure, then queue a fresh retry. ${taskQueueApprovalGuidance(task)}`
       : reason === 'Inspect interrupted run'
-        ? task?.executor === 'builtin' && task.sessionId ? 'Inspect the interruption, then resume the saved session after the normal run approval.' : 'Inspect the interruption, then queue a fresh retry; its run still needs approval.'
+        ? task?.executor === 'builtin' && task.sessionId ? `Inspect the interruption, then resume the saved session. ${taskQueueApprovalGuidance(task)}` : `Inspect the interruption, then queue a fresh retry. ${taskQueueApprovalGuidance(task)}`
         : reason.startsWith('Review handoff') ? 'Read the message, then accept it only when you want the recipient to run.' : 'Open the task to inspect its current state.');
   }
   function fleetQueueWaitLabel() {
@@ -1445,6 +2478,7 @@
   function renderAgentRoster(tasks, agentOptions) {
     const host = $('agent-roster-list');
     if (!host) return;
+    const countNoun = (count, singular, plural = `${singular}s`) => `${count} ${count === 1 ? singular : plural}`;
     const workload = $('agent-workload-summary');
     const focusedRosterKey = host.contains(document.activeElement) ? document.activeElement.dataset.rosterFocusKey || '' : '';
     const focusedWorkloadKey = workload?.contains(document.activeElement) ? document.activeElement.dataset.rosterWorkloadKey || '' : '';
@@ -1455,16 +2489,16 @@
         { label: 'Needs you', filter: 'attention', count: tasks.filter((task) => needsHumanAttention(task)).length },
         { label: 'Review', filter: 'review', count: tasks.filter((task) => task.status === 'review').length },
         { label: 'Drafts', filter: 'draft', count: tasks.filter((task) => task.status === 'draft').length, kind: 'draft' },
-        { label: 'Queued', filter: 'queued', count: tasks.filter((task) => ['queued', 'scheduled'].includes(task.status)).length, kind: 'queued or scheduled' },
-        { label: 'Done', filter: 'done', count: tasks.filter((task) => task.status === 'completed').length },
+        { label: 'Queued / scheduled', filter: 'queued', count: tasks.filter((task) => ['queued', 'scheduled'].includes(task.status)).length, kind: 'queued or scheduled' },
+        { label: 'Completed', filter: 'done', count: tasks.filter((task) => task.status === 'completed').length },
       ];
       workload.replaceChildren();
       for (const group of groups) {
         const button = document.createElement('button'); button.type = 'button'; button.className = 'agent-workload-filter';
         button.dataset.rosterWorkloadKey = group.filter;
         button.textContent = `${group.label} · ${group.count}`;
-        button.setAttribute('aria-label', `Show ${group.count} ${group.kind || group.label.toLowerCase()} tasks on the board`);
-        button.title = `Clear other board filters and show all ${group.count} ${group.kind || group.label.toLowerCase()} tasks.`;
+        button.setAttribute('aria-label', `Show ${countNoun(group.count, 'task')} on the board matching ${group.label.toLowerCase()}`);
+        button.title = `Clear other board filters and show ${countNoun(group.count, 'task')} matching ${group.label.toLowerCase()}.`;
         button.setAttribute('aria-description', button.title);
         button.setAttribute('aria-pressed', String(kanbanFilter === group.filter && !kanbanActiveView));
         button.disabled = group.count === 0;
@@ -1528,7 +2562,10 @@
     }).sort((a, b) => b.attention - a.attention || b.running - a.running || b.total - a.total || a.name.localeCompare(b.name));
     const running = entries.reduce((sum, item) => sum + item.running, 0);
     const attention = entries.reduce((sum, item) => sum + item.attention, 0);
-    $('agent-roster-summary').textContent = `Team map · ${entries.length} identities · ${running} tasks running · ${attention} tasks need you`;
+    const identityCount = `${entries.length} ${entries.length === 1 ? 'identity' : 'identities'}`;
+    const runningTaskCount = `${running} task${running === 1 ? '' : 's'} running`;
+    const attentionTaskCount = `${attention} task${attention === 1 ? '' : 's'} ${attention === 1 ? 'needs' : 'need'} you`;
+    $('agent-roster-summary').textContent = `Team map · ${identityCount} · ${runningTaskCount} · ${attentionTaskCount}`;
     $('agent-roster-summary').title = 'Configured workspace agents and task owners. Running and attention totals count saved tasks, not active subagents or agent capacity.';
     const identityGroups = new Map();
     for (const agent of entries) {
@@ -1541,12 +2578,19 @@
         { count: agent.running, label: 'Running' }, { count: agent.pausedForHuman, label: 'Waiting for you' },
         { count: agent.attention, label: 'Needs attention' }, { count: agent.review, label: 'Ready for review' },
         { count: agent.queued, label: 'Queued' }, { count: agent.paused, label: 'Paused' },
-        { count: agent.drafts, label: 'Drafts' }, { count: agent.completed, label: 'Complete' },
+        { count: agent.drafts, label: 'Drafts' }, { count: agent.completed, label: 'Completed' },
       ].filter((item) => item.count > 0).slice(0, 2);
       const sentTotal = sent.pending + sent.uncertain + sent.accepted + sent.delivered + sent.dismissed;
-      const currentState = stateLabels.map((item) => `${item.label} · ${item.count}`).join(', ') || (sentTotal ? `No current tasks · ${sentTotal} messages` : 'No assigned tasks');
-      const outgoingSummary = `${sent.pending + sent.uncertain} awaiting recipient action or confirmation, ${sent.accepted} accepted, ${sent.delivered} delivered, ${sent.dismissed} dismissed`;
-      card.setAttribute('aria-description', `${agent.total} saved tasks. Current task state: ${currentState}. ${agent.running} running, ${agent.queued} queued or scheduled, ${agent.pausedForHuman} paused for a human, ${agent.paused} other paused, ${agent.review} in review, ${agent.attention} need attention, ${agent.completed} completed; inbox has ${agent.inboxHandoffs} handoffs and ${agent.inboxStatusRequests} status requests; outgoing messages: ${outgoingSummary}`);
+      const currentState = stateLabels.map((item) => `${item.label} · ${item.count}`).join(', ') || (sentTotal ? `No current tasks · ${countNoun(sentTotal, 'message')}` : 'No assigned tasks');
+      const outgoingSummary = `${countNoun(sent.pending + sent.uncertain, 'message')} awaiting recipient action or confirmation, ${countNoun(sent.accepted, 'accepted message')}, ${countNoun(sent.delivered, 'delivered message')}, ${countNoun(sent.dismissed, 'dismissed message')}`;
+      const runningCount = `${countNoun(agent.running, 'task')} running`;
+      const queuedCount = `${countNoun(agent.queued, 'task')} queued or scheduled`;
+      const pausedForHumanCount = `${countNoun(agent.pausedForHuman, 'task')} paused for a human`;
+      const pausedCount = `${countNoun(agent.paused, 'other task')} paused`;
+      const reviewCount = `${countNoun(agent.review, 'task')} ready for human review`;
+      const attentionCount = `${countNoun(agent.attention, 'task')} ${agent.attention === 1 ? 'needs' : 'need'} attention`;
+      const completedCount = countNoun(agent.completed, 'completed task');
+      card.setAttribute('aria-description', `${countNoun(agent.total, 'saved task')}. Current task state: ${currentState}. ${runningCount}, ${queuedCount}, ${pausedForHumanCount}, ${pausedCount}, ${reviewCount}, ${attentionCount}, ${completedCount}; worktree integration is tracked separately. Inbox has ${countNoun(agent.inboxHandoffs, 'handoff')} and ${countNoun(agent.inboxStatusRequests, 'status request')}; outgoing messages: ${outgoingSummary}`);
       const avatar = partyAvatar(agent.name, agent.id);
       const identity = document.createElement('span'); identity.className = 'agent-roster-identity';
       const name = document.createElement('strong'); name.textContent = agent.name;
@@ -1563,7 +2607,7 @@
         const filter = document.createElement('button'); filter.type = 'button'; filter.className = 'agent-roster-filter';
         setRosterFocusKey(filter, `owner:${agent.id}:all`);
         filter.textContent = `Show ${agent.total} assigned task${agent.total === 1 ? '' : 's'}`;
-        filter.setAttribute('aria-label', `Filter the task board to ${agent.total} tasks assigned to ${agent.name}`);
+        filter.setAttribute('aria-label', `Filter the task board to ${countNoun(agent.total, 'task')} assigned to ${agent.name}`);
         filter.title = 'Clears other board filters so all assigned tasks are shown.';
         filter.setAttribute('aria-description', filter.title);
         filter.onclick = () => showAgentTasks(agent.id);
@@ -1577,13 +2621,13 @@
         saveKanbanView();
       });
       const stateFilterSummary = setRosterFocusKey(document.createElement('summary'), `owner:${agent.id}:filters`); stateFilterSummary.textContent = 'Filter by task state';
-      stateFilterSummary.title = 'Show only this owner’s tasks needing attention, in review, active, queued, draft, or completed.';
+      stateFilterSummary.title = 'Show only this owner’s tasks needing attention, ready for review, active, queued, draft, or completed.';
       stateFilters.append(stateFilterSummary);
       if (agent.attention && agentOptions.has(agent.id)) {
         const attentionFilter = document.createElement('button'); attentionFilter.type = 'button'; attentionFilter.className = 'agent-roster-filter';
         setRosterFocusKey(attentionFilter, `owner:${agent.id}:attention`);
-        attentionFilter.textContent = `Show ${agent.attention} task${agent.attention === 1 ? '' : 's'} needing you`;
-        attentionFilter.setAttribute('aria-label', `Show ${agent.attention} tasks needing attention assigned to ${agent.name}`);
+        attentionFilter.textContent = `Show ${countNoun(agent.attention, 'task')} needing you`;
+        attentionFilter.setAttribute('aria-label', `Show ${countNoun(agent.attention, 'task')} needing attention assigned to ${agent.name}`);
         attentionFilter.title = 'Clears other board filters and shows this agent’s tasks matching the Needs you attention filter.';
         attentionFilter.setAttribute('aria-description', attentionFilter.title);
         attentionFilter.onclick = () => showAgentTasks(agent.id, 'attention');
@@ -1593,7 +2637,7 @@
         const reviewFilter = document.createElement('button'); reviewFilter.type = 'button'; reviewFilter.className = 'agent-roster-filter';
         setRosterFocusKey(reviewFilter, `owner:${agent.id}:review`);
         reviewFilter.textContent = `Show ${agent.review} result${agent.review === 1 ? '' : 's'} to review`;
-        reviewFilter.setAttribute('aria-label', `Show ${agent.review} tasks ready for review assigned to ${agent.name}`);
+        reviewFilter.setAttribute('aria-label', `Show ${countNoun(agent.review, 'task')} ready for review assigned to ${agent.name}`);
         reviewFilter.title = 'Clears other board filters and shows this agent’s tasks waiting for human result review.';
         reviewFilter.setAttribute('aria-description', reviewFilter.title);
         reviewFilter.onclick = () => showAgentTasks(agent.id, 'review');
@@ -1602,8 +2646,8 @@
       if (agent.active && agentOptions.has(agent.id)) {
         const activeFilter = document.createElement('button'); activeFilter.type = 'button'; activeFilter.className = 'agent-roster-filter';
         setRosterFocusKey(activeFilter, `owner:${agent.id}:active`);
-        activeFilter.textContent = `Show ${agent.active} active task${agent.active === 1 ? '' : 's'}`;
-        activeFilter.setAttribute('aria-label', `Show ${agent.active} active tasks assigned to ${agent.name}`);
+        activeFilter.textContent = `Show ${countNoun(agent.active, 'active task')}`;
+        activeFilter.setAttribute('aria-label', `Show ${countNoun(agent.active, 'active task')} assigned to ${agent.name}`);
         activeFilter.title = 'Active includes running and paused tasks. Clears other board filters.';
         activeFilter.setAttribute('aria-description', activeFilter.title);
         activeFilter.onclick = () => showAgentTasks(agent.id, 'active');
@@ -1612,8 +2656,8 @@
       if (agent.queued && agentOptions.has(agent.id)) {
         const queuedFilter = document.createElement('button'); queuedFilter.type = 'button'; queuedFilter.className = 'agent-roster-filter';
         setRosterFocusKey(queuedFilter, `owner:${agent.id}:queued`);
-        queuedFilter.textContent = `Show ${agent.queued} queued task${agent.queued === 1 ? '' : 's'}`;
-        queuedFilter.setAttribute('aria-label', `Show ${agent.queued} queued or scheduled tasks assigned to ${agent.name}`);
+        queuedFilter.textContent = `Show ${countNoun(agent.queued, 'queued or scheduled task')}`;
+        queuedFilter.setAttribute('aria-label', `Show ${countNoun(agent.queued, 'queued or scheduled task')} assigned to ${agent.name}`);
         queuedFilter.title = 'Queued includes tasks scheduled to run later. Clears other board filters.';
         queuedFilter.setAttribute('aria-description', queuedFilter.title);
         queuedFilter.onclick = () => showAgentTasks(agent.id, 'queued');
@@ -1623,7 +2667,7 @@
         const draftFilter = document.createElement('button'); draftFilter.type = 'button'; draftFilter.className = 'agent-roster-filter';
         setRosterFocusKey(draftFilter, `owner:${agent.id}:draft`);
         draftFilter.textContent = `Show ${agent.drafts} draft${agent.drafts === 1 ? '' : 's'}`;
-        draftFilter.setAttribute('aria-label', `Show ${agent.drafts} draft tasks assigned to ${agent.name}`);
+        draftFilter.setAttribute('aria-label', `Show ${countNoun(agent.drafts, 'draft task')} assigned to ${agent.name}`);
         draftFilter.title = 'Clears other board filters and shows this owner’s unqueued drafts.';
         draftFilter.setAttribute('aria-description', draftFilter.title);
         draftFilter.onclick = () => showAgentTasks(agent.id, 'draft');
@@ -1633,8 +2677,8 @@
         const doneFilter = document.createElement('button'); doneFilter.type = 'button'; doneFilter.className = 'agent-roster-filter';
         setRosterFocusKey(doneFilter, `owner:${agent.id}:done`);
         doneFilter.textContent = `Show ${agent.completed} completed task${agent.completed === 1 ? '' : 's'}`;
-        doneFilter.setAttribute('aria-label', `Show ${agent.completed} completed tasks assigned to ${agent.name}`);
-        doneFilter.title = 'Clears other board filters and shows this owner’s completed tasks.';
+        doneFilter.setAttribute('aria-label', `Show ${agent.completed} completed task${agent.completed === 1 ? '' : 's'} assigned to ${agent.name}`);
+        doneFilter.title = 'Clears other board filters and shows this owner’s completed tasks. Agent-run completion and worktree integration are shown separately.';
         doneFilter.setAttribute('aria-description', doneFilter.title);
         doneFilter.onclick = () => showAgentTasks(agent.id, 'done');
         stateFilters.append(doneFilter);
@@ -1650,21 +2694,21 @@
         }).slice(0, 4);
         for (const task of visibleTasks) {
           const openTask = setRosterFocusKey(document.createElement('button'), `owner:${agent.id}:task:${task.id}`); openTask.type = 'button'; openTask.className = 'agent-roster-task-link';
-          const statusLabel = task.status === 'paused' && task.pendingQuestion ? 'Waiting on you' : ({ queued: 'Queued', scheduled: 'Scheduled', running: 'Running', paused: 'Paused', review: 'Review', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled', completed: 'Done', draft: 'Draft' })[task.status] || task.status;
+          const statusLabel = taskStatusLabel(task);
           openTask.textContent = `${statusLabel} · ${task.title}`; openTask.title = `Open ${statusLabel.toLowerCase()} task: ${task.title}`;
           openTask.setAttribute('aria-label', `Open ${statusLabel.toLowerCase()} task ${task.title} assigned to ${agent.name}`);
-          openTask.onclick = () => {
+          openTask.onclick = () => requestEditorDiscard(() => {
             const current = state.tasks.find((item) => item.id === task.id) || task;
             clearEditorDraft(); clearGraphDraft(); resetFollowupPreviewForTask(task.id);
             state.selectedTaskIds = [task.id]; state.selectedId = task.id;
             setForm(current); renderSkills(current.skillNames); fillTaskTemplates();
             focusTaskOnBoard(task.id);
-          };
+          }, { clearGraph: true });
           currentWork.append(openTask);
           if (task.status === 'paused' && task.pendingQuestion && task.executor === 'builtin' && task.sessionId) {
             const answer = button('Answer', 'answerTask', task.id, taskWorkBusy());
             answer.className = 'agent-roster-answer'; setRosterFocusKey(answer, `owner:${agent.id}:answer:${task.id}`);
-            answer.title = taskWorkBusy() ? `${activeWorkWaitLabel()} Answering resumes the saved session after the normal run approval.` : 'Answer the pending question and resume this saved session after the normal run approval.';
+            answer.title = taskWorkBusy() ? activeWorkActionWaitLabel(`Answering resumes the saved session. ${taskQueueApprovalGuidance(task)}`) : `Answer the pending question and resume this saved session. ${taskQueueApprovalGuidance(task)}`;
             answer.setAttribute('aria-label', `Answer ${agent.name}’s pending question on task ${task.title}`);
             answer.setAttribute('aria-description', answer.title);
             currentWork.append(answer);
@@ -1674,33 +2718,33 @@
             result.textContent = task.resultSummary || 'Result is ready for your review.';
             currentWork.append(result);
             if (task.executor === 'builtin' && task.sessionId) {
-              const requestChanges = button('Request changes', 'requestTaskChanges', task.id, taskWorkBusy());
+              const requestChanges = button('Request changes', 'requestTaskChanges', task.id, taskControlsBusy());
               requestChanges.className = 'agent-roster-answer'; setRosterFocusKey(requestChanges, `owner:${agent.id}:request-changes:${task.id}`);
-              const changesDescription = 'Enter review feedback; the saved session resumes only after the normal run approval.';
-              requestChanges.title = taskWorkBusy()
-                ? `${activeWorkWaitLabel()} ${changesDescription}`
+              const changesDescription = `Enter review feedback; the saved session resumes after that decision. ${taskQueueApprovalGuidance(task)}`;
+              requestChanges.title = taskControlsBusy()
+                ? activeWorkActionWaitLabel(changesDescription)
                 : changesDescription;
               requestChanges.setAttribute('aria-label', `Request changes to ${agent.name}’s result for task ${task.title}`);
               requestChanges.setAttribute('aria-description', requestChanges.title);
               currentWork.append(requestChanges);
             }
-            const approvalDisabled = taskWorkBusy();
+            const approvalDisabled = taskControlsBusy();
             const approve = button('Approve result', 'approveTaskResult', task.id, approvalDisabled);
             approve.className = 'agent-roster-answer'; setRosterFocusKey(approve, `owner:${agent.id}:approve:${task.id}`);
-            approve.title = approvalDisabled ? `${activeWorkWaitLabel()} ${resultApprovalDescription(task)}` : resultApprovalDescription(task);
+            approve.title = approvalDisabled ? activeWorkActionWaitLabel(resultApprovalDescription(task)) : resultApprovalDescription(task);
             approve.setAttribute('aria-label', `Approve result for task ${task.title} assigned to ${agent.name}`);
             approve.setAttribute('aria-description', approve.title);
             currentWork.append(approve);
           }
         }
-        if (agent.ownedTasks.length > visibleTasks.length) { const more = document.createElement('small'); more.textContent = `${agent.ownedTasks.length - visibleTasks.length} more assigned`; currentWork.append(more); }
+        if (agent.ownedTasks.length > visibleTasks.length) { const more = document.createElement('small'); more.textContent = countNoun(agent.ownedTasks.length - visibleTasks.length, 'more assigned task'); currentWork.append(more); }
         identity.append(currentWork);
       }
       const counts = document.createElement('span'); counts.className = 'agent-roster-counts';
-      const work = document.createElement('small'); work.textContent = `${agent.running} running · ${agent.queued} ready · ${agent.pausedForHuman} waiting · ${agent.review} review · ${agent.attention} attention`;
+      const work = document.createElement('small'); work.textContent = `${countNoun(agent.running, 'task')} running · ${countNoun(agent.queued, 'task')} ready · ${countNoun(agent.pausedForHuman, 'task')} waiting · ${countNoun(agent.review, 'task')} review · ${countNoun(agent.attention, 'task')} need${agent.attention === 1 ? 's' : ''} attention`;
       const collaboration = document.createElement('small'); collaboration.className = agent.inboxHandoffs || agent.inboxStatusRequests ? 'has-inbox' : '';
-      collaboration.textContent = `${agent.inboxHandoffs} inbox handoffs · ${agent.inboxStatusRequests} status requests · sent: ${sent.pending + sent.uncertain} awaiting · ${sent.accepted} accepted · ${sent.delivered} delivered · ${sent.dismissed} dismissed`;
-      const history = document.createElement('small'); history.textContent = `${agent.paused} other paused · ${agent.completed} done`;
+      collaboration.textContent = `${countNoun(agent.inboxHandoffs, 'inbox handoff')} · ${countNoun(agent.inboxStatusRequests, 'status request')} · sent: ${countNoun(sent.pending + sent.uncertain, 'message')} awaiting · ${countNoun(sent.accepted, 'accepted message')} · ${countNoun(sent.delivered, 'delivered message')} · ${countNoun(sent.dismissed, 'dismissed message')}`;
+      const history = document.createElement('small'); history.textContent = `${countNoun(agent.paused, 'other task')} paused · ${countNoun(agent.completed, 'completed task')}`;
       const usageRows = agent.ownedTasks.filter((task) => task.usage && task.usage.calls > 0);
       if (usageRows.length) {
         const totalCalls = usageRows.reduce((sum, task) => sum + task.usage.calls, 0);
@@ -1787,7 +2831,7 @@
           ['Active', 'active', roleTasks.filter((task) => ['running', 'paused'].includes(task.status)).length],
           ['Review', 'review', roleTasks.filter((task) => task.status === 'review').length],
           ['Needs you', 'attention', roleTasks.filter((task) => needsHumanAttention(task)).length],
-          ['Done', 'done', roleTasks.filter((task) => task.status === 'completed').length],
+          ['Completed', 'done', roleTasks.filter((task) => task.status === 'completed').length],
         ];
         const item = document.createElement('article'); item.className = 'agent-role-roster-item'; item.setAttribute('role', 'listitem');
         item.setAttribute('aria-disabled', String(!role.enabled));
@@ -1860,54 +2904,230 @@
       }
     }
   }
+  const kanbanTopScroll = $('kanban-scroll-top');
+  const kanbanTopSpacer = $('kanban-scroll-top-spacer');
+  const kanbanBoard = $('kanban-board');
+  if (kanbanTopScroll && kanbanBoard && !document.querySelector('.kanban-keyboard-help')) {
+    const help = document.createElement('p');
+    help.id = 'kanban-keyboard-help';
+    help.className = 'kanban-keyboard-help';
+    const intro = document.createElement('span'); intro.textContent = 'Keyboard: Tab through lane controls, resize dividers and the current task card’s actions; use arrow keys to move between cards'; help.append(intro);
+    for (const [label, key] of [
+      ['activate primary task action', 'Enter'],
+      ['move within lane; at its edge, continue to nearest task in next populated lane', '↑ / ↓'],
+      ['nearest task in next populated lane (card focus)', '← / →'],
+      ['scroll lanes when board or scrollbar has focus', '← / →'],
+      ['first / last lane when board or scrollbar has focus', 'Home / End'],
+      ['resize the focused lane divider; hold Shift for larger steps', '← / →'],
+    ]) {
+      const item = document.createElement('span'); item.append(document.createTextNode(`${label} `));
+      const shortcut = document.createElement('kbd'); shortcut.textContent = key; item.append(shortcut);
+      help.append(item);
+    }
+    const reorder = document.createElement('span'); reorder.append(document.createTextNode('reorder while queue is idle '));
+    const reorderKey = document.createElement('kbd'); reorderKey.textContent = 'Alt+Shift+↑ / ↓'; reorder.append(reorderKey);
+    help.append(reorder);
+    kanbanTopScroll.parentElement?.insertBefore(help, kanbanTopScroll);
+  }
+  let syncingKanbanScroll = false;
+  function syncKanbanTopScroll() {
+    if (!kanbanTopScroll || !kanbanTopSpacer || !kanbanBoard) return;
+    kanbanTopSpacer.style.width = `${kanbanBoard.scrollWidth}px`;
+    kanbanTopScroll.hidden = kanbanBoard.scrollWidth <= kanbanBoard.clientWidth + 1;
+    if (kanbanTopScroll.scrollLeft !== kanbanBoard.scrollLeft) kanbanTopScroll.scrollLeft = kanbanBoard.scrollLeft;
+  }
+  kanbanTopScroll?.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Home End');
+  kanbanTopScroll?.setAttribute('aria-description', 'Swipe or scroll horizontally to move between lanes. On touch devices, the nearest lane is brought into view when scrolling settles. Keyboard users can use Left and Right Arrow, Home for the first lane and End for the last lane. The task board below stays synchronized.');
+  kanbanTopScroll?.addEventListener('keydown', (event) => {
+    const lane = kanbanBoard?.querySelector('.kanban-column');
+    const step = Math.max(180, Math.round((lane?.getBoundingClientRect().width || 230) + 9));
+    const behavior = reducedMotion?.matches ? 'auto' : 'smooth';
+    if (event.key === 'ArrowRight') kanbanTopScroll.scrollBy({ left: step, behavior });
+    else if (event.key === 'ArrowLeft') kanbanTopScroll.scrollBy({ left: -step, behavior });
+    else if (event.key === 'Home') kanbanTopScroll.scrollTo({ left: 0, behavior });
+    else if (event.key === 'End') kanbanTopScroll.scrollTo({ left: kanbanTopScroll.scrollWidth, behavior });
+    else return;
+    event.preventDefault();
+  });
+  kanbanTopScroll?.addEventListener('scroll', () => {
+    if (syncingKanbanScroll) return;
+    syncingKanbanScroll = true; kanbanBoard.scrollLeft = kanbanTopScroll.scrollLeft; syncingKanbanScroll = false;
+  });
+  kanbanTopScroll?.addEventListener('scrollend', () => {
+    if (!matchMedia('(hover: none)').matches || !kanbanBoard) return;
+    const boardRect = kanbanBoard.getBoundingClientRect();
+    const boardStyle = getComputedStyle(kanbanBoard);
+    const snapInset = Number.parseFloat(boardStyle.scrollPaddingLeft) || 0;
+    const currentLeft = kanbanBoard.scrollLeft;
+    const laneStarts = [...kanbanBoard.querySelectorAll('.kanban-column')].map((lane) => ({
+      target: currentLeft + lane.getBoundingClientRect().left - boardRect.left - kanbanBoard.clientLeft - snapInset,
+    }));
+    const nearestLane = laneStarts.reduce((nearest, lane) => Math.abs(lane.target - currentLeft) < Math.abs(nearest.target - currentLeft) ? lane : nearest, laneStarts[0] || { target: currentLeft });
+    if (Math.abs(nearestLane.target - currentLeft) < 2) return;
+    kanbanBoard.scrollTo({ left: Math.max(0, Math.min(kanbanBoard.scrollWidth - kanbanBoard.clientWidth, nearestLane.target)), behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
+  });
+  kanbanBoard?.addEventListener('scroll', () => {
+    if (syncingKanbanScroll) return;
+    syncingKanbanScroll = true; syncKanbanTopScroll(); syncingKanbanScroll = false;
+  });
+  window.addEventListener('resize', syncKanbanTopScroll);
   function renderKanban() {
     const host = $('kanban-board');
     if (!host) return;
+    const scrollSnapshot = { left: host.scrollLeft, top: host.scrollTop };
+    for (const card of host.querySelectorAll('.kanban-task')) {
+      const taskId = card.dataset.taskId;
+      for (const details of card.querySelectorAll('details')) {
+        const key = kanbanDetailKey(taskId, details.className);
+        kanbanDetailStates.delete(key); kanbanDetailStates.set(key, details.open);
+      }
+      const goalToggle = card.querySelector('.kanban-goal-toggle');
+      if (goalToggle) {
+        const key = kanbanDetailKey(taskId, 'goal');
+        kanbanDetailStates.delete(key); kanbanDetailStates.set(key, goalToggle.getAttribute('aria-expanded') === 'true');
+      }
+    }
+    const activeTaskIds = new Set(state.tasks.filter((task) => !task.archived).map((task) => task.id));
+    const workspacePrefix = `${state.workspaceRoot || kanbanWorkspaceRoot || ''}\u0000`;
+    for (const key of kanbanDetailStates.keys()) {
+      if (!key.startsWith(workspacePrefix)) continue;
+      const taskId = key.slice(workspacePrefix.length).split('\u0000', 1)[0];
+      if (!activeTaskIds.has(taskId)) kanbanDetailStates.delete(key);
+    }
+    const focused = host.contains(document.activeElement) ? document.activeElement : null;
+    const focusedCard = focused?.closest?.('.kanban-task');
+    const focusSnapshot = focused ? {
+      taskId: focusedCard?.dataset.taskId || '',
+      isCard: focused === focusedCard,
+      laneKey: focused.dataset.laneKey || focused.closest?.('.kanban-column')?.dataset.laneKey || '',
+      laneTaskIndex: focusedCard ? [...(focusedCard.parentElement?.querySelectorAll('.kanban-task') || [])].indexOf(focusedCard) : -1,
+      id: focused.id || '',
+      tagName: focused.tagName,
+      className: typeof focused.className === 'string' ? focused.className : '',
+      ariaLabel: focused.getAttribute('aria-label') || '',
+      text: (focused.textContent || '').trim(),
+      isBoard: focused === host,
+    } : null;
+    const focusedFilterChip = document.activeElement?.closest?.('#kanban-active-filters > button');
+    const filterChipFocusSnapshot = focusedFilterChip ? {
+      key: focusedFilterChip.dataset.filterKey || '',
+      index: [...(focusedFilterChip.parentElement?.querySelectorAll('button') || [])].indexOf(focusedFilterChip),
+    } : null;
+    const focusAndRevealKanbanTarget = (target) => {
+      if (!target) return;
+      target.focus({ preventScroll: true });
+      const boardRect = host.getBoundingClientRect(), targetRect = target.getBoundingClientRect(), margin = 8;
+      const delta = targetRect.left < boardRect.left + margin
+        ? targetRect.left - boardRect.left - margin
+        : targetRect.right > boardRect.right - margin ? targetRect.right - boardRect.right + margin : 0;
+      if (delta) { host.scrollBy({ left: delta, behavior: 'auto' }); syncKanbanTopScroll(); }
+    };
+    const restoreBoardFocus = () => {
+      if (!focusSnapshot) return;
+      if (focusSnapshot.isBoard) {
+        const emptyAction = host.querySelector('.kanban-empty-actions button');
+        (emptyAction || host).focus({ preventScroll: true });
+        return;
+      }
+      if (focusSnapshot.taskId) {
+        const card = [...host.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === focusSnapshot.taskId);
+        if (!card) {
+          const formerLane = [...host.querySelectorAll('.kanban-column')].find((item) => item.dataset.laneKey === focusSnapshot.laneKey);
+          const formerLaneCards = [...(formerLane?.querySelectorAll('.kanban-task') || [])].filter((item) => item.getClientRects().length > 0);
+          const nearestSameLaneTask = formerLaneCards[Math.min(Math.max(0, focusSnapshot.laneTaskIndex), formerLaneCards.length - 1)];
+          const formerLaneToggle = formerLane?.querySelector('.kanban-lane-toggle');
+          const nextTarget = nearestSameLaneTask || formerLaneToggle
+            || [...host.querySelectorAll('.kanban-task')].find((item) => item.getClientRects().length > 0 && item.closest('.kanban-column')?.dataset.laneKey !== 'lost')
+            || (!resetBoardView.hidden ? resetBoardView : null) || host.querySelector('.kanban-empty-actions button') || host;
+          focusAndRevealKanbanTarget(nextTarget);
+          statusText(nextTarget.matches?.('.kanban-task') ? `The focused task left the board. Focus moved to ${nextTarget.querySelector('.kanban-task-head strong')?.textContent || 'the nearest task'} in ${nextTarget.closest('.kanban-column')?.querySelector('.kanban-column-title strong')?.textContent || 'the same lane'}.` : nextTarget === formerLaneToggle ? `The focused task left the board. Focus moved to the ${focusSnapshot.laneKey || 'same'} lane controls.` : nextTarget === resetBoardView ? 'The focused task left the current view. Focus moved to Clear search and filters.' : nextTarget.closest?.('.kanban-empty-actions') ? 'The focused task left the current view. Focus moved to the board’s empty-state action.' : 'The focused task left the current Kanban view. Focus returned to the board.'); return;
+        }
+        const lane = card.closest('.kanban-column');
+        const laneToggle = lane?.querySelector('.kanban-lane-toggle');
+        if (lane?.dataset.laneKey === 'lost' && !resetBoardView.hidden) { focusAndRevealKanbanTarget(resetBoardView); statusText('The focused task is outside the current view. Focus moved to Clear search and filters.'); return; }
+        const cardVisible = card.getClientRects().length > 0;
+        if (focusSnapshot.isCard) { focusAndRevealKanbanTarget(cardVisible ? card : laneToggle || host); return; }
+        const candidates = [...card.querySelectorAll('button,a,input,select,textarea,[tabindex]')];
+        const control = candidates.find((item) => item.tagName === focusSnapshot.tagName
+          && (focusSnapshot.id && item.id === focusSnapshot.id
+            || focusSnapshot.ariaLabel && item.getAttribute('aria-label') === focusSnapshot.ariaLabel
+            || !focusSnapshot.id && !focusSnapshot.ariaLabel && item.className === focusSnapshot.className && (item.textContent || '').trim() === focusSnapshot.text));
+        const usableControl = control && !control.disabled && control.getClientRects().length > 0 ? control : null;
+        focusAndRevealKanbanTarget(usableControl || (cardVisible ? card : laneToggle) || host); return;
+      }
+      if (focusSnapshot.laneKey) {
+        const laneControl = focusSnapshot.className === 'kanban-column-resizer' ? '.kanban-column-resizer' : '.kanban-lane-toggle';
+        const control = [...host.querySelectorAll(laneControl)].find((item) => item.dataset.laneKey === focusSnapshot.laneKey && !item.hidden);
+        const toggle = [...host.querySelectorAll('.kanban-lane-toggle')].find((item) => item.dataset.laneKey === focusSnapshot.laneKey);
+        focusAndRevealKanbanTarget(control || toggle || host); return;
+      }
+      if (focusSnapshot.id) { const target = host.querySelector(`#${CSS.escape(focusSnapshot.id)}`); if (target) { focusAndRevealKanbanTarget(target); return; } }
+      const target = [...host.querySelectorAll('button,a,[tabindex]')].find((item) => item.tagName === focusSnapshot.tagName
+        && item.getAttribute('aria-label') === focusSnapshot.ariaLabel
+        && item.className === focusSnapshot.className && (item.textContent || '').trim() === focusSnapshot.text);
+      focusAndRevealKanbanTarget(target || host);
+    };
     host.setAttribute('role', 'region');
     host.setAttribute('aria-label', 'Local task Kanban board');
     host.tabIndex = 0;
-    host.setAttribute('aria-description', 'When the board has focus, use Left and Right Arrow to scroll between lanes, Home for the first lane and End for the last lane. Tab to the first task card; use Up and Down Arrow within a lane, Left and Right Arrow between lanes, and Enter to open a task. Task controls keep their normal keyboard behavior.');
+    host.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Home End');
+    host.setAttribute('aria-description', 'When the board has focus, use Left and Right Arrow to scroll between lanes, Home for the first lane and End for the last lane. Tab moves through lane expand and collapse and resize controls, then the current task card and its controls. Focus a lane resize divider and use Left or Right Arrow to change its width; hold Shift for larger steps. Use Up and Down Arrow to move between tasks within a lane; at a lane edge they focus the nearest task in the next populated lane. Left and Right Arrow focus the nearest task in the next populated lane. Enter activates the task’s main action. Task controls keep their normal keyboard behavior.');
     if (host.dataset.keyboardNavigationReady !== 'true') {
       host.dataset.keyboardNavigationReady = 'true';
       host.addEventListener('keydown', (event) => {
         if (event.target !== host) return;
         const lane = host.querySelector('.kanban-column');
         const step = Math.max(180, Math.round((lane?.getBoundingClientRect().width || 230) + 9));
-        if (event.key === 'ArrowRight') { host.scrollBy({ left: step, behavior: 'smooth' }); event.preventDefault(); }
-        else if (event.key === 'ArrowLeft') { host.scrollBy({ left: -step, behavior: 'smooth' }); event.preventDefault(); }
-        else if (event.key === 'Home') { host.scrollTo({ left: 0, behavior: 'smooth' }); event.preventDefault(); }
-        else if (event.key === 'End') { host.scrollTo({ left: host.scrollWidth, behavior: 'smooth' }); event.preventDefault(); }
+        if (event.key === 'ArrowRight') { host.scrollBy({ left: step, behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); event.preventDefault(); }
+        else if (event.key === 'ArrowLeft') { host.scrollBy({ left: -step, behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); event.preventDefault(); }
+        else if (event.key === 'Home') { host.scrollTo({ left: 0, behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); event.preventDefault(); }
+        else if (event.key === 'End') { host.scrollTo({ left: host.scrollWidth, behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); event.preventDefault(); }
       });
     }
     host.replaceChildren();
+    const statusLane = (key, title, statuses) => ({
+      key, title, statuses,
+      matches: (task) => statuses.includes(task.status) && !needsKanbanAttentionLane(task),
+    });
     let lanes = [
-      { key: 'backlog', title: 'Backlog', statuses: ['draft'] },
-      { key: 'ready', title: 'Ready', statuses: ['queued', 'scheduled'] },
-      { key: 'in-progress', title: 'In progress', statuses: ['running', 'paused'] },
-      { key: 'review', title: 'Review', statuses: ['review'] },
-      { key: 'done', title: 'Done', statuses: ['completed'] },
-      { key: 'attention', title: 'Needs attention', statuses: ['failed', 'cancelled', 'interrupted'] },
+      statusLane('backlog', 'Backlog', ['draft']),
+      statusLane('ready', 'Ready', ['queued', 'scheduled']),
+      statusLane('in-progress', 'In progress', ['running', 'paused']),
+      statusLane('review', 'Review', ['review']),
+      statusLane('done', 'Completed', ['completed']),
+      { key: 'attention', title: 'Needs attention', matches: needsKanbanAttentionLane },
     ];
     const filter = $('kanban-filter')?.value || 'all';
     const query = ($('kanban-search')?.value || '').trim().toLocaleLowerCase();
     const allTasks = state.tasks.filter((task) => !task.archived);
-    $('kanban-first-run').hidden = taskView !== 'kanban' || allTasks.some((task) => task.status !== 'draft');
+    const quickTaskButton = $('open-task-config');
+    if (quickTaskButton) quickTaskButton.hidden = allTasks.length === 0;
+    $('kanban-first-run').hidden = taskView !== 'kanban' || !allTasks.length || allTasks.some((task) => task.status !== 'draft');
     const filterCounts = { all: allTasks.length, attention: 0, active: 0, review: 0, ready: 0, draft: 0, queued: 0, done: 0 };
     for (const task of allTasks) for (const key of Object.keys(filterCounts).slice(1)) if (matchesKanbanFilter(task, key)) filterCounts[key]++;
-    const filterLabels = { all: 'All tasks', attention: 'Needs you', active: 'Active', review: 'Ready to review', ready: 'Ready to run', draft: 'Drafts', queued: 'Queued or scheduled', done: 'Completed' };
-    for (const option of $('kanban-filter').options) option.textContent = `${filterLabels[option.value] || option.value} · ${filterCounts[option.value] ?? 0}`;
+    const filterLabels = { all: 'All tasks', attention: 'Needs you', active: 'Running or paused', review: 'Ready to review', ready: 'To schedule or run', draft: 'Drafts', queued: 'Queued or scheduled', done: 'Completed' };
+    for (const option of $('kanban-filter').options) {
+      const count = filterCounts[option.value] ?? 0;
+      option.textContent = `${filterLabels[option.value] || option.value} · ${count} task${count === 1 ? '' : 's'}`;
+    }
     const filterDescriptions = {
-      all: 'Every non-archived task.', attention: 'Tasks that need human attention.', active: 'Running or paused tasks.',
-      review: 'Tasks waiting for result approval.', ready: 'Draft, queued, and scheduled tasks.',
-      draft: 'Draft tasks that have not been queued.', queued: 'Queued and scheduled tasks.', done: 'Completed tasks.',
+      all: 'Every non-archived task.', attention: 'Tasks that need human attention.', active: 'Tasks currently running or paused, including tasks waiting for your answer.',
+      review: 'Tasks waiting for result approval.', ready: `Draft tasks can be queued. Queued tasks can start when prerequisites and worktree/setup checks pass. Scheduled tasks are considered at their scheduled time and still need those checks. ${mixedQueueApprovalGuidance()}`,
+      draft: 'Draft tasks that have not been queued.', queued: 'Queued and scheduled tasks.', done: 'Completed tasks. The card distinguishes agent-run completion from manual completion; check worktree integration separately.',
     };
     for (const option of $('kanban-filter').options) {
       const description = filterDescriptions[option.value];
       if (description) option.title = description;
     }
+    $('kanban-filter').setAttribute('aria-description', `${filterDescriptions[filter] || filterDescriptions.all} Counts show all non-archived tasks and do not narrow with search or other filters.`);
     const labels = [...new Set(allTasks.flatMap((task) => task.labels || []))].sort((a, b) => a.localeCompare(b));
     const agentSelect = $('kanban-agent-filter');
     const agentOptions = new Map([['workspace-default', 'Workspace default'], ...state.agents.map((agent) => [agent.id, agent.name]), ...allTasks.map((task) => [taskAgentKey(task), taskAgentName(task)])]);
+    const agentNameCounts = new Map();
+    for (const name of agentOptions.values()) agentNameCounts.set(name, (agentNameCounts.get(name) || 0) + 1);
+    for (const [id, name] of agentOptions) if (agentNameCounts.get(name) > 1) agentOptions.set(id, `${name} · ${id}`);
+    const agentTaskCounts = new Map();
+    for (const task of allTasks) agentTaskCounts.set(taskAgentKey(task), (agentTaskCounts.get(taskAgentKey(task)) || 0) + 1);
     renderAgentRoster(allTasks, agentOptions);
     if (kanbanGroupBy === 'agent') {
       const assignedAgents = new Set(allTasks.map(taskAgentKey));
@@ -1915,7 +3135,14 @@
     }
     lanes.push({ key: 'lost', title: 'Lost tasks', matches: (task) => !tasks.includes(task) || (kanbanGroupBy === 'status' && !['draft', 'queued', 'scheduled', 'running', 'paused', 'review', 'completed', 'failed', 'cancelled', 'interrupted'].includes(task.status)) });
     if (kanbanAgentFilter && !agentOptions.has(kanbanAgentFilter)) agentOptions.set(kanbanAgentFilter, `Unavailable · ${kanbanAgentFilter}`);
-    agentSelect.replaceChildren(new Option('Any agent', ''), ...[...agentOptions].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => new Option(name, id)));
+    const agentOptionsWithCounts = [...agentOptions].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => {
+      const count = agentTaskCounts.get(id) || 0;
+      const option = new Option(`${name} · ${count} task${count === 1 ? '' : 's'}`, id);
+      option.title = `${count} non-archived task${count === 1 ? '' : 's'} assigned to ${name}. Counts include all statuses and do not narrow with search or other filters.`;
+      return option;
+    });
+    agentSelect.replaceChildren(new Option(`Any agent · ${allTasks.length} task${allTasks.length === 1 ? '' : 's'}`, ''), ...agentOptionsWithCounts);
+    agentSelect.setAttribute('aria-description', 'Counts show all non-archived tasks assigned to each agent, independent of status, search and other filters.');
     agentSelect.value = kanbanAgentFilter;
     $('kanban-priority-filter').value = kanbanPriorityFilter;
     $('kanban-due-filter').value = kanbanDueFilter;
@@ -1933,39 +3160,120 @@
     syncSavedKanbanViews();
     const taskById = new Map(state.tasks.map((task) => [task.id, task]));
     const tasks = allTasks.filter((task) => matchesKanbanFilter(task, filter) && (kanbanPriorityFilter === 'all' || (task.priority || 'normal') === kanbanPriorityFilter) && matchesDueFilter(task, kanbanDueFilter) && (!kanbanLabelFilter || (task.labels || []).some((label) => label.toLowerCase() === kanbanLabelFilter.toLowerCase())) && (!kanbanAgentFilter || taskAgentKey(task) === kanbanAgentFilter) && (!kanbanRoleFilter || taskDelegationRoles(task).some((role) => role.id === kanbanRoleFilter)) && (!query || kanbanSearchText(task, taskById).includes(query)));
+    const activeTaskCountText = `${allTasks.length} active task${allTasks.length === 1 ? '' : 's'} ${allTasks.length === 1 ? 'exists' : 'exist'}`;
+    host.setAttribute('aria-description', tasks.length
+      ? 'When the board has focus, use Left and Right Arrow to scroll between lanes, Home for the first lane and End for the last lane. Tab moves through lane expand and collapse and resize controls, then the current task card and its controls. Focus a lane resize divider and use Left or Right Arrow to change its width; hold Shift for larger steps. Use Up and Down Arrow to move between tasks within a lane; at a lane edge they focus the nearest task in the next populated lane. Left and Right Arrow focus the nearest task in the next populated lane. Enter activates the task’s main action. Task controls keep their normal keyboard behavior.'
+      : allTasks.length
+        ? `No tasks match ${kanbanActiveView ? `saved view “${kanbanActiveView}”` : 'the current search and filters'}. ${activeTaskCountText}; use ${$('kanban-reset').textContent} to restore them to the board.`
+        : !state.hasWorkspace
+          ? 'No project is open. Add a project folder to create and manage tasks.'
+          : state.tasks.some((task) => task.archived)
+            ? 'There are no active tasks. Existing tasks are archived and hidden from this board; create a new task draft to continue.'
+            : 'There are no tasks on this project board. Create a quick task or plan a team to add editable drafts.');
+    const keyboardHelp = document.querySelector('.kanban-keyboard-help');
+    if (keyboardHelp) keyboardHelp.hidden = taskView !== 'kanban' || allTasks.length === 0;
     const lostTasks = allTasks.filter((task) => !tasks.includes(task) || (kanbanGroupBy === 'status' && !['draft', 'queued', 'scheduled', 'running', 'paused', 'review', 'completed', 'failed', 'cancelled', 'interrupted'].includes(task.status)));
     const resultCount = $('kanban-result-count');
     const activeFilterCount = [!!query, filter !== 'all', kanbanPriorityFilter !== 'all', kanbanDueFilter !== 'all', !!kanbanLabelFilter, !!kanbanAgentFilter, !!kanbanRoleFilter].filter(Boolean).length;
-    const filtersActive = activeFilterCount > 0 || kanbanGroupBy === 'agent' || !!kanbanActiveView;
+    const filtersActive = activeFilterCount > 0 || !!kanbanActiveView;
+    const lostLane = lanes.find((lane) => lane.key === 'lost');
+    const filterDescription = kanbanActiveView ? `saved view “${kanbanActiveView}”${activeFilterCount ? ' and active filters' : ''}` : 'active filters';
+    const matchedTaskText = `${tasks.length} task${tasks.length === 1 ? '' : 's'} ${tasks.length === 1 ? 'matches' : 'match'} ${filterDescription}`;
+    const toolbarTotalTaskText = `${allTasks.length} task${allTasks.length === 1 ? '' : 's'} total`;
+    if (lostLane && filtersActive) lostLane.title = kanbanGroupBy === 'agent'
+      ? 'Outside this view'
+      : tasks.length ? 'Outside view / unknown status' : allTasks.length ? 'Outside this view' : 'Lost tasks';
+    const lostTaskCount = `${lostTasks.length} task${lostTasks.length === 1 ? '' : 's'}`;
+    const lostLaneName = lostLane?.title || 'Lost tasks';
+    const lostLaneTaskText = `${lostTaskCount} in “${lostLaneName}”`;
+    const outsideTaskText = `${lostTaskCount} outside this view`;
+    const activeSummaryVisible = filtersActive || kanbanGroupBy === 'agent';
     const advancedSummary = document.querySelector('.kanban-advanced-filters > summary');
     const activeSavedView = kanbanSavedViews.find((view) => view.name === kanbanActiveView);
     if (advancedSummary) {
-      const activeLabel = activeSavedView ? `View: ${activeSavedView.name}` : kanbanGroupBy === 'agent' ? `Grouped by agent · ${activeFilterCount} filters active` : activeFilterCount ? `${activeFilterCount} filters active` : 'No advanced filters';
+      const activeFiltersLabel = `${activeFilterCount} ${activeFilterCount === 1 ? 'filter' : 'filters'} active`;
+      const activeLabel = activeSavedView ? `View: ${activeSavedView.name}` : kanbanGroupBy === 'agent' ? `Grouped by agent · ${activeFiltersLabel}` : activeFilterCount ? activeFiltersLabel : 'No advanced filters';
       advancedSummary.textContent = `More filters & views · ${activeLabel}`;
       advancedSummary.title = activeSavedView ? `Saved view “${activeSavedView.name}” is active. Open to change grouping, filters or views.` : 'Priority, due date, agent, label, grouping and saved-view controls.';
       advancedSummary.setAttribute('aria-label', `More filters and saved views. ${activeLabel}.`);
     }
-    if (resultCount) { resultCount.textContent = filtersActive || lostTasks.length ? `${tasks.length} match filters · ${allTasks.length} total · ${lostTasks.length} in Lost tasks` : `${allTasks.length} tasks`; resultCount.setAttribute('aria-label', filtersActive || lostTasks.length ? `${tasks.length} tasks match filters, ${lostTasks.length} are in Lost tasks, ${allTasks.length} tasks total` : `${allTasks.length} tasks on this board`); }
+    if (resultCount) {
+      const filterCount = filtersActive;
+      resultCount.setAttribute('aria-live', 'off');
+      const groupingContext = kanbanGroupBy === 'agent' ? ' · grouped by agent' : '';
+      const viewContext = kanbanActiveView ? ` · saved view “${kanbanActiveView}”` : '';
+      const totalTaskText = `${allTasks.length} task${allTasks.length === 1 ? '' : 's'} total`;
+      resultCount.textContent = filterCount
+        ? !allTasks.length
+          ? '0 tasks on this board'
+          : tasks.length === 0
+          ? `No tasks match · ${outsideTaskText} · ${allTasks.length} total`
+          : `${matchedTaskText} · ${allTasks.length} total · ${lostLaneTaskText}`
+        : `${allTasks.length} task${allTasks.length === 1 ? '' : 's'}${groupingContext}${viewContext}${lostTasks.length ? ` · ${lostTasks.length} task${lostTasks.length === 1 ? '' : 's'} in Lost tasks` : ''}`;
+      resultCount.setAttribute('aria-label', filterCount
+        ? !allTasks.length
+          ? 'No tasks on this board.'
+          : tasks.length === 0
+          ? `No tasks match ${filterDescription}. ${outsideTaskText}, ${totalTaskText}.`
+          : `${matchedTaskText}, ${lostLaneTaskText}, ${totalTaskText}`
+        : `${allTasks.length} task${allTasks.length === 1 ? '' : 's'} on this board${kanbanGroupBy === 'agent' ? ', grouped by agent' : ''}${kanbanActiveView ? `, saved view ${kanbanActiveView}` : ''}${lostTasks.length ? `, ${lostTasks.length} task${lostTasks.length === 1 ? '' : 's'} in Lost tasks` : ''}`);
+      let resultAnnouncement = $('kanban-result-announcement');
+      if (!resultAnnouncement) {
+        resultAnnouncement = document.createElement('span'); resultAnnouncement.id = 'kanban-result-announcement'; resultAnnouncement.className = 'sr-only';
+        resultAnnouncement.setAttribute('aria-live', 'polite'); resultAnnouncement.setAttribute('aria-atomic', 'true');
+        resultCount.after(resultAnnouncement);
+      }
+      const announcement = resultCount.getAttribute('aria-label') || resultCount.textContent;
+      clearTimeout(kanbanResultAnnouncementTimer);
+      if (announcement !== lastKanbanResultAnnouncement) {
+        kanbanResultAnnouncementTimer = setTimeout(() => {
+          if (announcement === lastKanbanResultAnnouncement) return;
+          lastKanbanResultAnnouncement = announcement;
+          resultAnnouncement.textContent = announcement;
+        }, 400);
+      }
+    }
+    let expandAllLanes = document.getElementById('kanban-expand-all-lanes');
+    const visibleLaneKeys = lanes.map((lane) => lane.key);
+    const anyVisibleLaneCollapsed = taskView === 'kanban' && tasks.length > 0 && visibleLaneKeys.some((key) => kanbanCollapsedLanes.includes(key));
+    if (anyVisibleLaneCollapsed) {
+      if (!expandAllLanes) {
+        expandAllLanes = document.createElement('button'); expandAllLanes.id = 'kanban-expand-all-lanes'; expandAllLanes.type = 'button'; expandAllLanes.className = 'kanban-expand-all';
+        expandAllLanes.textContent = 'Expand all lanes'; expandAllLanes.setAttribute('aria-label', 'Expand all Kanban lanes');
+        expandAllLanes.setAttribute('aria-describedby', 'kanban-keyboard-help');
+      }
+      expandAllLanes.onclick = () => {
+        kanbanCollapsedLanes = kanbanCollapsedLanes.filter((key) => !visibleLaneKeys.includes(key));
+        saveKanbanView(); renderKanban();
+        const firstLaneToggle = document.querySelector('#kanban-board .kanban-lane-toggle');
+        (firstLaneToggle || $('kanban-board'))?.focus({ preventScroll: true });
+        statusText(firstLaneToggle ? 'Expanded all visible lanes. Focus moved to the first lane.' : 'Expanded all visible lanes. Focus returned to the board.');
+      };
+      expandAllLanes.hidden = false;
+      resultCount?.after(expandAllLanes);
+    } else if (expandAllLanes) expandAllLanes.hidden = true;
     const toolbar = document.querySelector('.kanban-toolbar');
     let activeFilterSummary = document.getElementById('kanban-active-filters');
     if (!activeFilterSummary) {
       activeFilterSummary = document.createElement('div'); activeFilterSummary.id = 'kanban-active-filters';
       activeFilterSummary.className = 'kanban-active-filters'; activeFilterSummary.setAttribute('aria-label', 'Active filters');
+      activeFilterSummary.setAttribute('role', 'group');
       toolbar?.append(activeFilterSummary);
     }
-    activeFilterSummary.replaceChildren(); activeFilterSummary.hidden = !filtersActive;
+    activeFilterSummary.replaceChildren(); activeFilterSummary.hidden = !activeSummaryVisible;
     const activeFilters = [
-      ...(query ? [{ label: `Search: ${$('kanban-search').value.trim()}`, clear: () => { $('kanban-search').value = ''; kanbanSearch = ''; } }] : []),
-      ...(filter !== 'all' ? [{ label: filterLabels[filter] || filter, clear: () => { $('kanban-filter').value = 'all'; kanbanFilter = 'all'; } }] : []),
-      ...(kanbanPriorityFilter !== 'all' ? [{ label: `Priority: ${kanbanPriorityFilter}`, clear: () => { kanbanPriorityFilter = 'all'; } }] : []),
-      ...(kanbanDueFilter !== 'all' ? [{ label: `Due: ${$('kanban-due-filter').selectedOptions[0]?.textContent || kanbanDueFilter}`, clear: () => { kanbanDueFilter = 'all'; } }] : []),
-      ...(kanbanAgentFilter ? [{ label: `Agent: ${agentOptions.get(kanbanAgentFilter) || kanbanAgentFilter}`, clear: () => { kanbanAgentFilter = ''; } }] : []),
-      ...(kanbanRoleFilter ? [{ label: (() => { const role = (state.multiAgentRoles || []).find((item) => item.id === kanbanRoleFilter); const name = role?.title || kanbanRoleFilter; return `Delegation role: ${role?.enabled ? name : `${role ? 'Disabled' : 'Unavailable'} · ${name}`}`; })(), clear: () => { kanbanRoleFilter = ''; } }] : []),
-      ...(kanbanLabelFilter ? [{ label: `Label: ${kanbanLabelFilter}`, clear: () => { kanbanLabelFilter = ''; } }] : []),
+      ...(query ? [{ key: 'search', label: `Search: ${$('kanban-search').value.trim()}`, clear: () => { $('kanban-search').value = ''; kanbanSearch = ''; } }] : []),
+      ...(filter !== 'all' ? [{ key: 'status', label: filterLabels[filter] || filter, clear: () => { $('kanban-filter').value = 'all'; kanbanFilter = 'all'; } }] : []),
+      ...(kanbanPriorityFilter !== 'all' ? [{ key: 'priority', label: `Priority: ${kanbanPriorityFilter}`, clear: () => { kanbanPriorityFilter = 'all'; } }] : []),
+      ...(kanbanDueFilter !== 'all' ? [{ key: 'due', label: `Due: ${$('kanban-due-filter').selectedOptions[0]?.textContent || kanbanDueFilter}`, clear: () => { kanbanDueFilter = 'all'; } }] : []),
+      ...(kanbanAgentFilter ? [{ key: 'agent', label: `Agent: ${agentOptions.get(kanbanAgentFilter) || kanbanAgentFilter}`, clear: () => { kanbanAgentFilter = ''; } }] : []),
+      ...(kanbanRoleFilter ? [{ key: 'role', label: (() => { const role = (state.multiAgentRoles || []).find((item) => item.id === kanbanRoleFilter); const name = role?.title || kanbanRoleFilter; return `Delegation role: ${role?.enabled ? name : `${role ? 'Disabled' : 'Unavailable'} · ${name}`}`; })(), clear: () => { kanbanRoleFilter = ''; } }] : []),
+      ...(kanbanLabelFilter ? [{ key: 'label', label: `Label: ${kanbanLabelFilter}`, clear: () => { kanbanLabelFilter = ''; } }] : []),
     ];
     for (const item of activeFilters) {
       const chipIndex = activeFilterSummary.querySelectorAll('button').length;
       const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'kanban-filter-chip';
+      chip.dataset.filterKey = item.key;
       chip.textContent = `${item.label} ×`; chip.setAttribute('aria-label', `Clear ${item.label} filter`);
       chip.onclick = () => {
         item.clear(); kanbanActiveView = ''; saveKanbanView(); renderKanban();
@@ -1974,33 +3282,95 @@
       };
       activeFilterSummary.append(chip);
     }
+    if (activeSavedView) {
+      const chipIndex = activeFilterSummary.querySelectorAll('button').length;
+      const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'kanban-filter-chip';
+      chip.dataset.filterKey = 'saved-view';
+      chip.textContent = `View: ${activeSavedView.name} ×`;
+      chip.setAttribute('aria-label', `Exit saved view ${activeSavedView.name}`);
+      chip.onclick = () => {
+        clearKanbanNarrowing(); kanbanGroupBy = 'status'; $('kanban-group-by').value = 'status'; saveKanbanView(); renderKanban();
+        const remaining = [...document.querySelectorAll('#kanban-active-filters > button')];
+        (remaining[Math.min(chipIndex, remaining.length - 1)] || $('kanban-search')).focus();
+      };
+      activeFilterSummary.append(chip);
+    }
     if (kanbanGroupBy === 'agent') {
       const grouping = document.createElement('button'); grouping.type = 'button'; grouping.className = 'kanban-filter-chip';
+      grouping.dataset.filterKey = 'grouping';
       grouping.textContent = 'Grouped by agent ×'; grouping.setAttribute('aria-label', 'Clear agent grouping and group by status');
       grouping.onclick = () => { kanbanGroupBy = 'status'; kanbanActiveView = ''; $('kanban-group-by').value = 'status'; saveKanbanView(); renderKanban(); $('kanban-group-by').focus(); };
       activeFilterSummary.append(grouping);
     }
-    if (toolbar) { toolbar.dataset.filtered = String(filtersActive); toolbar.setAttribute('aria-label', filtersActive ? `Task filters active: ${tasks.length} match, ${lostTasks.length} in Lost tasks, ${allTasks.length} total` : 'Find and filter tasks'); }
-    $('kanban-reset').hidden = !filtersActive;
+    if (filterChipFocusSnapshot) {
+      const chips = [...activeFilterSummary.querySelectorAll('button')];
+      const target = chips.find((chip) => chip.dataset.filterKey === filterChipFocusSnapshot.key)
+        || chips[Math.min(Math.max(0, filterChipFocusSnapshot.index), chips.length - 1)]
+        || $('kanban-search');
+      target?.focus({ preventScroll: true });
+    }
+    if (toolbar) {
+      toolbar.dataset.filtered = String(filtersActive);
+      toolbar.setAttribute('aria-label', filtersActive
+        ? !allTasks.length
+          ? kanbanActiveView ? `No tasks on the board; saved view “${kanbanActiveView}” is active` : 'No tasks on the board; filters are active'
+          : tasks.length === 0
+          ? `No tasks match ${filterDescription}; ${outsideTaskText}, ${toolbarTotalTaskText}`
+          : `Task view active: ${matchedTaskText}, ${lostLaneTaskText}, ${toolbarTotalTaskText}`
+        : kanbanGroupBy === 'agent' ? 'Tasks grouped by agent; no filters active'
+          : kanbanActiveView ? `Saved view ${kanbanActiveView}; no filters active` : 'Find and filter tasks');
+    }
+    const resetBoardView = $('kanban-reset');
+    resetBoardView.hidden = !filtersActive;
+    resetBoardView.textContent = kanbanActiveView ? 'Reset saved view' : query ? 'Clear search and filters' : 'Clear filters';
+    resetBoardView.title = kanbanActiveView
+      ? 'Exit the saved view, clear its search and filters, and return to status grouping.'
+      : query ? 'Clear the search text and all task filters.' : 'Clear all task filters and return to all tasks.';
+    resetBoardView.setAttribute('aria-label', resetBoardView.textContent);
     if (!tasks.length && !allTasks.length) {
-      const empty = document.createElement('section'); empty.className = 'kanban-board-empty'; empty.setAttribute('role', 'status');
-      const title = document.createElement('strong');
-      const message = document.createElement('p');
+      const empty = document.createElement('section'); empty.className = 'kanban-board-empty'; empty.setAttribute('role', 'region');
+      const title = document.createElement('strong'); title.id = 'kanban-board-empty-title'; title.setAttribute('role', 'heading'); title.setAttribute('aria-level', '2'); empty.setAttribute('aria-labelledby', title.id);
+      const message = document.createElement('p'); message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
       const action = document.createElement('button'); action.type = 'button';
       const actions = document.createElement('div'); actions.className = 'kanban-empty-actions';
       if (!allTasks.length) {
-        title.textContent = 'Start with one clear task';
-        message.textContent = 'Describe the outcome, choose an agent and save a draft. Nothing runs until you queue and approve it.';
-        action.textContent = 'Create quick task'; action.className = 'primary'; action.onclick = createQuickTask;
-        const teamAction = document.createElement('button'); teamAction.type = 'button'; teamAction.textContent = 'Plan a team'; teamAction.onclick = () => $('open-team-planner').click();
-        actions.append(action, teamAction);
+        const hasArchivedTasks = state.tasks.some((task) => task.archived);
+        title.textContent = !state.hasWorkspace ? 'Open a project folder to get started' : hasArchivedTasks ? 'No active tasks on this board' : 'Start with one clear task';
+        message.textContent = !state.hasWorkspace
+          ? 'Add a project folder before creating tasks. Its local board will hold task drafts, queue state and run history.'
+          : hasArchivedTasks
+            ? 'All existing tasks are archived, so they’re hidden from the board, queue, search and saved-view counts. Archiving keeps them out of active work; create a new task draft to continue.'
+            : 'Describe an outcome and optionally assign an agent. Saving creates a draft. To run it, queue and start it or choose Run; confirmation follows the task’s approval setting.';
+        action.textContent = state.hasWorkspace ? 'Create quick task' : 'Open project folders'; action.className = 'primary'; action.onclick = createQuickTask;
+        if (state.hasWorkspace) action.setAttribute('aria-label', 'Create a quick task from the empty Kanban board');
+        actions.append(action);
+        if (state.hasWorkspace) {
+          const teamAction = document.createElement('button'); teamAction.type = 'button'; teamAction.textContent = 'Plan a team'; teamAction.onclick = () => $('open-team-planner').click();
+          actions.append(teamAction);
+        }
       } else {
-        title.textContent = 'No tasks match this view';
-        message.textContent = query ? `No task matches “${$('kanban-search').value.trim()}” and the current filters. Remove one of the active filters below or clear them all.` : 'No task matches the current filters. Remove one of the active filters below or clear them all.';
-        action.textContent = 'Clear search and filters'; action.onclick = () => $('kanban-reset').click();
+        title.textContent = activeSavedView ? `No tasks in “${activeSavedView.name}”` : 'No tasks match this view';
+        message.textContent = activeSavedView
+          ? `Saved view “${activeSavedView.name}” has no matching tasks. Reset the view to see every active task, or clear the search and filters.`
+          : query ? `No task matches “${$('kanban-search').value.trim()}” and the current filters. Remove a filter chip above or clear the search and filters.` : 'No task matches the current filters. Remove a filter chip above or clear the search and filters.';
+        const clearSearchOnly = !!query && !activeSavedView && allTasks.length > 0;
+        action.textContent = clearSearchOnly ? 'Clear search' : activeSavedView ? 'Reset saved view' : resetBoardView.textContent;
+        action.title = clearSearchOnly ? 'Remove the search text and keep the other filters.' : activeSavedView ? 'Exit the saved view and show all active tasks.' : resetBoardView.title;
+        action.setAttribute('aria-label', clearSearchOnly ? 'Clear search and keep other filters' : action.textContent);
+        action.onclick = () => {
+          if (!clearSearchOnly) {
+            resetBoardView.click();
+            statusText(`Kanban view reset. ${allTasks.length} active task${allTasks.length === 1 ? '' : 's'} shown.`);
+            return;
+          }
+          $('kanban-search').value = ''; kanbanSearch = ''; kanbanActiveView = ''; saveKanbanView(); renderKanban(); $('kanban-search').focus({ preventScroll: true });
+          statusText('Search cleared. Other Kanban filters remain active.');
+        };
         actions.append(action);
       }
-      empty.append(title, message, actions); host.append(empty); return;
+      empty.append(title, message, actions); host.append(empty);
+      host.scrollLeft = scrollSnapshot.left; host.scrollTop = scrollSnapshot.top;
+      syncKanbanTopScroll(); restoreBoardFocus(); return;
     }
     for (const lane of lanes) {
       const column = document.createElement('section');
@@ -2009,16 +3379,23 @@
       column.dataset.laneKey = lane.key;
       column.setAttribute('role', 'group');
       column.setAttribute('aria-label', `${lane.title} lane`);
-      const laneGuidance = kanbanGroupBy === 'agent'
-        ? `Tasks assigned to ${lane.title}. Work still follows its saved lifecycle and run-approval requirements.`
-        : ({
+      const laneGuidance = lane.key === 'lost'
+        ? kanbanGroupBy === 'agent'
+          ? filtersActive
+            ? 'Tasks hidden by active filters or a saved view. Reset the view to return them to their assigned agent lanes.'
+            : 'No tasks belong in this lane when the full agent view is shown.'
+          : filtersActive
+            ? 'Tasks outside the active filters or saved view, plus tasks with an unrecognized lifecycle state. Reset the view to reveal filtered tasks; unrecognized statuses remain in Lost tasks.'
+            : 'Tasks with an unrecognized lifecycle state. Open a task to inspect its saved state; clearing filters does not change its status.'
+        : kanbanGroupBy === 'agent'
+          ? `Tasks assigned to ${lane.title}. Work still follows its saved lifecycle and run-approval requirements.`
+          : ({
           backlog: 'Draft tasks that have not been queued.',
-          ready: 'Queued or scheduled tasks. Queue start, readiness checks and normal run approval still apply.',
-          'in-progress': 'Running tasks and paused sessions. A paused task may be waiting for your answer.',
-          review: 'Completed agent results waiting for your review decision.',
-          done: 'Agent run completed. Check the worktree integration state separately.',
-          attention: 'Failed, cancelled or interrupted tasks that need inspection. Questions and handoffs may need attention in other lanes.',
-          lost: 'Tasks hidden by the current filters, plus tasks with an unrecognized lifecycle state. Clear filters to return hidden tasks to their normal lanes.',
+          ready: `Queued or scheduled tasks. Queue start and readiness checks still apply. ${mixedQueueApprovalGuidance()}`,
+          'in-progress': 'Running tasks and paused sessions without an unanswered question or inbox decision. Those tasks appear in Needs attention and keep their lifecycle status on the card.',
+          review: 'Agent runs have finished; tasks remain in Review until you approve the saved result. Approval marks a task completed and may unblock its dependent tasks.',
+          done: 'Completed tasks, including tasks marked done manually. Check the worktree integration state separately.',
+          attention: 'Tasks with an unanswered agent question, pending inbox decision, or failed, cancelled or interrupted work. Result approvals stay in Review, and overdue tasks stay in their lifecycle lane. Cards keep their lifecycle status and return to that lane when the attention reason is resolved.',
         })[lane.key] || 'Tasks grouped by saved task state.';
       column.setAttribute('aria-description', laneGuidance);
       column.title = laneGuidance;
@@ -2028,6 +3405,7 @@
       toggle.dataset.laneKey = lane.key;
       toggle.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${lane.title} lane`);
       toggle.setAttribute('aria-expanded', String(!collapsed));
+      toggle.setAttribute('aria-description', laneGuidance);
       toggle.title = `${collapsed ? 'Expand' : 'Collapse'} ${lane.title}`;
       toggle.onclick = () => {
         kanbanCollapsedLanes = collapsed ? kanbanCollapsedLanes.filter((key) => key !== lane.key) : [...kanbanCollapsedLanes, lane.key];
@@ -2041,22 +3419,152 @@
       const entries = laneTasks.sort((a, b) => (orderRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (orderRank.get(b.id) ?? Number.MAX_SAFE_INTEGER) || ({ urgent: 0, high: 1, normal: 2, low: 3 }[a.priority] ?? 2) - ({ urgent: 0, high: 1, normal: 2, low: 3 }[b.priority] ?? 2) || (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') || b.updatedAt - a.updatedAt);
       const total = lane.key === 'lost' ? allTasks.filter(lane.matches).length : allTasks.filter((task) => lane.matches ? lane.matches(task) : lane.statuses.includes(task.status)).length;
       count.textContent = filtersActive ? `${entries.length}/${total}` : String(total);
-      count.setAttribute('aria-label', filtersActive ? `${entries.length} shown of ${total} total` : `${total} tasks`);
+      const countDescription = filtersActive ? `${entries.length} task${entries.length === 1 ? '' : 's'} shown of ${total} total` : `${total} task${total === 1 ? '' : 's'}`;
+      toggle.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${lane.title} lane · ${countDescription}`);
+      toggle.title = `${collapsed ? 'Expand' : 'Collapse'} ${lane.title} · ${countDescription}`;
+      count.setAttribute('aria-label', `${lane.title} lane: ${countDescription}${collapsed ? ', collapsed' : ''}`);
+      count.title = `${countDescription} in ${lane.title}${collapsed ? ' · lane collapsed' : ''}`;
       heading.append(title);
-      if (kanbanGroupBy === 'agent') {
+      if (kanbanGroupBy === 'agent' && lane.key !== 'lost') {
         const laneTasks = allTasks.filter((task) => lane.matches(task));
         const runningCount = laneTasks.filter((task) => task.status === 'running').length;
-        const queuedCount = laneTasks.filter((task) => ['queued', 'scheduled'].includes(task.status)).length;
+        const queuedCount = laneTasks.filter((task) => task.status === 'queued').length;
+        const scheduledCount = laneTasks.filter((task) => task.status === 'scheduled').length;
         const attentionCount = laneTasks.filter(needsHumanAttention).length;
         const workload = document.createElement('small'); workload.className = 'kanban-agent-workload';
-        workload.textContent = `${runningCount} running · ${queuedCount} queued · ${attentionCount} need attention`;
-        workload.setAttribute('aria-label', `${runningCount} running tasks, ${queuedCount} queued or scheduled tasks, ${attentionCount} tasks need attention`);
+        const attentionText = `${attentionCount} task${attentionCount === 1 ? '' : 's'} need${attentionCount === 1 ? 's' : ''} attention`;
+        const attentionAccessible = `${attentionCount} task${attentionCount === 1 ? '' : 's'} need${attentionCount === 1 ? 's' : ''} attention`;
+        workload.textContent = `All · ${runningCount} running · ${queuedCount} queued · ${scheduledCount} scheduled · ${attentionText}`;
+        workload.title = `${runningCount} running task${runningCount === 1 ? '' : 's'}, ${queuedCount} queued task${queuedCount === 1 ? '' : 's'}, ${scheduledCount} scheduled task${scheduledCount === 1 ? '' : 's'}, ${attentionAccessible} overall.`;
+        workload.setAttribute('aria-label', `Overall workload: ${runningCount} running task${runningCount === 1 ? '' : 's'}, ${queuedCount} queued task${queuedCount === 1 ? '' : 's'}, ${scheduledCount} scheduled task${scheduledCount === 1 ? '' : 's'}, ${attentionAccessible}`);
         heading.append(workload);
       }
-      heading.append(toggle, count); column.append(heading);
-      if (!entries.length) { const empty = document.createElement('p'); empty.className = 'kanban-empty'; empty.textContent = 'No tasks'; column.append(empty); }
-      for (const task of entries) {
+      heading.append(toggle, count);
+      const savedColumnWidth = kanbanColumnWidthsByWorkspace[kanbanColumnWorkspaceRoot()]?.[lane.key];
+      if (!collapsed && savedColumnWidth) column.style.flexBasis = `${savedColumnWidth}px`;
+      const resizer = document.createElement('div'); resizer.className = 'kanban-column-resizer'; resizer.dataset.laneKey = lane.key;
+      resizer.hidden = collapsed;
+      resizer.setAttribute('role', 'separator'); resizer.setAttribute('aria-orientation', 'vertical'); resizer.tabIndex = collapsed ? -1 : 0;
+      resizer.setAttribute('aria-label', `Resize ${lane.title} lane`);
+      resizer.setAttribute('aria-description', 'Drag the divider horizontally to resize. Use Left and Right Arrow keys, Shift for larger steps, Home for minimum width, End for maximum width, or double-click to restore the responsive default.');
+      resizer.setAttribute('aria-valuemin', String(KANBAN_COLUMN_WIDTH_MIN)); resizer.setAttribute('aria-valuemax', String(KANBAN_COLUMN_WIDTH_MAX));
+      resizer.setAttribute('aria-valuenow', String(savedColumnWidth || defaultKanbanColumnWidth()));
+      resizer.setAttribute('aria-valuetext', `${savedColumnWidth || defaultKanbanColumnWidth()} pixels wide`);
+      resizer.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End');
+      resizer.title = 'Drag to resize. Use Left and Right Arrow keys; hold Shift for larger steps. Double-click to reset.';
+      resizer.addEventListener('pointerdown', (event) => {
+        if (event.isPrimary === false || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        event.preventDefault(); event.stopPropagation();
+        resizer.focus({ preventScroll: true });
+        const startingWidth = Math.round(column.getBoundingClientRect().width) || kanbanColumnWidth(lane.key);
+        const startX = event.clientX;
+        let currentWidth = startingWidth;
+        let changed = false;
+        let finished = false;
+        host.classList.add('is-resizing-lane'); resizer.classList.add('is-resizing');
+        try { resizer.setPointerCapture(event.pointerId); } catch {}
+        const move = (moveEvent) => {
+          if (moveEvent.pointerId !== event.pointerId) return;
+          const nextWidth = boundedKanbanColumnWidth(startingWidth + moveEvent.clientX - startX);
+          if (nextWidth === currentWidth) return;
+          currentWidth = nextWidth; changed = true;
+          rememberKanbanColumnWidth(lane.key, nextWidth);
+          column.style.flexBasis = `${nextWidth}px`;
+          resizer.setAttribute('aria-valuenow', String(nextWidth)); resizer.setAttribute('aria-valuetext', `${nextWidth} pixels wide`);
+          syncKanbanTopScroll();
+        };
+        const finish = (finishEvent) => {
+          if (finished || finishEvent.pointerId !== event.pointerId) return;
+          finished = true;
+          resizer.removeEventListener('pointermove', move); resizer.removeEventListener('pointerup', finish);
+          resizer.removeEventListener('pointercancel', finish); resizer.removeEventListener('lostpointercapture', finish);
+          host.classList.remove('is-resizing-lane'); resizer.classList.remove('is-resizing');
+          if (changed) saveKanbanView();
+          syncKanbanTopScroll();
+        };
+        resizer.addEventListener('pointermove', move);
+        resizer.addEventListener('pointerup', finish);
+        resizer.addEventListener('pointercancel', finish);
+        resizer.addEventListener('lostpointercapture', finish);
+      });
+      resizer.addEventListener('keydown', (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const currentWidth = kanbanColumnWidth(lane.key);
+        const step = event.shiftKey ? 48 : 16;
+        let nextWidth;
+        if (event.key === 'ArrowLeft') nextWidth = currentWidth - step;
+        else if (event.key === 'ArrowRight') nextWidth = currentWidth + step;
+        else if (event.key === 'Home') nextWidth = KANBAN_COLUMN_WIDTH_MIN;
+        else if (event.key === 'End') nextWidth = KANBAN_COLUMN_WIDTH_MAX;
+        else return;
+        event.preventDefault(); event.stopPropagation();
+        const boundedWidth = boundedKanbanColumnWidth(nextWidth);
+        rememberKanbanColumnWidth(lane.key, boundedWidth);
+        column.style.flexBasis = `${boundedWidth}px`;
+        resizer.setAttribute('aria-valuenow', String(boundedWidth)); resizer.setAttribute('aria-valuetext', `${boundedWidth} pixels wide`);
+        saveKanbanView(); syncKanbanTopScroll();
+      });
+      resizer.addEventListener('dblclick', (event) => {
+        event.preventDefault(); event.stopPropagation();
+        const root = kanbanColumnWorkspaceRoot();
+        if (kanbanColumnWidthsByWorkspace[root]) delete kanbanColumnWidthsByWorkspace[root][lane.key];
+        column.style.removeProperty('flex-basis');
+        const width = defaultKanbanColumnWidth();
+        resizer.setAttribute('aria-valuenow', String(width)); resizer.setAttribute('aria-valuetext', `${width} pixels wide`);
+        saveKanbanView(); syncKanbanTopScroll();
+      });
+      column.append(heading, resizer);
+      if (!entries.length) {
+        const empty = document.createElement('p'); empty.className = 'kanban-empty';
+        empty.textContent = lane.key === 'lost'
+          ? kanbanGroupBy === 'agent'
+            ? filtersActive ? 'No tasks are outside the current view.' : 'All tasks are shown in their assigned agent lanes.'
+            : filtersActive ? 'No tasks are outside the current view or have an unrecognized status.' : 'Tasks with an unrecognized status will appear here.'
+          : kanbanGroupBy === 'agent'
+          ? filtersActive ? 'No tasks assigned to this agent match the current filters.' : 'No tasks assigned to this agent.'
+          : ({
+            backlog: filtersActive ? 'No drafts match the current filters.' : 'No drafts yet. Create a task to get started.',
+            ready: filtersActive ? 'No queued or scheduled tasks match the current filters.' : 'Queued and scheduled tasks will appear here.',
+            'in-progress': filtersActive ? 'No running or paused tasks match the current filters.' : 'Running and paused tasks will appear here.',
+            review: filtersActive ? 'No tasks awaiting review match the current filters.' : 'Completed tasks awaiting your review will appear here.',
+            done: filtersActive ? 'No completed tasks match the current filters.' : 'Completed tasks will appear here. Agent-run completion and worktree integration are shown separately.',
+            attention: filtersActive ? 'No failed, cancelled or interrupted tasks match the current filters.' : 'Failed, cancelled and interrupted tasks will appear here.',
+          })[lane.key] || 'No tasks in this lane.';
+        column.append(empty);
+        if (lane.key === 'backlog' && kanbanGroupBy !== 'agent' && !filtersActive && state.hasWorkspace) {
+          const create = document.createElement('button'); create.type = 'button'; create.className = 'kanban-lane-create';
+          create.textContent = 'Create task'; create.onclick = createQuickTask;
+          column.append(create);
+        }
+      }
+      for (const [taskIndex, task] of entries.entries()) {
         const card = document.createElement('article'); card.className = 'kanban-task'; card.dataset.taskId = task.id; card.dataset.status = task.status;
+        const statusLabel = taskStatusLabel(task);
+        const priorityLabel = ({ urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' })[task.priority] || 'Normal';
+        const attentionReasons = humanAttentionReasons(task);
+        const pendingMessages = (task.messages || []).filter((message) => ['pending', 'uncertain'].includes(message.status));
+        const pendingHandoffs = pendingMessages.filter((message) => message.kind !== 'status_request');
+        const pendingStatusRequests = pendingMessages.filter((message) => message.kind === 'status_request');
+        const ownerNameLabel = agentOptions.get(taskAgentKey(task)) || taskAgentName(task);
+        const delegatedRoles = taskDelegationRoles(task).map((role) => role.title || role.name).filter(Boolean);
+        const verificationChecks = task.status === 'review' && Array.isArray(task.verificationChecks) ? task.verificationChecks : [];
+        const passedVerificationChecks = verificationChecks.filter((check) => check.status === 'passed').length;
+        const currentVerificationReport = !!task.runAttemptId && task.verificationRunAttemptId === task.runAttemptId;
+        const verificationDescription = verificationChecks.length
+          ? ` Verification: ${verificationChecks.length} check${verificationChecks.length === 1 ? '' : 's'}, ${passedVerificationChecks} passed, ${verificationChecks.length - passedVerificationChecks} not passing; ${currentVerificationReport ? 'latest attempt report' : 'older or unlinked report'}.`
+          : '';
+        const awaitingHumanReview = task.status === 'review';
+        const hasUpcomingReviewGate = task.reviewRequired && !['completed', 'cancelled'].includes(task.status);
+        const worktreeIntegrationLabel = task.worktree
+          ? task.worktree.status === 'ready' ? `Worktree ${task.worktree.branch || '(branch unavailable)'} ready · not integrated`
+            : task.worktree.status === 'merged' ? `Integrated · merged${task.worktree.mergeCommit ? ` · ${task.worktree.mergeCommit.slice(0, 8)}` : ''}`
+              : `Not integrated · worktree closed, branch ${task.worktree.branch || '(unavailable)'} kept`
+          : '';
+        const inboxDescription = pendingMessages.length
+          ? ` Inbox: ${pendingHandoffs.length} handoff${pendingHandoffs.length === 1 ? '' : 's'}, ${pendingStatusRequests.length} status request${pendingStatusRequests.length === 1 ? '' : 's'}.`
+          : '';
+        const reviewStateDescription = awaitingHumanReview ? '. Awaiting human review' : hasUpcomingReviewGate ? '. A human review gate applies before dependent tasks can run' : '';
+        const taskStateDescription = `Task status: ${statusLabel}. Priority: ${priorityLabel}${task.dueDate ? `. ${taskDueDateLabel(task)}` : ''}. Assigned to ${ownerNameLabel}${delegatedRoles.length ? `; delegated roles: ${delegatedRoles.join(', ')}` : ''}${attentionReasons.length ? `. Needs attention: ${attentionReasons.join('; ')}` : ''}${reviewStateDescription}${verificationDescription}${worktreeIntegrationLabel ? `. ${worktreeIntegrationLabel}` : ''}${statusLabel === 'Marked done manually' ? '. The More details disclosure contains the completion note' : ''}.${inboxDescription}`;
         card.draggable = false;
         card.title = '';
         card.addEventListener('dragstart', (event) => {
@@ -2065,51 +3573,123 @@
           event.dataTransfer?.setData('text/plain', task.id);
           if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
           card.classList.add('is-dragging');
+          statusText(`Reordering “${task.title}” within ${lane.title}. Tasks cannot be dragged between lanes.`);
         });
         card.tabIndex = host.querySelector('.kanban-task') ? -1 : 0;
         card.setAttribute('role', 'group');
         card.setAttribute('aria-labelledby', `kanban-task-title-${task.id}`);
-        card.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight Enter');
-        card.setAttribute('aria-description', 'Press Enter to open this task. Use Up and Down Arrow within this lane and Left and Right Arrow to move between lanes.');
+        card.setAttribute('aria-keyshortcuts', `ArrowUp ArrowDown ArrowLeft ArrowRight Enter${state.queueActive ? '' : ' Alt+Shift+ArrowUp Alt+Shift+ArrowDown'}`);
+        card.setAttribute('aria-description', `Visible task ${taskIndex + 1} of ${entries.length} in ${lane.title}. ${taskStateDescription} Press Enter to activate the task’s main action. Use Up and Down Arrow within this lane; at a lane edge they focus the nearest task in the next populated lane. Left and Right Arrow also focus the nearest task in the next populated lane.${state.queueActive ? ' Reordering is unavailable while the queue is active.' : ' Use Alt+Shift+Up or Down Arrow to reorder within this lane.'} When a card disclosure is open, press Escape from a button, link or summary inside it to close it and return focus to the card.`);
         card.addEventListener('focus', () => {
           for (const other of host.querySelectorAll('.kanban-task')) other.tabIndex = other === card ? 0 : -1;
         });
         card.addEventListener('keydown', (event) => {
-          if (event.target !== card) return;
+          if (event.target !== card) {
+            if (event.key === 'Escape' && event.target.closest('button,a,summary')) {
+              const disclosure = event.target.closest('details');
+              if (disclosure?.open) { disclosure.open = false; event.preventDefault(); card.focus(); }
+            }
+            return;
+          }
           if (event.key === 'Enter') {
             event.preventDefault();
-            if (!taskNavigationBusy(task)) post('editTask', { id: task.id });
+            const primaryAction = card.querySelector('[data-kanban-primary-action]');
+            if (primaryAction && !primaryAction.disabled) primaryAction.click();
+            else statusText(primaryAction?.title || (taskNavigationBusy(task) ? activeWorkWaitLabel() : 'No task action is currently available.'), true);
+          } else if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && !state.queueActive && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            moveKanbanTaskWithinLane(task.id, column, lane, event.key === 'ArrowDown' ? 1 : -1);
+            event.preventDefault();
           } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             const cards = [...column.querySelectorAll('.kanban-task')];
             const index = cards.indexOf(card), next = cards[index + (event.key === 'ArrowDown' ? 1 : -1)];
             if (next) { next.focus(); event.preventDefault(); }
+            else {
+              const columns = [...host.querySelectorAll('.kanban-column')];
+              const direction = event.key === 'ArrowDown' ? 1 : -1;
+              const origin = card.getBoundingClientRect().left + card.getBoundingClientRect().width / 2;
+              let laneIndex = columns.indexOf(column) + direction, adjacent = null;
+              while (laneIndex >= 0 && laneIndex < columns.length && !adjacent) {
+                const candidates = [...columns[laneIndex].querySelectorAll('.kanban-task')].filter((candidate) => candidate.getClientRects().length > 0);
+                adjacent = candidates.reduce((best, candidate) => {
+                  const rect = candidate.getBoundingClientRect(), distance = Math.abs(rect.left + rect.width / 2 - origin);
+                  return !best || distance < best.distance ? { card: candidate, distance } : best;
+                }, null)?.card || null;
+                laneIndex += direction;
+              }
+              if (adjacent) {
+                const hostRect = host.getBoundingClientRect(), nextRect = adjacent.getBoundingClientRect(), margin = 6;
+                const horizontalDelta = nextRect.left < hostRect.left + margin ? nextRect.left - hostRect.left - margin : nextRect.right > hostRect.right - margin ? nextRect.right - hostRect.right + margin : 0;
+                if (horizontalDelta) { host.scrollBy({ left: horizontalDelta, behavior: 'auto' }); syncKanbanTopScroll(); }
+                adjacent.focus({ preventScroll: true }); event.preventDefault();
+              }
+            }
           } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
             const columns = [...host.querySelectorAll('.kanban-column')];
             const direction = event.key === 'ArrowRight' ? 1 : -1;
             const origin = card.getBoundingClientRect().top + card.getBoundingClientRect().height / 2;
             let laneIndex = columns.indexOf(column) + direction, next = null;
             while (laneIndex >= 0 && laneIndex < columns.length && !next) {
-              const cards = [...columns[laneIndex].querySelectorAll('.kanban-task')];
+              const cards = [...columns[laneIndex].querySelectorAll('.kanban-task')].filter((candidate) => candidate.getClientRects().length > 0);
               next = cards.reduce((best, candidate) => {
                 const rect = candidate.getBoundingClientRect(), distance = Math.abs(rect.top + rect.height / 2 - origin);
                 return !best || distance < best.distance ? { card: candidate, distance } : best;
               }, null)?.card || null;
               laneIndex += direction;
             }
-            if (next) { next.focus(); event.preventDefault(); }
+            if (next) {
+              const hostRect = host.getBoundingClientRect(), nextRect = next.getBoundingClientRect(), margin = 6;
+              const horizontalDelta = nextRect.left < hostRect.left + margin ? nextRect.left - hostRect.left - margin : nextRect.right > hostRect.right - margin ? nextRect.right - hostRect.right + margin : 0;
+              if (horizontalDelta) host.scrollBy({ left: horizontalDelta, behavior: 'auto' });
+              next.focus({ preventScroll: true }); event.preventDefault();
+            }
           }
         });
         const cardHead = document.createElement('div'); cardHead.className = 'kanban-task-head';
         const compact = kanbanCollapsedTasks.has(task.id); if (compact) card.classList.add('is-compact');
         const name = document.createElement('strong'); name.id = `kanban-task-title-${task.id}`; name.textContent = task.title;
         name.draggable = !state.queueActive;
-        name.title = state.queueActive ? '' : 'Drag the task title to reorder within this lane';
-        name.addEventListener('dragend', () => { draggingKanbanTaskId = ''; card.classList.remove('is-dragging'); for (const laneNode of host.querySelectorAll('.kanban-column')) laneNode.classList.remove('is-drop-target'); });
+        let titleWasDragged = false;
+        name.title = state.queueActive ? 'Click to open task configuration.' : 'Click to open task configuration, or drag the title to reorder within this lane. Keyboard users can focus the card and press Alt+Shift+Up/Down.';
+        name.addEventListener('dragstart', () => { titleWasDragged = true; });
+        name.addEventListener('click', () => {
+          if (titleWasDragged) { titleWasDragged = false; return; }
+          card.focus({ preventScroll: true });
+          if (taskNavigationBusy(task)) { statusText(activeWorkWaitLabel(), true); return; }
+          post('editTask', { id: task.id });
+        });
+        name.addEventListener('dragend', () => {
+          const currentStatus = $('status')?.textContent || '';
+          if (currentStatus.startsWith(`Reordering “${task.title}”`) || currentStatus.startsWith('Drop in ')) statusText(`Reordering “${task.title}” was cancelled; its position is unchanged.`);
+          draggingKanbanTaskId = ''; card.classList.remove('is-dragging');
+          for (const laneNode of host.querySelectorAll('.kanban-column')) laneNode.classList.remove('is-drop-target');
+          setTimeout(() => { titleWasDragged = false; }, 0);
+        });
         const status = document.createElement('span'); status.className = 'badge kanban-task-status'; status.dataset.status = task.status;
-        status.textContent = task.status === 'paused' && task.pendingQuestion ? 'Waiting on you' : ({ draft: 'Draft', queued: 'Queued', scheduled: 'Scheduled', running: 'Running', paused: 'Paused', review: 'Ready for review', completed: 'Run complete', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' })[task.status] || task.status;
-        status.title = task.status === 'completed' ? 'Agent run completed; check the integration note below.' : task.status === 'paused' && task.pendingQuestion ? 'The agent is waiting for your answer.' : `Task state: ${task.status}`;
-        const priority = document.createElement('span'); priority.className = 'priority-badge'; priority.dataset.priority = task.priority || 'normal'; priority.textContent = ({ urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' })[task.priority] || 'Normal';
+        status.textContent = statusLabel;
+        status.title = task.status === 'completed'
+          ? taskStatusLabel(task) === 'Marked done manually'
+            ? task.worktree ? 'Marked done manually; open More details for the completion note and check the worktree integration state below.' : 'Marked done manually; open More details for the completion note.'
+            : task.worktree ? 'Agent run completed; check the worktree integration state below.' : 'Agent run completed.'
+          : task.status === 'paused' && task.pendingQuestion ? 'The agent is waiting for your answer.' : `Task state: ${taskStatusLabel(task)}`;
+        const priority = document.createElement('span'); priority.className = 'priority-badge'; priority.dataset.priority = task.priority || 'normal'; priority.textContent = priorityLabel;
         const statePills = document.createElement('div'); statePills.className = 'kanban-card-pills'; statePills.append(status, priority);
+        if (task.dueDate) {
+          const due = document.createElement('span'); due.className = 'kanban-due-date';
+          const dueLabel = formatDueDate(task.dueDate);
+          const dueState = dueDateState(task.dueDate, task.status);
+          due.dataset.state = dueState; due.textContent = taskDueDateLabel(task);
+          due.title = `Task due date: ${dueLabel}`; due.setAttribute('aria-label', due.textContent);
+          statePills.append(due);
+        }
+        if (task.worktree) {
+          const integrationBadge = document.createElement('span'); integrationBadge.className = 'kanban-compact-integration';
+          integrationBadge.dataset.status = task.worktree.status;
+          integrationBadge.textContent = task.worktree.status === 'ready' ? 'Not integrated'
+            : task.worktree.status === 'merged' ? 'Integrated' : 'Branch kept';
+          integrationBadge.title = worktreeIntegrationLabel;
+          integrationBadge.setAttribute('aria-label', worktreeIntegrationLabel);
+          statePills.append(integrationBadge);
+        }
         const discussionCount = (task.comments || []).length;
         if (discussionCount) {
           const discussionBadge = document.createElement('button'); discussionBadge.type = 'button'; discussionBadge.className = 'kanban-discussion-badge';
@@ -2117,40 +3697,66 @@
           discussionBadge.setAttribute('aria-label', `Open discussion with ${discussionCount} comment${discussionCount === 1 ? '' : 's'} for ${task.title}`);
           discussionBadge.title = `Open the task discussion · ${discussionCount} comment${discussionCount === 1 ? '' : 's'}`;
           discussionBadge.onclick = () => {
-            discussion.open = true; discussion.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            discussion.open = true; discussion.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
             const input = discussion.querySelector('textarea');
-            if (input?.disabled) statusText('Comments are unavailable while task work is active.', true);
+            if (input?.disabled) statusText(discussionUnavailableReason || 'The comment box is unavailable.', true);
             else input?.focus({ preventScroll: true });
           };
           statePills.append(discussionBadge);
         }
-        const pendingMessages = (task.messages || []).filter((message) => ['pending', 'uncertain'].includes(message.status));
-        const pendingHandoffs = pendingMessages.filter((message) => message.kind !== 'status_request');
-        const pendingStatusRequests = pendingMessages.filter((message) => message.kind === 'status_request');
         const prerequisiteTasks = (task.dependsOn || []).map((id) => state.tasks.find((candidate) => candidate.id === id)).filter(Boolean);
         const unresolvedPrerequisites = prerequisiteTasks.filter((prerequisite) => prerequisite.status !== 'completed');
         if (unresolvedPrerequisites.length) {
-          const blockedPrerequisites = unresolvedPrerequisites.filter((prerequisite) => ['failed', 'cancelled', 'interrupted'].includes(prerequisite.status));
+          const blockedPrerequisites = unresolvedPrerequisites.filter((prerequisite) => prerequisite.archived || ['failed', 'cancelled', 'interrupted'].includes(prerequisite.status));
           const dependency = document.createElement('button'); dependency.type = 'button'; dependency.className = 'kanban-dependency-badge';
           dependency.dataset.state = blockedPrerequisites.length ? 'blocked' : 'waiting';
-          dependency.textContent = `${blockedPrerequisites.length ? 'Blocked' : 'Waiting'} · ${unresolvedPrerequisites.length} prerequisite${unresolvedPrerequisites.length === 1 ? '' : 's'}`;
+          dependency.textContent = blockedPrerequisites.length
+            ? `Blocked · ${blockedPrerequisites.length}${blockedPrerequisites.length < unresolvedPrerequisites.length ? ` of ${unresolvedPrerequisites.length}` : ''} prerequisite${blockedPrerequisites.length === 1 ? '' : 's'}`
+            : `Waiting · ${unresolvedPrerequisites.length} prerequisite${unresolvedPrerequisites.length === 1 ? '' : 's'}`;
           const details = unresolvedPrerequisites.map((prerequisite) => {
-            const stateLabel = prerequisite.status === 'review' ? 'awaiting human review'
-              : prerequisite.status === 'paused' && prerequisite.pendingQuestion ? 'waiting for your answer'
-                : prerequisite.status;
-            return `${prerequisite.title} (${stateLabel})`;
+            const stateLabel = taskStatusLabel(prerequisite);
+            return `${prerequisite.title} (${prerequisite.archived ? `archived · ${stateLabel}` : stateLabel})`;
           });
-          dependency.title = `${details.join('; ')} · Show prerequisite task links`;
-          dependency.setAttribute('aria-label', `${blockedPrerequisites.length ? 'Blocked' : 'Waiting'} on ${details.join('; ')}. Show prerequisite task links.`);
+          dependency.title = `${details.join('; ')} · Show prerequisite details`;
+          dependency.setAttribute('aria-label', blockedPrerequisites.length
+            ? `Blocked by ${blockedPrerequisites.length < unresolvedPrerequisites.length ? `${blockedPrerequisites.length} of ${unresolvedPrerequisites.length}` : unresolvedPrerequisites.length} unresolved prerequisite${unresolvedPrerequisites.length === 1 ? '' : 's'}: ${details.join('; ')}. Show prerequisite details.`
+            : `Waiting on ${details.join('; ')}. Show prerequisite details.`);
           dependency.onclick = () => {
-            const disclosure = card.querySelector('.kanban-task-details');
-            if (!disclosure) return;
+            if (kanbanCollapsedTasks.has(task.id)) { kanbanCollapsedTasks.delete(task.id); saveKanbanView(); renderKanban(); }
+            const currentCard = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === task.id);
+            const disclosure = currentCard?.querySelector('.kanban-task-details');
+            if (!disclosure) { statusText('Prerequisite details are unavailable in this task card.', true); return; }
             disclosure.open = true;
-            disclosure.querySelector('.kanban-task-relations button')?.focus();
+            disclosure.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
+            const needsRow = disclosure.querySelector('.kanban-task-relations[data-relation="needs"]');
+            let prerequisiteLink = [...(needsRow?.querySelectorAll('button') || [])].find((item) => item.getClientRects().length > 0);
+            if (!prerequisiteLink) {
+              const additional = needsRow?.querySelector('details');
+              if (additional) {
+                additional.open = true;
+                prerequisiteLink = [...additional.querySelectorAll('button')].find((item) => item.getClientRects().length > 0);
+              }
+            }
+            if (prerequisiteLink) prerequisiteLink.focus({ preventScroll: true });
+            else {
+              disclosure.querySelector('summary')?.focus({ preventScroll: true });
+              statusText(unresolvedPrerequisites.every((prerequisite) => prerequisite.archived)
+                ? 'All unresolved prerequisites are archived and shown without open-task links.'
+                : 'No open prerequisite link is shown here. Open task configuration to inspect the full dependency list.', true);
+            }
           };
           statePills.append(dependency);
         }
-        const attentionReasons = humanAttentionReasons(task);
+        if (task.status === 'queued' && !unresolvedPrerequisites.length) {
+          const blockedReason = taskRunBlockedReason(task);
+          if (blockedReason) {
+            const waiting = document.createElement('span'); waiting.className = 'kanban-queue-wait-badge';
+            waiting.textContent = `Waiting · ${taskRunBlockerLabel(task)}`;
+            waiting.title = blockedReason;
+            waiting.setAttribute('aria-label', `Queue waiting: ${blockedReason}`);
+            statePills.append(waiting);
+          }
+        }
         if (attentionReasons.length) {
           card.dataset.attention = 'true';
           const attention = document.createElement('span'); attention.className = 'kanban-attention-label';
@@ -2158,29 +3764,71 @@
           attention.title = `All attention reasons: ${attentionReasons.join('; ')}`;
           attention.setAttribute('aria-label', `Needs human attention: ${attentionReasons.join('; ')}`);
           card.append(attention);
+          if (attentionReasons.length > 1) {
+            const additional = document.createElement('small'); additional.className = 'kanban-attention-additional';
+            additional.textContent = `Also needs attention: ${attentionReasons.slice(1).join(' · ')}`;
+            card.append(additional);
+          }
         }
         if (pendingHandoffs.length) { const handoffBadge = document.createElement('span'); handoffBadge.className = 'kanban-handoff-badge'; handoffBadge.textContent = `${pendingHandoffs.length} handoff${pendingHandoffs.length === 1 ? '' : 's'}`; statePills.append(handoffBadge); }
         if (pendingStatusRequests.length) { const statusBadge = document.createElement('span'); statusBadge.className = 'kanban-handoff-badge'; statusBadge.textContent = `${pendingStatusRequests.length} status request${pendingStatusRequests.length === 1 ? '' : 's'}`; statePills.append(statusBadge); }
         const cardControls = document.createElement('div'); cardControls.className = 'kanban-task-head-controls';
-        const editConfig = document.createElement('button'); editConfig.type = 'button'; editConfig.className = 'kanban-task-config task-icon-button'; editConfig.textContent = '✎'; editConfig.title = `Edit task configuration for ${task.title}`; editConfig.setAttribute('aria-label', `Edit task configuration for ${task.title}`); editConfig.onclick = () => post('editTask', { id: task.id });
+        if (entries.length > 1) {
+          const reorderControls = document.createElement('span'); reorderControls.className = 'kanban-task-reorder-touch-group';
+          for (const [direction, glyph, label] of [[-1, '↑', 'up'], [1, '↓', 'down']]) {
+            const reorder = document.createElement('button'); reorder.type = 'button'; reorder.className = 'kanban-task-reorder-touch task-icon-button'; reorder.dataset.direction = String(direction); reorder.textContent = glyph;
+            const boundary = direction < 0 ? taskIndex === 0 : taskIndex === entries.length - 1;
+            const unavailable = state.queueActive ? 'Reordering is unavailable while the queue is active.' : boundary ? `This task is already ${direction < 0 ? 'first' : 'last'} in ${lane.title}.` : `Move ${task.title} ${label} in ${lane.title}.`;
+            reorder.disabled = state.queueActive || boundary; reorder.title = unavailable; reorder.setAttribute('aria-description', unavailable); reorder.setAttribute('aria-label', `Move ${task.title} ${label} in ${lane.title}`);
+            reorder.onclick = () => { if (!reorder.disabled) moveKanbanTaskWithinLane(task.id, column, lane, direction, false); };
+            reorderControls.append(reorder);
+          }
+          cardControls.append(reorderControls);
+        }
+        const editConfig = document.createElement('button'); editConfig.type = 'button'; editConfig.className = 'kanban-task-config task-icon-button'; editConfig.textContent = 'Edit'; editConfig.title = taskNavigationBusy(task) ? activeWorkWaitLabel() : `Edit task configuration for ${task.title}`; editConfig.setAttribute('aria-label', `Edit task configuration for ${task.title}`); editConfig.setAttribute('aria-description', editConfig.title); editConfig.onclick = () => { if (taskNavigationBusy(task)) { statusText(activeWorkWaitLabel(), true); return; } post('editTask', { id: task.id }); };
         const hasDependents = state.tasks.some((item) => item.dependsOn?.includes(task.id));
-        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'kanban-task-delete task-icon-button danger'; remove.textContent = '×'; remove.title = hasDependents ? 'Remove this task as a prerequisite from dependent tasks before deleting it.' : `Delete ${task.title}`; remove.setAttribute('aria-label', `Delete ${task.title}`); remove.disabled = task.status === 'running' || state.queueActive || hasDependents; remove.onclick = () => { if (!remove.disabled && confirm(`Delete “${task.title}” from this task board?`)) post('deleteTask', { id: task.id }); };
-        const compactToggle = document.createElement('button'); compactToggle.type = 'button'; compactToggle.className = 'kanban-task-compact-toggle'; compactToggle.textContent = compact ? 'Expand' : 'Compact'; compactToggle.setAttribute('aria-expanded', String(!compact)); compactToggle.setAttribute('aria-label', `${compact ? 'Expand' : 'Collapse'} task ${task.title}`);
-        compactToggle.onclick = () => { if (kanbanCollapsedTasks.has(task.id)) kanbanCollapsedTasks.delete(task.id); else kanbanCollapsedTasks.add(task.id); saveKanbanView(); renderKanban(); };
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'kanban-task-delete task-icon-button danger'; remove.dataset.taskDelete = 'true'; remove.textContent = pendingTaskDeleteId === task.id ? 'Deleting…' : 'Delete';
+        const deleteUnavailableReason = pendingTaskDeleteId
+          ? pendingTaskDeleteId === task.id ? 'Deleting this task from the board.' : 'Wait for the current task deletion to finish.'
+          : task.status === 'running' ? 'Stop the running task before deleting it.'
+            : state.queueActive ? 'Wait for the active task queue to finish before deleting tasks.'
+              : hasDependents ? 'Remove this task as a prerequisite from dependent tasks before deleting it.'
+                : `Delete ${task.title}`;
+        remove.title = deleteUnavailableReason; remove.setAttribute('aria-description', deleteUnavailableReason);
+        remove.setAttribute('aria-label', pendingTaskDeleteId === task.id ? `Deleting ${task.title}` : `Delete ${task.title}`); remove.disabled = task.status === 'running' || state.queueActive || hasDependents || !!pendingTaskDeleteId; if (pendingTaskDeleteId === task.id) remove.setAttribute('aria-busy', 'true'); remove.onclick = () => { if (pendingTaskDeleteId || remove.disabled) return; const lane = remove.closest('.kanban-column'), card = remove.closest('.kanban-task'); requestTaskDelete(task, { id: task.id, restoreFocus: document.activeElement === remove, laneKey: lane?.dataset.laneKey || '', index: [...(lane?.querySelectorAll('.kanban-task') || [])].indexOf(card) }); };
+        const compactToggle = document.createElement('button'); compactToggle.type = 'button'; compactToggle.className = 'kanban-task-compact-toggle';
+        const compactGlyph = document.createElement('span'); compactGlyph.setAttribute('aria-hidden', 'true'); compactGlyph.textContent = compact ? '+' : '−';
+        const compactLabel = document.createElement('span'); compactLabel.className = 'kanban-task-compact-label'; compactLabel.setAttribute('aria-hidden', 'true'); compactLabel.textContent = compact ? 'Show details' : 'Hide details';
+        compactToggle.append(compactGlyph, compactLabel); compactToggle.setAttribute('aria-expanded', String(!compact)); compactToggle.setAttribute('aria-label', `${compact ? 'Show details for' : 'Hide details for'} task ${task.title}`); compactToggle.title = compact ? 'Show the full task details' : 'Keep the title and short outcome visible';
+        compactToggle.onclick = () => {
+          if (kanbanCollapsedTasks.has(task.id)) kanbanCollapsedTasks.delete(task.id); else kanbanCollapsedTasks.add(task.id);
+          saveKanbanView(); renderKanban();
+          document.querySelector(`.kanban-task[data-task-id="${CSS.escape(task.id)}"] .kanban-task-compact-toggle`)?.focus({ preventScroll: true });
+        };
         cardControls.append(editConfig, remove, compactToggle); cardHead.append(name, statePills, cardControls); card.append(cardHead);
-        const compactText = document.createElement('p'); compactText.className = 'kanban-compact-text'; compactText.textContent = `${(task.goal || 'No outcome provided').replace(/\s+/gu, ' ').trim().slice(0, 96)}${(task.goal || '').length > 96 ? '…' : ''}`;
+        const compactText = document.createElement('p'); compactText.className = 'kanban-compact-text';
+        const compactGoal = (task.goal || '').replace(/\s+/gu, ' ').trim() || 'No outcome provided';
+        const compactGoalCharacters = [...compactGoal];
+        compactText.textContent = `${compactGoalCharacters.slice(0, 96).join('')}${compactGoalCharacters.length > 96 ? '…' : ''}`;
+        compactText.title = compactGoal;
+        compactText.setAttribute('aria-label', compactGoal);
+        const compactOwner = document.createElement('small'); compactOwner.className = 'kanban-compact-owner';
+        const delegatedRolePreview = delegatedRoles.slice(0, 2).join(', ');
+        compactOwner.textContent = `Assigned to ${ownerNameLabel}${delegatedRolePreview ? ` · Roles: ${delegatedRolePreview}${delegatedRoles.length > 2 ? ` +${delegatedRoles.length - 2} more` : ''}` : ''}`;
+        compactOwner.title = `Assigned to ${ownerNameLabel}${delegatedRoles.length ? `. Delegated roles: ${delegatedRoles.join(', ')}.` : ''}`;
         const owner = document.createElement('div'); owner.className = 'kanban-task-owner';
         const ownerFilter = document.createElement('button'); ownerFilter.type = 'button'; ownerFilter.className = 'kanban-owner-filter';
-        const ownerLabel = task.executor === 'cli' ? taskAgentName(task) : task.agentId ? `Agent · ${taskAgentName(task)}` : taskAgentName(task);
-        ownerFilter.setAttribute('aria-label', `Show Kanban tasks for ${ownerLabel}`); ownerFilter.title = `Filter board by ${taskAgentName(task)}`;
+        const ownerLabel = task.executor === 'cli' ? ownerNameLabel : task.agentId ? `Agent · ${ownerNameLabel}` : ownerNameLabel;
+        ownerFilter.setAttribute('aria-label', `Show Kanban tasks for ${ownerLabel}`); ownerFilter.title = `Filter board by ${ownerNameLabel}`;
         ownerFilter.append(partyAvatar(taskAgentName(task), taskAgentKey(task)));
         const ownerName = document.createElement('span'); ownerName.textContent = ownerLabel; ownerFilter.append(ownerName);
-        ownerFilter.onclick = () => { kanbanAgentFilter = taskAgentKey(task); kanbanActiveView = ''; saveKanbanView(); renderKanban(); };
+        ownerFilter.onclick = () => {
+          kanbanAgentFilter = taskAgentKey(task); kanbanActiveView = ''; saveKanbanView(); renderKanban();
+          (document.querySelector('.kanban-filter-chip[aria-label^="Clear Agent:"]') || $('kanban-search'))?.focus({ preventScroll: true });
+        };
         owner.append(ownerFilter);
         const delegatedParties = delegatedPartyStack(task);
         if (delegatedParties) owner.append(delegatedParties);
-        const awaitingHumanReview = task.status === 'review';
-        const hasUpcomingReviewGate = task.reviewRequired && !['completed', 'cancelled'].includes(task.status);
         if (awaitingHumanReview || hasUpcomingReviewGate) {
           owner.append(partyAvatar('You', 'human-reviewer', 'human'));
           const reviewer = document.createElement('span'); reviewer.className = 'kanban-reviewer-label';
@@ -2188,7 +3836,7 @@
           owner.append(reviewer);
         }
         owner.setAttribute('aria-label', `Task party: ${ownerLabel}${delegatedParties ? ', delegated agents' : ''}${awaitingHumanReview ? ', awaiting your review' : hasUpcomingReviewGate ? ', human review gate' : ''}`);
-        card.append(owner, compactText);
+        card.append(owner, compactText, compactOwner);
         if (task.labels?.length) {
           const labels = document.createElement('div'); labels.className = 'kanban-labels';
           for (const value of task.labels) { const label = document.createElement('span'); label.className = 'kanban-label'; label.textContent = value; labels.append(label); }
@@ -2205,7 +3853,7 @@
           proposalText.textContent = `Follow-up${sourceTitle} · suggested by ${proposerName}${task.status === 'draft' ? ' · review before queueing' : ''}`;
           proposal.append(proposalText); card.append(proposal);
         }
-        for (const message of pendingMessages.slice(0, 2)) {
+        const renderPendingMessage = (message) => {
           const senderIsLocal = !!state.workspaceIdentityKey && message.senderWorkspaceKey === state.workspaceIdentityKey;
           const senderTask = senderIsLocal ? state.tasks.find((item) => item.id === message.senderTaskId) : null;
           const senderName = senderIsLocal ? (state.agents.find((agent) => agent.id === message.senderAgentId)?.name || messageSenderName(message, senderTask)) : messageSenderName(message, senderTask);
@@ -2219,19 +3867,47 @@
             ? 'Delivery is uncertain. Confirm before retrying; the recipient still needs a later explicit run approval.'
             : `Awaiting your decision. ${message.kind === 'status_request' ? 'Acceptance adds this request to a later run.' : 'Acceptance adds this handoff to a later run.'} It does not start the task.`;
           const excerpt = document.createElement('p'); excerpt.textContent = message.status === 'uncertain' ? `Delivery needs confirmation: ${message.text}` : message.text;
-          handoff.append(identity, decision, excerpt); card.append(handoff);
+          handoff.dataset.messageId = message.id; handoff.tabIndex = -1; handoff.append(identity, decision, excerpt);
+          const inboxActions = document.createElement('div'); inboxActions.className = 'kanban-card-actions kanban-inbox-actions';
+          const addInboxAction = (label, command, title) => {
+            const action = document.createElement('button'); action.type = 'button'; action.textContent = label;
+            action.setAttribute('aria-label', `${label} · ${message.kind === 'status_request' ? 'status request' : 'handoff'} from ${senderName} for ${task.title}`);
+            action.title = taskWorkBusy() ? activeWorkWaitLabel() : title;
+            action.setAttribute('aria-description', action.title); action.disabled = taskWorkBusy();
+            action.onclick = () => post(command, { id: task.id, messageId: message.id });
+            inboxActions.append(action);
+          };
+          if (message.status === 'uncertain') addInboxAction(message.kind === 'status_request' ? 'Confirm request retry' : 'Confirm handoff retry', 'retryTaskMessage', 'The message may already have reached its recipient. Confirming retries it for a later explicit run; it does not start that run.');
+          else addInboxAction('Accept for next run', 'acceptTaskMessage', `Accept this ${message.kind === 'status_request' ? 'status request' : 'handoff'} for a later explicit run. It does not start the task.`);
+          addInboxAction('Dismiss', 'dismissTaskMessage', 'Dismiss this inbox message without changing task status.');
+          handoff.append(inboxActions); return handoff;
+        };
+        if (pendingMessages.length) card.append(renderPendingMessage(pendingMessages[0]));
+        if (pendingMessages.length > 1) {
+          const moreInbox = document.createElement('details'); moreInbox.className = 'kanban-task-details kanban-more-inbox';
+          const summary = document.createElement('summary'); summary.textContent = `More inbox messages · ${pendingMessages.length - 1}`;
+          summary.setAttribute('aria-label', `Show ${pendingMessages.length - 1} more inbox message${pendingMessages.length === 2 ? '' : 's'} for ${task.title}`);
+          moreInbox.append(summary, renderPendingMessage(pendingMessages[1]));
+          if (pendingMessages.length > 2) { const omitted = document.createElement('small'); omitted.className = 'kanban-task-note'; omitted.textContent = `${pendingMessages.length - 2} additional message${pendingMessages.length === 3 ? '' : 's'} not shown. Open the task for the full inbox.`; moreInbox.append(omitted); }
+          card.append(moreInbox);
         }
-        if (pendingStatusRequests.length > 2) { const more = document.createElement('small'); more.className = 'kanban-task-note'; more.textContent = `${pendingStatusRequests.length - 2} more status requests in the task inbox.`; card.append(more); }
-        if (pendingHandoffs.length > 2) { const more = document.createElement('small'); more.className = 'kanban-task-note'; more.textContent = `${pendingHandoffs.length - 2} more handoff messages in the task inbox.`; card.append(more); }
         const goal = document.createElement('p'); goal.className = 'kanban-task-goal'; goal.textContent = task.goal || 'No task goal written yet.'; goal.id = `kanban-goal-${task.id}`; card.append(goal);
         if ((task.goal || '').length > 220) {
+          const goalExpanded = kanbanDetailStates.get(kanbanDetailKey(task.id, 'goal')) === true;
+          if (goalExpanded) goal.classList.add('is-expanded');
           goal.classList.add('is-collapsible');
           const expandGoal = document.createElement('button'); expandGoal.type = 'button'; expandGoal.className = 'kanban-goal-toggle';
-          expandGoal.textContent = 'Show full outcome'; expandGoal.setAttribute('aria-expanded', 'false'); expandGoal.setAttribute('aria-controls', goal.id);
+          expandGoal.textContent = goalExpanded ? 'Show less' : 'Show full outcome'; expandGoal.setAttribute('aria-expanded', String(goalExpanded)); expandGoal.setAttribute('aria-controls', goal.id);
+          expandGoal.setAttribute('aria-label', `${goalExpanded ? 'Show less of the outcome for' : 'Show full outcome for'} ${task.title}`);
           expandGoal.onclick = () => {
             const expanded = goal.classList.toggle('is-expanded');
             expandGoal.textContent = expanded ? 'Show less' : 'Show full outcome';
+            expandGoal.setAttribute('aria-label', `${expanded ? 'Show less of the outcome for' : 'Show full outcome for'} ${task.title}`);
             expandGoal.setAttribute('aria-expanded', String(expanded));
+            const key = kanbanDetailKey(task.id, 'goal');
+            kanbanDetailStates.delete(key); kanbanDetailStates.set(key, expanded);
+            while (kanbanDetailStates.size > 1000) kanbanDetailStates.delete(kanbanDetailStates.keys().next().value);
+            saveKanbanView();
           };
           card.append(expandGoal);
         }
@@ -2240,7 +3916,7 @@
           question.textContent = `Agent needs your answer: ${task.pendingQuestion}`; card.append(question);
         } else if (task.status === 'review') {
           const review = document.createElement('details'); review.className = 'kanban-result-review';
-          const summary = document.createElement('summary'); summary.textContent = 'Review saved result'; review.append(summary);
+          const summary = document.createElement('summary'); summary.textContent = 'Review saved result'; summary.setAttribute('aria-label', `Show saved result for ${task.title}`); review.append(summary);
           const result = document.createElement('p'); result.className = 'kanban-task-note kanban-result-summary';
           result.textContent = task.resultSummary || 'No result summary was provided. Inspect the saved run and receipts before approving.';
           review.append(result); card.append(review);
@@ -2248,48 +3924,78 @@
         const moreDetails = document.createElement('details'); moreDetails.className = 'kanban-task-details';
         const detailsSummary = document.createElement('summary'); detailsSummary.textContent = 'More details'; moreDetails.append(detailsSummary);
         if (task.status === 'review' && Array.isArray(task.verificationChecks) && task.verificationChecks.length) {
-          const checks = task.verificationChecks;
-          const passed = checks.filter((check) => check.status === 'passed').length;
+          const checks = verificationChecks;
+          const passed = passedVerificationChecks;
+          const checkCount = `${checks.length} check${checks.length === 1 ? '' : 's'}`;
           const nonPassing = ['failed', 'stale', 'missing', 'unavailable']
             .map((status) => ({ status, count: checks.filter((check) => check.status === status).length }))
             .filter((item) => item.count > 0);
-          const currentReport = !!task.runAttemptId && task.verificationRunAttemptId === task.runAttemptId;
+          const currentReport = currentVerificationReport;
           const evidence = document.createElement('small'); evidence.className = 'kanban-task-note kanban-verification';
-          const checkSummary = passed === checks.length ? `all ${checks.length} checks reported passed`
-            : `${passed}/${checks.length} passed · ${checks.length - passed} not passing${nonPassing.length ? ` (${nonPassing.map((item) => `${item.count} ${item.status}`).join(', ')})` : ''}`;
+          const checkSummary = passed === checks.length ? `${checks.length === 1 ? '1 check' : `All ${checks.length} checks`} reported passed`
+            : `${passed} of ${checkCount} reported passed · ${checks.length - passed} check${checks.length - passed === 1 ? '' : 's'} not passing${nonPassing.length ? ` (${nonPassing.map((item) => `${item.count} ${item.status} check${item.count === 1 ? '' : 's'}`).join(', ')})` : ''}`;
           evidence.textContent = `${currentReport ? 'Latest attempt' : 'Older or unlinked report'} · ${checkSummary}. Inspect receipts before approving.`;
           card.append(evidence);
         }
         const meta = document.createElement('small');
         const attempts = task.attemptHistory || [];
         const latestAttempt = attempts.at(-1);
-        meta.textContent = `${task.executor === 'cli' ? 'External CLI' : 'Built-in agent'}${attempts.length ? ` · ${attempts.length} attempt${attempts.length === 1 ? '' : 's'}${latestAttempt ? ` · latest ${latestAttempt.status}` : ''}` : ''}`;
+        const latestAttemptStatusLabel = latestAttempt ? taskStatusLabel({ status: latestAttempt.status }) : '';
+        meta.textContent = `${task.executor === 'cli' ? 'External CLI' : 'Built-in agent'}${attempts.length ? ` · ${attempts.length} attempt${attempts.length === 1 ? '' : 's'}${latestAttemptStatusLabel ? ` · latest ${latestAttemptStatusLabel}` : ''}` : ''}`;
         moreDetails.append(meta);
         if (latestAttempt?.summary) {
           const attemptSummary = document.createElement('small'); attemptSummary.className = 'kanban-task-note kanban-attempt-summary';
-          attemptSummary.textContent = `Latest attempt (${latestAttempt.status}): ${latestAttempt.summary}`;
+          attemptSummary.textContent = `Latest attempt (${latestAttemptStatusLabel || latestAttempt.status}): ${latestAttempt.summary}`;
           if (['failed', 'interrupted', 'cancelled'].includes(task.status) && latestAttempt.summary !== task.lastMessage) card.append(attemptSummary);
           else moreDetails.append(attemptSummary);
         }
-        const relatedBefore = (task.dependsOn || []).map((id) => state.tasks.find((item) => item.id === id && !item.archived)).filter(Boolean);
+        const manuallyCompleted = task.status === 'completed' && taskStatusLabel(task) === 'Marked done manually';
+        if (manuallyCompleted) {
+          const manualCompletion = document.createElement('small'); manualCompletion.className = 'kanban-task-note kanban-manual-completion';
+          manualCompletion.textContent = task.resultSummary || 'No completion note was saved.'; moreDetails.append(manualCompletion);
+        }
+        const relatedBefore = (task.dependsOn || []).map((id) => state.tasks.find((item) => item.id === id)).filter(Boolean);
         const relatedAfter = allTasks.filter((item) => item.id !== task.id && (item.dependsOn || []).includes(task.id));
         const renderRelation = (label, related) => {
           if (!related.length) return;
-          const row = document.createElement('div'); row.className = 'kanban-task-relations';
+          const row = document.createElement('div'); row.className = 'kanban-task-relations'; row.dataset.relation = label.toLowerCase();
+          const relationKind = label === 'Needs' ? 'prerequisite' : 'dependent task';
+          row.setAttribute('role', 'group');
+          row.setAttribute('aria-label', label === 'Needs' ? `Prerequisites needed by ${task.title}` : `Tasks unlocked by ${task.title}`);
           const heading = document.createElement('span'); heading.textContent = label; row.append(heading);
-          for (const relatedTask of related.slice(0, 3)) {
+          const appendRelationTask = (container, relatedTask) => {
+            if (relatedTask.archived) {
+              const unavailable = document.createElement('small'); unavailable.className = 'kanban-task-relation-unavailable';
+              unavailable.textContent = `${relatedTask.title} · archived · ${taskStatusLabel(relatedTask)}`; unavailable.title = `Archived ${label.toLowerCase()} task · ${relatedTask.title} · ${taskStatusLabel(relatedTask)}`;
+              container.append(unavailable); return;
+            }
             const link = document.createElement('button'); link.type = 'button'; link.className = 'kanban-task-relation-link';
-            link.textContent = relatedTask.title; link.title = `${relatedTask.title} · ${relatedTask.status}`;
-            link.setAttribute('aria-label', `Open related task ${relatedTask.title} · ${relatedTask.status}`);
-            link.onclick = () => post('editTask', { id: relatedTask.id, focusTaskCard: true }); row.append(link);
+            const relatedTaskStatus = taskStatusLabel(relatedTask);
+            link.textContent = relatedTask.title; link.title = `${relatedTask.title} · ${relatedTaskStatus}`;
+            link.setAttribute('aria-label', label === 'Needs'
+              ? `Open prerequisite task ${relatedTask.title} · ${relatedTaskStatus} · needed by ${task.title}`
+              : `Open dependent task ${relatedTask.title} · ${relatedTaskStatus} · unlocked by ${task.title}`);
+            link.onclick = () => { if (taskNavigationBusy(relatedTask)) { statusText(activeWorkWaitLabel(), true); return; } post('editTask', { id: relatedTask.id, focusTaskCard: true }); }; container.append(link);
+          };
+          for (const relatedTask of related.slice(0, 3)) appendRelationTask(row, relatedTask);
+          if (related.length > 3) {
+            const additional = document.createElement('details'); additional.className = 'kanban-task-relation-more';
+            const additionalCount = related.length - 3;
+            const summary = document.createElement('summary'); summary.textContent = `Show ${additionalCount} more ${relationKind}${additionalCount === 1 ? '' : 's'}`;
+            summary.setAttribute('aria-label', `Show ${additionalCount} more ${relationKind}${additionalCount === 1 ? '' : 's'} for ${task.title}`);
+            additional.append(summary);
+            for (const relatedTask of related.slice(3)) appendRelationTask(additional, relatedTask);
+            row.append(additional);
           }
-          if (related.length > 3) { const more = document.createElement('small'); more.textContent = `+${related.length - 3} more`; row.append(more); }
           moreDetails.append(row);
         };
         renderRelation('Needs', relatedBefore); renderRelation('Unlocks', relatedAfter);
         const comments = task.comments || [];
+        const discussionBusy = taskWorkBusy();
         const discussion = document.createElement('details'); discussion.className = 'kanban-task-discussion';
-        const discussionSummary = document.createElement('summary'); discussionSummary.textContent = `Discussion · ${comments.length} comment${comments.length === 1 ? '' : 's'}`; discussion.append(discussionSummary);
+        const discussionSummary = document.createElement('summary'); discussionSummary.textContent = comments.length ? `Discussion · ${comments.length} comment${comments.length === 1 ? '' : 's'}` : 'Start a discussion';
+        discussionSummary.setAttribute('aria-label', comments.length ? `Open discussion for ${task.title}, ${comments.length} comment${comments.length === 1 ? '' : 's'}` : `Start a discussion for ${task.title}`);
+        discussion.append(discussionSummary);
         const renderCommentItem = (comment) => {
           const item = document.createElement('article'); item.className = 'kanban-comment';
           const head = document.createElement('div'); head.className = 'kanban-comment-author';
@@ -2304,7 +4010,7 @@
         if (olderComments.length) {
           const olderHistory = document.createElement('details'); olderHistory.className = 'kanban-older-comments';
           const olderSummary = document.createElement('summary'); olderSummary.textContent = `Show ${olderComments.length} older comment${olderComments.length === 1 ? '' : 's'}`;
-          olderSummary.setAttribute('aria-label', `Show ${olderComments.length} earlier comments for ${task.title}`);
+          olderSummary.setAttribute('aria-label', `Show ${olderComments.length} earlier comment${olderComments.length === 1 ? '' : 's'} for ${task.title}`);
           olderHistory.append(olderSummary);
           for (const comment of olderComments) olderHistory.append(renderCommentItem(comment));
           discussion.append(olderHistory);
@@ -2313,22 +4019,44 @@
         for (const comment of comments.slice(-5)) commentList.append(renderCommentItem(comment));
         if (!comments.length) { const empty = document.createElement('small'); empty.className = 'kanban-task-note'; empty.textContent = 'No comments yet. Add a note for the team.'; commentList.append(empty); }
         discussion.append(commentList);
+        if (discussionBusy) {
+          const busyNote = document.createElement('small'); busyNote.className = 'kanban-task-note kanban-discussion-busy';
+          busyNote.textContent = 'Comments are unavailable while task work is active.'; discussion.append(busyNote);
+        }
         const composer = document.createElement('form'); composer.className = 'kanban-comment-composer'; composer.dataset.taskId = task.id;
-        const discussionBusy = taskWorkBusy(), discussionFull = comments.length >= (state.maxTaskComments || 20);
+        const discussionFull = comments.length >= (state.maxTaskComments || 20);
         const byteLimit = state.maxTaskCommentBytes || 2000;
         const commentSubmitModifier = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || '') ? 'Meta' : 'Control';
         const commentSubmitHint = commentSubmitModifier === 'Meta' ? '⌘+Enter' : 'Ctrl+Enter';
-        const input = document.createElement('textarea'); input.maxLength = 2000; input.rows = 2; input.placeholder = 'Add a comment for this task…'; input.setAttribute('aria-label', `Add a comment to ${task.title}`); input.disabled = discussionBusy || discussionFull;
+        const commentPending = pendingTaskComment?.id === task.id;
+        const commentBusy = !!pendingTaskComment;
+        const discussionUnavailableReason = commentPending
+          ? 'This task comment is being saved.'
+          : discussionBusy
+          ? 'Comments are unavailable while task work is active.'
+          : discussionFull
+            ? `This discussion reached its ${state.maxTaskComments || 20}-comment limit. Earlier comments are retained; none are automatically removed.`
+            : commentBusy
+              ? 'Another task comment is being saved. You can add this comment when it finishes.'
+              : '';
+        if (!comments.length && discussionUnavailableReason) {
+          discussionSummary.textContent = 'Discussion · commenting unavailable';
+          discussionSummary.setAttribute('aria-label', `Open discussion for ${task.title}. ${discussionUnavailableReason}`);
+        }
+        const input = document.createElement('textarea'); input.maxLength = 2000; input.rows = 2; input.value = commentPending ? pendingTaskComment.text : ''; input.placeholder = 'Add a comment for this task…'; input.setAttribute('aria-label', `Add a comment to ${task.title}`); input.disabled = discussionBusy || discussionFull || commentBusy;
         input.setAttribute('aria-keyshortcuts', `${commentSubmitModifier}+Enter`);
         input.title = `Press ${commentSubmitHint} to post. Enter inserts a new line.`;
-        const counter = document.createElement('small'); counter.className = 'kanban-comment-counter'; counter.setAttribute('aria-live', 'polite');
-        const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'Post comment';
+        const counter = document.createElement('small'); counter.id = `kanban-comment-counter-${task.id}`; counter.className = 'kanban-comment-counter'; counter.setAttribute('aria-live', 'off');
+        input.setAttribute('aria-describedby', counter.id);
+        const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = commentPending ? 'Saving…' : discussionBusy ? 'Wait…' : discussionFull ? 'Limit reached' : commentBusy ? 'Wait…' : 'Post comment'; if (commentPending) submit.setAttribute('aria-busy', 'true');
         const updateCommentSize = () => {
           const bytes = new TextEncoder().encode(input.value.trim()).length;
           const tooLong = bytes > byteLimit;
-          counter.textContent = `${bytes} / ${byteLimit} bytes · ${commentSubmitHint} to post${tooLong ? ' · shorten this comment to post' : ''}`;
+          counter.textContent = `${bytes} / ${byteLimit} bytes · ${discussionUnavailableReason || `${commentSubmitHint} to post${tooLong ? ' · shorten this comment to post' : ''}`}`;
           counter.dataset.state = tooLong ? 'error' : 'normal';
-          submit.disabled = discussionBusy || discussionFull || tooLong || !input.value.trim();
+          if (tooLong) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-description', `This comment is ${bytes - byteLimit} UTF-8 bytes over the ${byteLimit}-byte limit. Shorten it before posting.`); }
+          else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-description'); }
+          submit.disabled = discussionBusy || discussionFull || commentBusy || tooLong || !input.value.trim();
         };
         updateCommentSize(); input.addEventListener('input', updateCommentSize);
         input.addEventListener('keydown', (event) => {
@@ -2337,13 +4065,26 @@
           if (submit.disabled) { if (!discussionBusy && !discussionFull) statusText(`Shorten this comment to ${byteLimit} UTF-8 bytes or less before posting.`, true); return; }
           composer.requestSubmit();
         });
-        if (discussionBusy) { input.title = submit.title = 'Wait until active task work finishes before adding a comment.'; }
+        if (discussionUnavailableReason) {
+          input.title = submit.title = discussionUnavailableReason;
+          input.setAttribute('aria-description', discussionUnavailableReason);
+          submit.setAttribute('aria-description', discussionUnavailableReason);
+        }
         if (discussionFull) { const limit = document.createElement('small'); limit.className = 'kanban-task-note'; limit.textContent = `This discussion reached its ${state.maxTaskComments || 20}-comment limit. Earlier comments are retained above; none are automatically removed.`; discussion.append(limit); }
         composer.append(input, counter, submit);
         composer.addEventListener('submit', (event) => {
           event.preventDefault(); event.stopPropagation();
+          if (pendingTaskComment) return;
           if (!input.value.trim() || new TextEncoder().encode(input.value.trim()).length > byteLimit || submit.disabled) return;
-          submit.disabled = true; submit.textContent = 'Saving…';
+          pendingTaskComment = { id: task.id, text: input.value };
+          submit.disabled = true; submit.textContent = 'Saving…'; submit.setAttribute('aria-busy', 'true');
+          input.disabled = true;
+          const savingReason = 'This task comment is being saved.';
+          const bytes = new TextEncoder().encode(input.value.trim()).length;
+          counter.textContent = `${bytes} / ${byteLimit} bytes · ${savingReason}`;
+          input.title = submit.title = savingReason;
+          input.setAttribute('aria-description', savingReason);
+          submit.setAttribute('aria-description', savingReason);
           post('postTaskComment', { id: task.id, text: input.value });
         });
         composer.addEventListener('click', (event) => event.stopPropagation());
@@ -2352,19 +4093,13 @@
         if (relatedBefore.length) detailHints.push(`${relatedBefore.length} prerequisite${relatedBefore.length === 1 ? '' : 's'}`);
         if (relatedAfter.length) detailHints.push(`${relatedAfter.length} dependent${relatedAfter.length === 1 ? '' : 's'}`);
         if (attempts.length) detailHints.push(`${attempts.length} attempt${attempts.length === 1 ? '' : 's'}`);
-        if (task.verificationChecks?.length) detailHints.push(`${task.verificationChecks.length} checks`);
+        if (manuallyCompleted) detailHints.push('manual completion note');
         detailsSummary.textContent = detailHints.length ? `More details · ${detailHints.join(' · ')}` : 'More details';
-        if (task.dueDate) {
-          const due = document.createElement('small'); due.className = 'kanban-due-date';
-          const dueLabel = formatDueDate(task.dueDate);
-          const dueState = dueDateState(task.dueDate, task.status);
-          due.dataset.state = dueState; due.textContent = `${dueState === 'overdue' ? 'Overdue' : dueState === 'today' ? 'Due today' : 'Due'}${dueState === 'today' ? '' : ' ' + dueLabel}`; card.append(due);
-        }
+        detailsSummary.setAttribute('aria-label', `Show more details for ${task.title}${detailHints.length ? `, including ${detailHints.join(', ')}` : ''}`);
         if (task.worktree) {
           const integration = document.createElement('small'); integration.className = 'kanban-task-note kanban-integration-label';
-          integration.textContent = task.worktree.status === 'ready' ? `Worktree ${task.worktree.branch || '(branch unavailable)'} ready · not integrated`
-            : task.worktree.status === 'merged' ? `Integrated · merged${task.worktree.mergeCommit ? ` · ${task.worktree.mergeCommit.slice(0, 8)}` : ''}`
-              : `Not integrated · worktree closed, branch ${task.worktree.branch || '(unavailable)'} kept`;
+          integration.dataset.status = task.worktree.status;
+          integration.textContent = worktreeIntegrationLabel;
           card.append(integration);
         }
         if (task.lastMessage && ['failed', 'cancelled', 'interrupted', 'paused', 'review'].includes(task.status)) {
@@ -2372,18 +4107,87 @@
         }
         card.append(moreDetails);
         const actions = document.createElement('div'); actions.className = 'kanban-card-actions';
+        const isLostTask = lane.key === 'lost' && lostTasks.includes(task);
+        const isOutsideCurrentFilters = isLostTask && !tasks.includes(task);
+        const primaryAttentionReason = humanAttentionReason(task);
+        const compactPrimaryCommand = isOutsideCurrentFilters || primaryAttentionReason ? '' : task.status === 'draft' ? 'queueTask'
+          : task.status === 'queued' ? 'runTask'
+            : task.status === 'scheduled' ? 'unscheduleTask'
+            : task.status === 'paused' && task.pendingQuestion ? 'answerTask'
+              : ['paused', 'failed', 'interrupted'].includes(task.status) && task.executor === 'builtin' && task.sessionId ? 'runTask'
+                : ['failed', 'interrupted', 'cancelled'].includes(task.status) ? 'queueTask'
+                  : task.status === 'review' ? 'approveTaskResult'
+                    : task.status === 'completed' && task.worktree?.status === 'ready' ? 'mergeWorktree'
+                      : task.status === 'running' && task.executor === 'builtin' && task.runOwnerActorId === state.runOwnerId ? 'pauseTask' : '';
         const open = document.createElement('button'); open.type = 'button'; open.textContent = 'Open task';
-        open.textContent = pendingStatusRequests.length ? 'Review status request' : pendingHandoffs.length ? 'Review handoff' : task.status === 'review' ? 'Review result' : 'Open task';
+        open.textContent = primaryAttentionReason ? fleetPrimaryAction(task) : task.status === 'review' ? 'Review result' : 'Open task';
         open.setAttribute('aria-label', `${open.textContent} for ${task.title}`);
-        open.disabled = taskNavigationBusy(task);
+        if (!isOutsideCurrentFilters && (primaryAttentionReason || !compactPrimaryCommand)) {
+          open.dataset.compactPrimary = 'true';
+          open.dataset.kanbanPrimaryAction = 'true';
+        }
+        const answerUnavailable = primaryAttentionReason === 'Answer agent question' && taskWorkBusy();
+        open.disabled = taskNavigationBusy(task) || answerUnavailable;
         if (open.disabled) { open.title = activeWorkWaitLabel(); open.setAttribute('aria-description', open.title); }
-        open.onclick = () => post('editTask', { id: task.id });
+        const primaryInboxMessage = primaryAttentionReason === 'Confirm uncertain delivery'
+          ? pendingMessages.find((message) => message.status === 'uncertain')
+          : primaryAttentionReason === 'Review status request'
+            ? pendingMessages.find((message) => message.kind === 'status_request')
+            : primaryAttentionReason.startsWith('Review handoff')
+              ? pendingMessages.find((message) => message.kind !== 'status_request') : null;
+        const inboxAttention = primaryAttentionReason === 'Confirm uncertain delivery'
+          || primaryAttentionReason === 'Review status request'
+          || primaryAttentionReason.startsWith('Review handoff');
+        open.onclick = () => {
+          if (inboxAttention && !primaryInboxMessage) {
+            statusText('This task needs an inbox decision, but its message details are unavailable. Refresh to reload the task.', true); return;
+          }
+          if (primaryAttentionReason === 'Answer agent question') { post('answerTask', { id: task.id }); return; }
+          if (['Inspect failed run', 'Inspect interrupted run', 'Review cancelled task'].includes(primaryAttentionReason)) {
+            if (kanbanCollapsedTasks.has(task.id)) { kanbanCollapsedTasks.delete(task.id); saveKanbanView(); renderKanban(); }
+            const currentCard = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === task.id);
+            const details = currentCard?.querySelector('.kanban-task-details');
+            if (details) {
+              details.open = true; details.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
+              details.querySelector('summary')?.focus({ preventScroll: true }); return;
+            }
+          }
+          if (primaryAttentionReason === 'Overdue') { if (taskNavigationBusy(task)) { statusText(activeWorkWaitLabel(), true); return; } post('editTask', { id: task.id, focusDueDate: true }); return; }
+          if (inboxAttention && kanbanCollapsedTasks.has(task.id)) { kanbanCollapsedTasks.delete(task.id); saveKanbanView(); renderKanban(); }
+          if (primaryAttentionReason === 'Review result') {
+            if (kanbanCollapsedTasks.has(task.id)) { kanbanCollapsedTasks.delete(task.id); saveKanbanView(); renderKanban(); }
+            const currentCard = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === task.id);
+            const review = currentCard?.querySelector('.kanban-result-review');
+            if (review) {
+              review.open = true; review.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
+              review.querySelector('summary')?.focus({ preventScroll: true }); return;
+            }
+          }
+          if (!primaryInboxMessage) { post('editTask', { id: task.id }); return; }
+          if (kanbanCollapsedTasks.has(task.id)) { kanbanCollapsedTasks.delete(task.id); saveKanbanView(); renderKanban(); }
+          const currentCard = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === task.id);
+          const message = [...(currentCard?.querySelectorAll('.kanban-pending-handoff') || [])].find((item) => item.dataset.messageId === primaryInboxMessage.id);
+          if (!message) { currentCard?.focus({ preventScroll: true }); return; }
+          message.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
+          const decision = [...message.querySelectorAll('.kanban-inbox-actions button')].find((item) => !item.disabled);
+          (decision || message).focus({ preventScroll: true });
+        };
         actions.append(open);
-        if (lane.key === 'lost' && lostTasks.includes(task)) {
-          const reactivate = document.createElement('button'); reactivate.type = 'button'; reactivate.className = 'primary'; reactivate.textContent = 'Reactivate';
-          reactivate.setAttribute('aria-label', `Reactivate ${task.title}`);
-          reactivate.title = 'Clear the active Kanban filters and return this task to its normal lifecycle lane. Its saved task status will not change.';
-          reactivate.onclick = () => { clearKanbanNarrowing(); saveKanbanView(); renderKanban(); focusCreatedTask(task.id); };
+        if (isOutsideCurrentFilters) {
+          const reactivate = document.createElement('button'); reactivate.type = 'button'; reactivate.className = 'primary'; reactivate.textContent = 'Show task';
+          reactivate.dataset.compactPrimary = 'true';
+          reactivate.dataset.kanbanPrimaryAction = 'true';
+          reactivate.setAttribute('aria-label', `Show ${task.title} on the board`);
+          const unknownStatus = kanbanGroupBy === 'status' && !['draft', 'queued', 'scheduled', 'running', 'paused', 'review', 'completed', 'failed', 'cancelled', 'interrupted'].includes(task.status);
+          reactivate.title = unknownStatus
+            ? 'Reset the active filters or saved view to reveal this task. Its unrecognized saved status will keep it in Lost tasks.'
+            : 'Reset the active filters or saved view to show this task in its normal lane. Its saved task status will not change.';
+          reactivate.onclick = () => {
+            clearKanbanNarrowing(); saveKanbanView(); renderKanban(); focusCreatedTask(task.id);
+            statusText(unknownStatus
+              ? `Kanban view reset. “${task.title}” remains in Lost tasks because its saved status “${taskStatusLabel(task)}” is unrecognized.`
+              : `Kanban view reset. “${task.title}” is shown in its normal lane.`);
+          };
           actions.append(reactivate);
         }
         if (task.worktree?.status === 'ready') {
@@ -2391,36 +4195,67 @@
           reviewDiff.setAttribute('aria-label', `Review worktree diff for ${task.title}`);
           reviewDiff.title = 'Inspect the task changes before deciding whether to merge the branch.';
           reviewDiff.setAttribute('aria-description', reviewDiff.title);
-          reviewDiff.disabled = taskWorkBusy();
-          if (reviewDiff.disabled) { reviewDiff.title = activeWorkWaitLabel(); reviewDiff.setAttribute('aria-description', reviewDiff.title); }
-          reviewDiff.onclick = () => post('showTaskDiff', { id: task.id });
+          reviewDiff.disabled = taskWorktreeActionBusy(task);
+          if (reviewDiff.disabled) { reviewDiff.title = activeWorkActionWaitLabel('Inspect the task changes before deciding whether to merge the branch.'); reviewDiff.setAttribute('aria-description', reviewDiff.title); }
+          reviewDiff.onclick = () => {
+            if (taskWorktreeActionBusy(task)) { statusText(activeWorkWaitLabel(), true); return; }
+            post('showTaskDiff', { id: task.id });
+          };
           actions.append(reviewDiff);
         }
         const addAction = (label, command, { disabled = taskWorkBusy(), title = '' } = {}) => {
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+          if (command === compactPrimaryCommand) {
+            button.dataset.compactPrimary = 'true';
+            button.dataset.kanbanPrimaryAction = 'true';
+          }
           button.setAttribute('aria-label', `${label} · ${task.title}`); button.disabled = disabled;
-          if (disabled) { button.title = title ? `${activeWorkWaitLabel()} ${title}` : activeWorkWaitLabel(); button.setAttribute('aria-description', button.title); }
+          if (command === 'approveTaskResult' || command === 'requestTaskChanges') { button.dataset.taskReviewAction = command; button.dataset.taskId = task.id; if (taskControlsBusy()) { button.disabled = true; button.title = activeWorkActionWaitLabel(title || (command === 'approveTaskResult' ? 'Approve the saved result.' : 'Request changes to the saved result.')); button.setAttribute('aria-description', button.title); } if (pendingTaskReviewAction) { button.disabled = true; if (pendingTaskReviewAction.id === task.id && pendingTaskReviewAction.command === command) { button.textContent = command === 'approveTaskResult' ? 'Approving…' : 'Requesting changes…'; button.title = 'This review action is in progress.'; button.setAttribute('aria-busy', 'true'); button.setAttribute('aria-description', button.title); } else { button.title = 'Wait for the current review action to finish.'; button.setAttribute('aria-description', button.title); } } }
+          if (command === 'runTask') { button.dataset.taskRun = 'true'; button.dataset.taskId = task.id; if (pendingTaskRunId) { button.disabled = true; if (pendingTaskRunId === task.id) { button.textContent = 'Preparing…'; button.title = 'This task is being prepared for launch.'; button.setAttribute('aria-busy', 'true'); button.setAttribute('aria-description', button.title); } else { button.title = 'Wait for the current task launch to finish.'; button.setAttribute('aria-description', button.title); } } }
+          if (command === 'queueTask') { button.dataset.taskQueue = 'true'; button.dataset.taskId = task.id; if (pendingTaskQueueId) { button.disabled = true; if (pendingTaskQueueId === task.id) { button.textContent = 'Queueing…'; button.title = 'This task is being added to the queue.'; button.setAttribute('aria-busy', 'true'); button.setAttribute('aria-description', button.title); } else { button.title = 'Wait for the current task to be queued.'; button.setAttribute('aria-description', button.title); } } }
+          if (command === 'mergeWorktree' || command === 'closeWorktree') { button.dataset.taskWorktreeAction = command; button.dataset.taskId = task.id; if (taskWorktreeActionBusy(task)) { button.disabled = true; button.title = activeWorkActionWaitLabel(title || 'Complete the worktree operation.'); button.setAttribute('aria-description', button.title); } if (pendingTaskWorktreeAction) { button.disabled = true; if (pendingTaskWorktreeAction.id === task.id && pendingTaskWorktreeAction.command === command) { button.textContent = command === 'mergeWorktree' ? 'Merging…' : 'Closing…'; button.title = 'This worktree operation is in progress.'; button.setAttribute('aria-busy', 'true'); button.setAttribute('aria-description', button.title); } else { button.title = 'Wait for the current worktree operation to finish.'; button.setAttribute('aria-description', button.title); } } }
+          if (command === 'pauseTask' || command === 'stopTask') { button.dataset.taskControl = command; button.dataset.taskId = task.id; const pending = pendingTaskControl?.id === task.id && pendingTaskControl.command === command; button.disabled = button.disabled || !!pendingTaskControl; if (pendingTaskControl) { button.title = `Wait for the current ${pendingTaskControl.command === 'pauseTask' ? 'pause' : 'stop'} request to finish.`; button.setAttribute('aria-description', button.title); } if (pending) { button.textContent = command === 'pauseTask' ? 'Pausing…' : 'Stopping…'; button.setAttribute('aria-busy', 'true'); } }
+          if (button.disabled) {
+            if (taskWorkBusy()) button.title = title ? activeWorkActionWaitLabel(title) : activeWorkWaitLabel();
+            else if (!button.title) button.title = 'Another task action is already in progress.';
+            button.setAttribute('aria-description', button.title);
+          }
           else if (title) { button.title = title; button.setAttribute('aria-description', title); }
           button.onclick = () => {
+            if (command === 'approveTaskResult' || command === 'requestTaskChanges') { if (pendingTaskReviewAction) return; if (taskControlsBusy()) { statusText(activeWorkWaitLabel(), true); return; } pendingTaskReviewAction = { id: task.id, command }; button.disabled = true; button.textContent = command === 'approveTaskResult' ? 'Approving…' : 'Requesting changes…'; button.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-review-action]')) control.disabled = true; }
+            if (command === 'runTask') { if (pendingTaskRunId) return; pendingTaskRunId = task.id; button.disabled = true; button.textContent = 'Preparing…'; button.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-run]')) control.disabled = true; }
+            if (command === 'queueTask') { if (pendingTaskQueueId) return; pendingTaskQueueId = task.id; button.disabled = true; button.textContent = 'Queueing…'; button.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-queue]')) control.disabled = true; statusText(`Adding “${task.title}” to the queue…`); }
+          if (command === 'mergeWorktree' || command === 'closeWorktree') { if (taskWorktreeActionBusy(task)) { statusText(activeWorkWaitLabel(), true); return; } pendingTaskWorktreeAction = { id: task.id, command, restoreFocus: document.activeElement === button }; button.disabled = true; button.textContent = command === 'mergeWorktree' ? 'Merging…' : 'Closing…'; button.setAttribute('aria-busy', 'true'); button.title = 'This worktree operation is in progress.'; button.setAttribute('aria-description', button.title); for (const control of document.querySelectorAll('[data-task-worktree-action]')) { control.disabled = true; if (control !== button) { control.title = `Wait for the current ${command === 'mergeWorktree' ? 'branch merge' : 'worktree close'} to finish.`; control.setAttribute('aria-description', control.title); } } }
+            if (command === 'pauseTask' || command === 'stopTask') { if (pendingTaskControl) return; pendingTaskControl = { id: task.id, command }; button.disabled = true; button.textContent = command === 'pauseTask' ? 'Pausing…' : 'Stopping…'; button.setAttribute('aria-busy', 'true'); for (const control of document.querySelectorAll('[data-task-control]')) control.disabled = true; }
             if (command === 'suggestTaskResolution') {
-              button.disabled = true; button.textContent = 'Asking AI…';
+              button.dataset.idleAriaLabel = button.getAttribute('aria-label') || '';
+              button.dataset.idleAriaDescription = button.getAttribute('aria-description') || '';
+              button.disabled = true; button.textContent = 'Asking AI…'; button.setAttribute('aria-busy', 'true');
+              button.setAttribute('aria-label', `Asking the model for a resolution · ${task.title}`);
+              button.setAttribute('aria-description', 'Drafting a recovery follow-up for review. The task resumes only after you accept it.');
               statusText(`Asking the configured model for a recovery suggestion for “${task.title}”…`);
             }
             post(command, { id: task.id });
-          }; actions.append(button);
+          }; actions.append(button); return button;
         };
+        if (['paused', 'failed', 'interrupted'].includes(task.status) && task.executor === 'builtin' && task.sessionId) {
+          addAction('Resolution dialog', 'resolutionDialog', { title: 'Discuss the issue with this task’s configured model. No task action occurs until you explicitly resume it.' });
+        }
+        if (task.status === 'running' && task.executor === 'builtin' && task.runOwnerActorId === state.runOwnerId) {
+          addAction('Pause task', 'pauseTask', { disabled: false, title: 'Finish the current agent action, then pause this task. Resume it later from the saved session.' });
+        }
         const collaborate = document.createElement('details'); collaborate.className = 'kanban-card-collaborate';
-        const collaborateSummary = document.createElement('summary'); collaborateSummary.textContent = 'Collaborate'; collaborate.append(collaborateSummary);
+        const collaborateSummary = document.createElement('summary'); collaborateSummary.textContent = 'Collaborate'; collaborateSummary.setAttribute('aria-label', `Show collaboration actions for ${task.title}`); collaborate.append(collaborateSummary);
         const collaborateActions = document.createElement('div'); collaborateActions.className = 'kanban-card-actions';
-        const addComment = document.createElement('button'); addComment.type = 'button'; addComment.textContent = 'Add comment';
-        addComment.setAttribute('aria-label', `Add a discussion comment to ${task.title}`);
-        addComment.title = 'Open the shared task discussion and focus its comment box.';
+        const addComment = document.createElement('button'); addComment.type = 'button'; addComment.textContent = discussionUnavailableReason ? 'Open discussion' : 'Add comment';
+        addComment.setAttribute('aria-label', discussionUnavailableReason ? `Open the discussion for ${task.title}` : `Add a discussion comment to ${task.title}`);
+        addComment.title = discussionUnavailableReason || 'Open the shared task discussion and focus its comment box.';
         addComment.setAttribute('aria-description', addComment.title);
         addComment.onclick = () => {
           discussion.open = true;
-          discussion.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          discussion.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
           const input = discussion.querySelector('textarea');
-          if (input?.disabled) statusText('Comments are unavailable while task work is active.', true);
+          if (input?.disabled) statusText(discussionUnavailableReason || 'The comment box is unavailable.', true);
           else input?.focus({ preventScroll: true });
         };
         collaborateActions.append(addComment);
@@ -2429,24 +4264,57 @@
           ['Request update', 'status_request', 'Ask another eligible task for a status update. The recipient must accept it before a later explicit run.'],
         ]) {
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+          button.dataset.taskMessageAction = messageKind; button.dataset.taskId = task.id;
           button.setAttribute('aria-label', `${label} from ${task.title}`); button.title = title; button.setAttribute('aria-description', title);
-          button.disabled = taskWorkBusy();
-          if (button.disabled) { button.title = activeWorkWaitLabel(); button.setAttribute('aria-description', button.title); }
-          button.onclick = () => post('sendHumanTaskMessage', { id: task.id, messageKind }); collaborateActions.append(button);
+          button.disabled = taskWorkBusy() || !!pendingTaskMessageAction;
+          if (pendingTaskMessageAction) {
+            if (pendingTaskMessageAction.id === task.id && pendingTaskMessageAction.kind === messageKind) {
+              button.textContent = messageKind === 'status_request' ? 'Preparing request…' : 'Preparing handoff…'; button.setAttribute('aria-busy', 'true');
+            } else { button.title = 'Finish the current task message first.'; button.setAttribute('aria-description', button.title); }
+          } else if (button.disabled) { button.title = activeWorkWaitLabel(); button.setAttribute('aria-description', button.title); }
+          button.onclick = () => {
+            if (pendingTaskMessageAction) return;
+            pendingTaskMessageAction = { id: task.id, kind: messageKind };
+            button.disabled = true; button.textContent = messageKind === 'status_request' ? 'Preparing request…' : 'Preparing handoff…'; button.setAttribute('aria-busy', 'true');
+            for (const control of document.querySelectorAll('[data-task-message-action]')) control.disabled = true;
+            post('sendHumanTaskMessage', { id: task.id, messageKind });
+          }; collaborateActions.append(button);
         }
         collaborate.append(collaborateActions); actions.append(collaborate);
         if (task.status === 'completed' && task.worktree?.status === 'ready') {
-          addAction('Merge branch', 'mergeWorktree', { title: 'Merge the completed task branch after the host confirms both workspaces are clean and the base branch has not changed.' });
+          addAction('Merge branch', 'mergeWorktree', { disabled: taskWorktreeActionBusy(task), title: 'Merge the completed task branch after the host confirms both workspaces are clean and the base branch has not changed.' });
         }
-        if (task.status === 'draft') addAction('Queue', 'queueTask', { title: 'Add to the queue. The task runs only after you start the queue and approve its run.' });
-        else if (task.status === 'queued') addAction('Run', 'runTask', { title: 'Start this task after the normal run approval.' });
-        else if (task.status === 'paused' && task.pendingQuestion) addAction('Answer', 'answerTask', { title: 'Answer the agent question and resume after the normal run approval.' });
-        else if (['paused', 'failed'].includes(task.status) && task.executor === 'builtin' && task.sessionId) { addAction('Resume', 'runTask', { title: 'Continue the saved session after the normal run approval.' }); addAction('Ask AI to suggest a resolution', 'suggestTaskResolution', { title: 'Draft a recovery follow-up for review; the task resumes only after you accept it and approve the run.' }); addAction('Just define done', 'completeTaskManually', { title: 'Enter a completion note and mark this task done manually. Dependent tasks may become eligible.' }); }
-        else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) { addAction('Resume', 'runTask', { title: 'Resume the saved session after the normal run approval.' }); addAction('Ask AI to suggest a resolution', 'suggestTaskResolution', { title: 'Draft a recovery follow-up for review; the task resumes only after you accept it and approve the run.' }); addAction('Just define done', 'completeTaskManually', { title: 'Enter a completion note and mark this task done manually. Dependent tasks may become eligible.' }); }
-        else if (task.status === 'interrupted' || task.status === 'failed') addAction('Queue fresh retry', 'queueTask', { title: 'Review the task and add a fresh run to the queue. It will start only when you run the queue and approve the task.' });
+        if (task.status === 'draft') addAction('Queue', 'queueTask', { title: `Add to the queue. It starts only after you run the queue. ${taskQueueApprovalGuidance(task)}` });
+        else if (task.status === 'queued') {
+          const blockedReason = taskRunBlockedReason(task);
+          const run = addAction('Run', 'runTask', {
+            disabled: taskWorkBusy() || !!blockedReason,
+            title: blockedReason || taskRunLaunchDescription(task),
+          });
+          if (blockedReason && !taskWorkBusy()) {
+            run.title = blockedReason;
+            run.setAttribute('aria-description', blockedReason);
+          }
+        }
+        else if (task.status === 'scheduled') addAction('Unschedule', 'unscheduleTask', { title: `Return this task to the queue. It will not start until you run the queue. ${taskQueueApprovalGuidance(task)}` });
+        else if (task.status === 'paused' && task.pendingQuestion) {
+          if (primaryAttentionReason !== 'Answer agent question') addAction('Answer', 'answerTask', { title: `Answer the agent question and resume. ${taskQueueApprovalGuidance(task)}` });
+        }
+        else if (['paused', 'failed'].includes(task.status) && task.executor === 'builtin' && task.sessionId) { addAction('Resume', 'runTask', { title: `Continue the saved session. ${taskQueueApprovalGuidance(task)}` }); addAction('Ask AI to suggest a resolution', 'suggestTaskResolution', { title: `Draft a recovery follow-up for review; the task resumes only after you accept it. ${taskQueueApprovalGuidance(task)}` }); addAction('Mark done manually', 'completeTaskManually', { title: 'Enter a completion note and mark this task done. Dependent tasks may become eligible.' }); }
+        else if (task.status === 'interrupted' && task.executor === 'builtin' && task.sessionId) { addAction('Resume', 'runTask', { title: `Resume the saved session. ${taskQueueApprovalGuidance(task)}` }); addAction('Ask AI to suggest a resolution', 'suggestTaskResolution', { title: `Draft a recovery follow-up for review; the task resumes only after you accept it. ${taskQueueApprovalGuidance(task)}` }); addAction('Mark done manually', 'completeTaskManually', { title: 'Enter a completion note and mark this task done. Dependent tasks may become eligible.' }); }
+        else if (['interrupted', 'failed', 'cancelled'].includes(task.status)) addAction('Queue fresh retry', 'queueTask', { title: `Review the task and add a fresh run to the queue. It starts only when you run the queue. ${taskQueueApprovalGuidance(task)}` });
         else if (task.status === 'review') {
           addAction('Approve result', 'approveTaskResult', { title: resultApprovalDescription(task) });
-          if (task.executor === 'builtin' && task.sessionId) addAction('Request changes', 'requestTaskChanges', { title: 'Enter review feedback and record a changes-requested decision. The saved session continues only after the normal run approval.' });
+          if (task.executor === 'builtin' && task.sessionId) addAction('Request changes', 'requestTaskChanges', { title: `Enter review feedback and record a changes-requested decision. The saved session continues after that decision. ${taskQueueApprovalGuidance(task)}` });
+        }
+        for (const details of card.querySelectorAll('details')) {
+          const key = kanbanDetailKey(task.id, details.className);
+          if (kanbanDetailStates.has(key)) details.open = kanbanDetailStates.get(key);
+          details.addEventListener('toggle', () => {
+            kanbanDetailStates.delete(key); kanbanDetailStates.set(key, details.open);
+            while (kanbanDetailStates.size > 1000) kanbanDetailStates.delete(kanbanDetailStates.keys().next().value);
+            saveKanbanView();
+          });
         }
         card.append(actions); column.append(card);
       }
@@ -2454,11 +4322,15 @@
         const draggedId = draggingKanbanTaskId || event.dataTransfer?.getData('text/plain');
         const source = draggedId && host.querySelector(`.kanban-task[data-task-id="${CSS.escape(draggedId)}"]`)?.closest('.kanban-column');
         if (!draggedId || source !== column || state.queueActive) { column.classList.remove('is-drop-target'); return; }
-        event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'; column.classList.add('is-drop-target');
+        event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        if (!column.classList.contains('is-drop-target')) statusText(`Drop in ${lane.title} to reorder within this lane.`);
+        column.classList.add('is-drop-target');
       });
       column.addEventListener('dragleave', (event) => { if (!column.contains(event.relatedTarget)) column.classList.remove('is-drop-target'); });
       column.addEventListener('drop', (event) => {
         const draggedId = draggingKanbanTaskId || event.dataTransfer?.getData('text/plain');
+        const sourceCard = draggedId && host.querySelector(`.kanban-task[data-task-id="${CSS.escape(draggedId)}"]`);
+        const originalIndex = sourceCard ? [...sourceCard.parentElement.querySelectorAll('.kanban-task')].indexOf(sourceCard) : -1;
         const dragged = draggedId && [...column.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === draggedId);
         const source = draggedId && host.querySelector(`.kanban-task[data-task-id="${CSS.escape(draggedId)}"]`)?.closest('.kanban-column');
         if (!draggedId || !dragged || source !== column || state.queueActive) return;
@@ -2469,21 +4341,95 @@
           if (event.clientY < rect.top + rect.height / 2) column.insertBefore(dragged, target);
           else column.insertBefore(dragged, target.nextSibling);
         } else column.append(dragged);
-        const root = state.workspaceRoot || '';
-        kanbanTaskOrderByWorkspace[root] ||= {};
-        kanbanTaskOrderByWorkspace[root][lane.key] = [...column.querySelectorAll('.kanban-task')].map((item) => item.dataset.taskId);
-        for (const oldRoot of Object.keys(kanbanTaskOrderByWorkspace).slice(0, Math.max(0, Object.keys(kanbanTaskOrderByWorkspace).length - 20))) delete kanbanTaskOrderByWorkspace[oldRoot];
-        saveKanbanView(); renderKanban();
+        const orderedCards = [...column.querySelectorAll('.kanban-task')];
+        const movedIndex = orderedCards.indexOf(dragged);
+        const movedTitle = dragged.querySelector('.kanban-task-head strong')?.textContent || 'Task';
+        const movement = originalIndex >= 0 && movedIndex !== originalIndex ? (movedIndex > originalIndex ? 'down' : 'up') : '';
+        saveKanbanLaneOrder(column, lane.key); renderKanban();
+        document.querySelector(`.kanban-task[data-task-id="${CSS.escape(draggedId)}"]`)?.focus({ preventScroll: true });
+        statusText(`Moved “${movedTitle}”${movement ? ` ${movement}` : ''} to position ${movedIndex + 1} of ${orderedCards.length} in ${lane.title}.`);
       });
       host.append(column);
     }
+    host.scrollLeft = scrollSnapshot.left; host.scrollTop = scrollSnapshot.top;
+    const compactVisible = $('kanban-compact-visible');
+    if (compactVisible) {
+      const visibleCards = [...host.querySelectorAll('.kanban-task')];
+      const allCompact = visibleCards.length > 0 && visibleCards.every((card) => card.classList.contains('is-compact'));
+      compactVisible.hidden = visibleCards.length === 0;
+      compactVisible.disabled = visibleCards.length === 0;
+      compactVisible.textContent = allCompact ? 'Expand visible cards' : 'Compact visible cards';
+      compactVisible.title = allCompact ? 'Show the full details for tasks in the current Kanban view.' : 'Show only the title and short outcome for every task in the current Kanban view.';
+      compactVisible.setAttribute('aria-label', compactVisible.textContent);
+      const compactCount = visibleCards.filter((card) => card.classList.contains('is-compact')).length;
+      compactVisible.setAttribute('aria-pressed', allCompact ? 'true' : compactCount ? 'mixed' : 'false');
+      const expandedCount = visibleCards.length - compactCount;
+      compactVisible.setAttribute('aria-description', allCompact
+        ? `All ${visibleCards.length} visible task cards are compact. Activating expands all visible cards.`
+        : `${compactCount} of ${visibleCards.length} visible task cards are compact; ${expandedCount} are expanded. Activating compacts all visible cards.`);
+    }
+    syncKanbanTopScroll();
+    restoreBoardFocus();
   }
   function renderTaskGraph(tasks) {
-    const host = $('task-graph'); host.replaceChildren();
+    const host = $('task-graph');
+    const focused = host.contains(document.activeElement) ? document.activeElement : null;
+    const focusedNode = focused?.closest?.('.task-node');
+    const focusSnapshot = focused ? {
+      taskId: focusedNode?.dataset.taskId || '',
+      isNode: focused === focusedNode,
+      className: focused.getAttribute?.('class') || '',
+      tagName: focused.tagName,
+      ariaLabel: focused.getAttribute?.('aria-label') || '',
+      text: (focused.textContent || '').trim(),
+    } : null;
+    const restoreGraphFocus = (svg = null) => {
+      if (!focusSnapshot) return;
+      if (!tasks.length) { $('flow-view-button').focus({ preventScroll: true }); return; }
+      if (focusSnapshot.taskId) {
+        const node = [...(svg?.querySelectorAll('.task-node') || [])].find((item) => item.dataset.taskId === focusSnapshot.taskId);
+        if (!node) { host.focus({ preventScroll: true }); return; }
+        if (focusSnapshot.isNode) { node.focus({ preventScroll: true }); return; }
+        const target = [...node.querySelectorAll('*')].find((item) => item.tagName === focusSnapshot.tagName
+          && item.getAttribute('class') === focusSnapshot.className
+          && (focusSnapshot.ariaLabel ? item.getAttribute('aria-label') === focusSnapshot.ariaLabel : (item.textContent || '').trim() === focusSnapshot.text));
+        (target || node).focus({ preventScroll: true }); return;
+      }
+      if (focusSnapshot.ariaLabel) {
+        const edge = [...(svg?.querySelectorAll('[role="button"]') || [])].find((item) => item.getAttribute('aria-label') === focusSnapshot.ariaLabel);
+        if (edge) { edge.focus({ preventScroll: true }); return; }
+      }
+      host.focus({ preventScroll: true });
+    };
+    host.replaceChildren();
     state.graphResizeObserver?.disconnect(); state.graphResizeObserver = null;
     state.graphNodes = new Map();
-    if (!tasks.length) { host.hidden = true; state.graphPositions = {}; updateGraphControls(); return; }
-    host.hidden = false;
+    const toolbar = document.querySelector('.graph-toolbar');
+    if (toolbar) toolbar.hidden = tasks.length === 0;
+    const graphHelp = document.querySelector('.graph-help');
+    if (graphHelp) graphHelp.hidden = tasks.length === 0;
+    if (!tasks.length) {
+      host.hidden = false; host.setAttribute('role', 'region'); host.setAttribute('aria-label', 'Task dependency flow');
+      const empty = document.createElement('section'); empty.className = 'flow-empty-state'; empty.setAttribute('aria-labelledby', 'flow-empty-title');
+      const title = document.createElement('h3'); title.id = 'flow-empty-title';
+      const message = document.createElement('p'); message.setAttribute('role', 'status'); message.setAttribute('aria-live', 'polite');
+      if (!state.hasWorkspace) {
+        title.textContent = 'Open a project folder to build a flow';
+        message.textContent = 'Add a project folder before creating tasks and connecting their prerequisites.';
+      } else if (state.tasks.some((task) => task.archived)) {
+        title.textContent = 'No active tasks in this flow';
+        message.textContent = 'All existing tasks are archived. Create a new draft to start a flow.';
+      } else {
+        title.textContent = 'Start with a task draft';
+        message.textContent = 'Create task drafts, then connect prerequisites to show the order they can run.';
+      }
+      const create = document.createElement('button'); create.type = 'button'; create.className = 'primary'; create.textContent = state.hasWorkspace ? 'Create quick task' : 'Open project folders'; create.onclick = () => $('guided-setup').click();
+      if (state.hasWorkspace) create.setAttribute('aria-label', 'Create a quick task from the empty dependency flow');
+      empty.append(title, message, create); host.append(empty);
+      state.graphPositions = {}; updateGraphControls(); restoreGraphFocus(); return;
+    }
+    host.hidden = false; host.tabIndex = 0;
+    host.setAttribute('role', 'region'); host.setAttribute('aria-label', 'Task dependency flow');
     let connectingFrom = '', drag = null, dragFrame = 0, marquee = null, suppressClick = '';
     const byId = new Map(tasks.map((task) => [task.id, task])), layers = new Map(), positions = new Map();
     const layer = (task, seen = new Set()) => { if (layers.has(task.id)) return layers.get(task.id); if (seen.has(task.id)) return 0; seen.add(task.id); const value = task.dependsOn?.length ? 1 + Math.max(...task.dependsOn.map((id) => layer(byId.get(id) || { id, dependsOn: [] }, seen))) : 0; layers.set(task.id, value); return value; };
@@ -2558,7 +4504,7 @@
       nodeGroups.set(task.id, group);
       const rect = document.createElementNS(svgNS, 'rect'); rect.setAttribute('width', '190'); rect.setAttribute('height', '96'); rect.setAttribute('rx', '8');
       const title = document.createElementNS(svgNS, 'text'); title.setAttribute('x', '12'); title.setAttribute('y', '25'); title.textContent = task.title.slice(0, 24);
-      const meta = document.createElementNS(svgNS, 'text'); meta.setAttribute('x', '12'); meta.setAttribute('y', '46'); meta.textContent = `${task.status} · ${task.priority || 'normal'} priority · ${task.mode || 'build'} · ${task.agentId || task.providerId}${task.modelId ? ' · ' + task.modelId : ''}`;
+      const meta = document.createElementNS(svgNS, 'text'); meta.setAttribute('x', '12'); meta.setAttribute('y', '46'); meta.textContent = `${taskStatusLabel(task)} · ${task.priority || 'normal'} priority · ${task.mode || 'build'} · ${task.agentId || task.providerId}${task.modelId ? ' · ' + task.modelId : ''}`;
       const providerId = task.providerId || 'default';
       const providerLabel = state.providers.find((provider) => provider.id === providerId)?.label || providerId;
       const config = document.createElementNS(svgNS, 'text'); config.setAttribute('x', '12'); config.setAttribute('y', '62'); config.setAttribute('class', 'task-node-config'); config.textContent = `${providerLabel} · ${(task.skillNames || []).length + (task.sharedSkillRefs || []).length} skills · ${task.toolNames == null ? 'all tools' : task.toolNames.length + ' tools'}`;
@@ -2568,12 +4514,12 @@
       runtime.textContent = `${task.executor === 'cli' ? 'CLI' : 'Built-in'} · ${permissions.join(' · ')}${task.multiAgent ? ` · multi-agent${roleSummary}` : ''}${task.verificationCommands?.length ? ` · ${task.verificationCommands.length} checks` : ''}${task.reviewRequired ? ' · review gate' : ''}${task.autoRestartOnHostRestart ? ' · restart once after host stop' : ''}`;
       const details = document.createElementNS(svgNS, 'title');
       details.textContent = `${task.title}
-${task.status} · ${task.mode || 'build'} · agent ${task.agentId || 'workspace default'}
+${taskStatusLabel(task)} · ${task.mode || 'build'} · agent ${task.agentId || 'workspace default'}
 Model ${providerLabel} (${providerId})${task.modelId ? ' · ' + task.modelId : ''} · workspace skills ${(task.skillNames || []).join(', ') || 'none'} · pinned codeiX skills ${(task.sharedSkillRefs || []).map(skill => skill.name).join(', ') || 'none'} · tools ${task.toolNames == null ? 'all host-available' : task.toolNames.join(', ') || 'none'}
 ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permissions.join(' · ')}${task.multiAgent ? ` · multi-agent enabled${roleSummary}` : ''}${task.executor === 'builtin' ? ` · rate-limit resume ${task.resumeOnRateLimit === false ? 'off' : 'on'}` : ''}${task.verificationCommands?.length ? ` · ${task.verificationCommands.length} verification checks` : ''}${task.reviewRequired ? ' · human review required before dependents run' : ''}${task.autoRestartOnHostRestart ? ' · detached CLI may restart once after both old processes exit and its worktree is clean' : ''}`;
       group.setAttribute('aria-label', details.textContent.replace(/\n/g, '. ') + '. Activate to edit task.');
       const edit = document.createElementNS(svgNS, 'text'); edit.setAttribute('x', '178'); edit.setAttribute('y', '94'); edit.setAttribute('class', 'task-node-edit'); edit.setAttribute('role', 'button'); edit.setAttribute('tabindex', '0'); edit.setAttribute('text-anchor', 'end'); edit.textContent = 'Edit'; edit.setAttribute('aria-label', `Edit ${task.title}`);
-      edit.onclick = (event) => { event.stopPropagation(); const current = state.tasks.find((item) => item.id === task.id) || task; clearGraphDraft(); clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedTaskIds = [task.id]; state.selectedId = task.id; setForm(current); renderSkills(current.skillNames); showTaskConfiguration(); };
+      edit.onclick = (event) => { event.stopPropagation(); requestEditorDiscard(() => { const current = state.tasks.find((item) => item.id === task.id) || task; clearGraphDraft(); resetFollowupPreviewForTask(task.id); state.selectedTaskIds = [task.id]; state.selectedId = task.id; setForm(current); renderSkills(current.skillNames); showTaskConfiguration(); }, { clearGraph: true }); };
       edit.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); edit.onclick(event); } };
       group.append(details, rect, title, meta, config, runtime, edit);
       state.graphNodes.set(task.id, { group, title, meta, details, config, runtime });
@@ -2601,7 +4547,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         if (ended.moved) { const updates = ended.ids.map((id) => { const position = positions.get(id); const item = byId.get(id); item.position = position; return { id, position }; }); suppressClick = task.id; post('saveTaskPositions', { positions: updates }); statusText(updates.length === 1 ? `Moved “${task.title}” on the flow canvas.` : `Moved ${updates.length} selected tasks.`); }
       };
       group.onpointercancel = (event) => { if (!drag || drag.id !== task.id || drag.pointerId !== event.pointerId) return; if (dragFrame) cancelAnimationFrame(dragFrame); dragFrame = 0; const changedIds = [...drag.origins.keys()]; for (const [id, point] of drag.origins) { positions.set(id, point); nodeGroups.get(id)?.setAttribute('transform', `translate(${point.x},${point.y})`); } drag = null; syncEdges(changedIds); };
-      group.onclick = (event) => { if (event.target === input || event.target === output) return; if (suppressClick === task.id) { suppressClick = ''; return; } if (event.shiftKey || event.ctrlKey || event.metaKey) { clearGraphDraft(); clearEditorDraft(); const selected = new Set(state.selectedTaskIds || []); if (selected.has(task.id)) selected.delete(task.id); else selected.add(task.id); state.selectedTaskIds = [...selected]; renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); return; } const current = state.tasks.find((item) => item.id === task.id) || task; clearGraphDraft(); clearEditorDraft(); resetFollowupPreviewForTask(task.id); state.selectedTaskIds = [task.id]; state.selectedId = task.id; setForm(current); renderSkills(current.skillNames); showTaskConfiguration(); renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); };
+      group.onclick = (event) => { if (event.target === input || event.target === output) return; if (suppressClick === task.id) { suppressClick = ''; return; } requestEditorDiscard(() => { if (state.graphMultiSelectMode || event.shiftKey || event.ctrlKey || event.metaKey) { clearGraphDraft(); const selected = new Set(state.selectedTaskIds || []); if (selected.has(task.id)) selected.delete(task.id); else selected.add(task.id); state.selectedTaskIds = [...selected]; renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); return; } const current = state.tasks.find((item) => item.id === task.id) || task; clearGraphDraft(); resetFollowupPreviewForTask(task.id); state.selectedTaskIds = [task.id]; state.selectedId = task.id; setForm(current); renderSkills(current.skillNames); showTaskConfiguration(); renderTaskGraph(state.tasks.filter((item) => !item.archived)); updateGraphControls(); }, { clearGraph: true }); };
       group.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); group.onclick(event); } };
       svg.append(group);
     }
@@ -2636,18 +4582,18 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       };
       svg.onpointercancel = (cancel) => { if (cancel.pointerId !== event.pointerId) return; marquee?.rect.remove(); marquee = null; svg.onpointermove = null; svg.onpointerup = null; svg.onpointercancel = null; };
     };
-    svg.classList.add('flow-canvas'); host.append(svg); updateGraphControls();
+    svg.classList.add('flow-canvas'); host.append(svg); updateGraphControls(); restoreGraphFocus(svg);
   }
   function updateTaskGraphProgress(task) {
     const node = state.graphNodes?.get(task.id);
     if (!node) return;
-    node.meta.textContent = `${task.status} · ${task.mode || 'build'} · ${task.agentId || task.providerId || 'workspace default'}`;
+    node.meta.textContent = `${taskStatusLabel(task)} · ${task.mode || 'build'} · ${task.agentId || task.providerId || 'workspace default'}`;
     const permissions = [task.edits ? 'edits' : 'read-only', task.commands ? 'commands' : 'no commands'];
     const roleSummary = task.multiAgentRoles?.length ? ` · roles: ${task.multiAgentRoles.join(', ')}` : '';
     node.runtime.textContent = `${task.executor === 'cli' ? 'CLI' : 'Built-in'} · ${permissions.join(' · ')}${task.multiAgent ? ` · multi-agent${roleSummary}` : ''}${task.verificationCommands?.length ? ` · ${task.verificationCommands.length} checks` : ''}${task.reviewRequired ? ' · review gate' : ''}${task.autoRestartOnHostRestart ? ' · restart once after host stop' : ''}`;
     const providerId = task.providerId || 'default';
     const providerLabel = state.providers.find((provider) => provider.id === providerId)?.label || providerId;
-    node.details.textContent = `${task.title}\n${task.status} · ${task.mode || 'build'} · agent ${task.agentId || 'workspace default'}\nModel ${providerLabel} (${providerId})${task.modelId ? ' · ' + task.modelId : ''} · workspace skills ${(task.skillNames || []).join(', ') || 'none'} · pinned codeiX skills ${(task.sharedSkillRefs || []).map(skill => skill.name).join(', ') || 'none'} · tools ${task.toolNames == null ? 'all host-available' : task.toolNames.join(', ') || 'none'}\n${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permissions.join(' · ')}${task.multiAgent ? ` · multi-agent enabled${roleSummary}` : ''}${task.executor === 'builtin' ? ` · rate-limit resume ${task.resumeOnRateLimit === false ? 'off' : 'on'}` : ''}${task.verificationCommands?.length ? ` · ${task.verificationCommands.length} verification checks` : ''}${task.reviewRequired ? ' · human review required before dependents run' : ''}${task.autoRestartOnHostRestart ? ' · detached CLI may restart once after both old processes exit and its worktree is clean' : ''}`;
+    node.details.textContent = `${task.title}\n${taskStatusLabel(task)} · ${task.mode || 'build'} · agent ${task.agentId || 'workspace default'}\nModel ${providerLabel} (${providerId})${task.modelId ? ' · ' + task.modelId : ''} · workspace skills ${(task.skillNames || []).join(', ') || 'none'} · pinned codeiX skills ${(task.sharedSkillRefs || []).map(skill => skill.name).join(', ') || 'none'} · tools ${task.toolNames == null ? 'all host-available' : task.toolNames.join(', ') || 'none'}\n${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permissions.join(' · ')}${task.multiAgent ? ` · multi-agent enabled${roleSummary}` : ''}${task.executor === 'builtin' ? ` · rate-limit resume ${task.resumeOnRateLimit === false ? 'off' : 'on'}` : ''}${task.verificationCommands?.length ? ` · ${task.verificationCommands.length} verification checks` : ''}${task.reviewRequired ? ' · human review required before dependents run' : ''}${task.autoRestartOnHostRestart ? ' · detached CLI may restart once after both old processes exit and its worktree is clean' : ''}`;
     node.group.setAttribute('aria-label', node.details.textContent.replace(/\n/g, '. ') + '. Drag to arrange, or activate to edit task.');
     node.group.dataset.status = task.status;
   }
@@ -2662,6 +4608,8 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     const restrictTools = $('graph-tools-restricted');
     const preserveDraft = state.graphConfigDraftDirty && JSON.stringify(state.graphConfigDraftIds) === JSON.stringify(state.selectedTaskIds || []);
     if (state.graphConfigDraftDirty && !preserveDraft) clearGraphDraft();
+    if (!preserveDraft) for (const id of GRAPH_JSON_FIELDS) $(id).removeAttribute('aria-invalid');
+    if (!preserveDraft) $('graph-timeout').removeAttribute('aria-invalid');
     if (!preserveDraft) $('graph-agent').value = first?.agentId || '';
     updateAgentIdentity('graph-agent', 'graph-agent-identity');
     if (!preserveDraft) {
@@ -2678,17 +4626,18 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     $('graph-input-schema').value = first?.inputSchema ? JSON.stringify(first.inputSchema, null, 2) : '';
     $('graph-output-schema').value = first?.outputSchema ? JSON.stringify(first.outputSchema, null, 2) : '';
     if (!preserveDraft) $('graph-model').value = first?.modelId || '';
-    state.graphConfigSnapshot = {
-      title: $('graph-title').value, goal: $('graph-goal').value, priority: $('graph-priority').value, agentId: $('graph-agent').value,
-      providerId: $('graph-provider').value || 'default', modelId: $('graph-model').value || '', mode: $('graph-mode').value,
-      edits: $('graph-edits').checked, commands: $('graph-commands').checked, reviewRequired: $('graph-review-required').checked,
-      maxRunSeconds: $('graph-timeout').value, verificationCommands: $('graph-verification').value,
-      inputSchema: $('graph-input-schema').value, outputSchema: $('graph-output-schema').value,
-    };
     for (const option of $('graph-skills').options) option.selected = (first?.skillNames || []).includes(option.value);
     restrictTools.checked = Array.isArray(first?.toolNames);
     for (const option of $('graph-tools').options) option.selected = (first?.toolNames || []).includes(option.value);
     }
+    state.graphConfigSnapshot = {
+      title: first?.title || '', goal: first?.goal || '', priority: first?.priority || 'normal', agentId: first?.agentId || '',
+      providerId: first?.providerId || 'default', modelId: first?.modelId || '', mode: first?.mode || 'build',
+      edits: first?.edits === true, commands: first?.commands === true, reviewRequired: first?.reviewRequired === true,
+      maxRunSeconds: String(first?.maxRunSeconds || 0), verificationCommands: first?.verificationCommands?.length ? JSON.stringify(first.verificationCommands, null, 2) : '',
+      inputSchema: first?.inputSchema ? JSON.stringify(first.inputSchema, null, 2) : '', outputSchema: first?.outputSchema ? JSON.stringify(first.outputSchema, null, 2) : '',
+      skillNames: [...(first?.skillNames || [])], toolsRestricted: Array.isArray(first?.toolNames), toolNames: Array.isArray(first?.toolNames) ? [...first.toolNames] : [],
+    };
     $('graph-apply-model').disabled = !editableSelection || busy;
     $('graph-apply-core').disabled = !editableSelection || busy;
     for (const id of ['graph-title', 'graph-goal', 'graph-priority', 'graph-agent', 'graph-provider', 'graph-model']) $(id).disabled = !editableSelection || busy;
@@ -2717,7 +4666,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       const draftsOnly = count > 0 && selected.every((task) => task.status === 'draft');
       queueSelected.disabled = busy || !draftsOnly;
       queueSelected.title = busy ? activeWorkWaitLabel()
-        : draftsOnly ? `Add these ${count} drafts to the queue. No agent starts until you start the queue and approve each run.`
+        : draftsOnly ? `Add these ${count} drafts to the queue. No agent starts until you start the queue. ${mixedQueueApprovalGuidance()}`
           : count ? 'Bulk queueing accepts draft tasks only. Adjust the selection to continue.'
             : 'Select one or more draft tasks. Queueing starts no agent.';
       queueSelected.setAttribute('aria-label', draftsOnly ? `Queue ${count} selected draft${count === 1 ? '' : 's'}` : 'Queue selected drafts');
@@ -2759,7 +4708,15 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   }
   function updateGraphZoom(delta) {
     state.graphZoom = Math.max(0.6, Math.min(1.8, Math.round(((state.graphZoom || 1) + delta) * 10) / 10));
+    syncGraphZoomControls(true);
     renderTaskGraph(state.tasks.filter((task) => !task.archived));
+  }
+  function syncGraphZoomControls(announce = false) {
+    const zoom = Math.round((state.graphZoom || 1) * 100), percent = `${zoom}%`;
+    const level = $('graph-zoom-level'); if (level) { level.textContent = percent; level.setAttribute('aria-label', `Canvas zoom: ${zoom} percent`); level.setAttribute('aria-live', announce ? 'polite' : 'off'); }
+    const out = $('graph-zoom-out'), inside = $('graph-zoom-in');
+    if (out) { out.disabled = zoom <= 60; out.title = `Zoom out · current scale ${percent}`; out.setAttribute('aria-description', out.title); }
+    if (inside) { inside.disabled = zoom >= 180; inside.title = `Zoom in · current scale ${percent}`; inside.setAttribute('aria-description', inside.title); }
   }
   function renderWorkspaceInfo() {
     const host = $('workspace-info-summary'); if (!host) return; host.replaceChildren();
@@ -2776,7 +4733,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       const queue = document.createElement('p'); queue.className = 'hint'; queue.textContent = `Queue: ${related.filter((task) => task.status === 'queued').length} queued · ${related.filter((task) => task.status === 'running').length} running · ${related.filter((task) => task.status === 'review').length} awaiting review`;
       const worktrees = related.filter((task) => task.worktreeIntegration);
       const tree = document.createElement('p'); tree.className = 'hint'; tree.textContent = `Worktrees: ${worktrees.length ? worktrees.map((task) => `${task.title} — ${task.worktreeIntegration.status}`).join(' · ') : 'none prepared'}`;
-      const flow = document.createElement('p'); flow.className = 'hint workspace-queue-flow'; flow.textContent = 'Queue flow: Draft → Ready → Running → Review → Done';
+      const flow = document.createElement('p'); flow.className = 'hint workspace-queue-flow'; flow.textContent = 'Queue flow: Draft → Ready → Running → Review → Completed';
       card.append(title, path, status, queue, tree, flow); host.append(card);
     }
   }
@@ -2793,32 +4750,175 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       actions.append(open, remove); card.append(heading, location, actions); projectList.append(card);
     });
   }
+  const permissionControls = [
+    { field: 'edits', input: newTaskEditsDefault, reset: newTaskEditsReset, label: 'Allow edits' },
+    { field: 'commands', input: newTaskToolsDefault, reset: newTaskToolsReset, label: 'Commands and tools' },
+    { field: 'autoApproveRun', input: newTaskAutoApproveDefault, reset: newTaskAutoApproveReset, label: 'Auto-approve' },
+  ];
+  function renderPermissionSettings() {
+    const global = state.globalPermissionDefaults || { edits: false, commands: false, autoApproveRun: state.autoApproveDefault !== false };
+    const workspaceOverrides = state.workspacePermissionOverrides || {};
+    const workspace = state.workspacePermissionDefaults || { ...global, autoApproveRun: state.autoApproveRuns ?? global.autoApproveRun };
+    const newTaskOverrides = state.newTaskPermissionOverrides || {};
+    const newTask = state.newTaskDefaults || workspace;
+    const task = state.tasks.find(item => item.id === state.selectedId && !item.archived);
+    if (!state.hasWorkspace && selectedPermissionScope !== 'global') {
+      selectedPermissionScope = 'global';
+      saveKanbanView();
+    }
+    const taskValues = {
+      edits: task?.edits === true,
+      commands: task ? task.commands === true && (!Array.isArray(task.toolNames) || task.toolNames.length > 0) : false,
+      autoApproveRun: task?.autoApproveRun ?? workspace.autoApproveRun ?? true,
+    };
+    const scope = selectedPermissionScope;
+    const values = scope === 'global' ? global : scope === 'workspace' ? workspace : scope === 'task' ? taskValues : newTask;
+    const overrides = scope === 'workspace' ? workspaceOverrides : scope === 'newTask' ? newTaskOverrides : {};
+    const scopeAvailable = state.hasWorkspace && !taskWorkBusy() && !state.workspaceSwitchBusy;
+    permissionScopeGlobal.checked = scope === 'global';
+    permissionScopeWorkspace.checked = scope === 'workspace';
+    permissionScopeTask.checked = scope === 'task';
+    permissionScopeNewTask.checked = scope === 'newTask';
+    permissionScopeWorkspace.disabled = !state.hasWorkspace || !!state.workspaceSwitchBusy;
+    permissionScopeTask.disabled = !state.hasWorkspace || !task || task.executor !== 'builtin' || task.status === 'running' || taskWorkBusy() || !!state.workspaceSwitchBusy;
+    permissionScopeNewTask.disabled = !state.hasWorkspace || !!state.workspaceSwitchBusy;
+    permissionSettingsLegend.textContent = scope === 'global' ? 'Global defaults'
+      : scope === 'workspace' ? `${state.workspace || 'Workspace'} overrides`
+        : scope === 'task' ? task ? `Selected task · ${task.title}` : 'Selected task'
+          : 'New task defaults';
+    permissionSettingsDescription.textContent = scope === 'global'
+      ? 'Defaults for all workspaces. Workspace settings can override them; new tasks copy their effective settings.'
+      : scope === 'workspace'
+        ? 'Overrides global defaults for this workspace. Unset values inherit from Global.'
+        : scope === 'task'
+          ? 'Applies directly to the selected built-in task. Auto-approve can inherit from the workspace.'
+          : 'Copied into new task drafts. Unset values inherit from this workspace; templates can provide their own values.';
+    permissionSettingsDescription.hidden = scope === 'task';
+    for (const { field, input, reset, label } of permissionControls) {
+      const inherited = scope === 'workspace' && !Object.hasOwn(workspaceOverrides, field)
+        || scope === 'newTask' && !Object.hasOwn(newTaskOverrides, field)
+        || scope === 'task' && field === 'autoApproveRun' && task?.autoApproveRun == null;
+      const hasOverride = scope === 'workspace' && Object.hasOwn(workspaceOverrides, field)
+        || scope === 'newTask' && Object.hasOwn(newTaskOverrides, field)
+        || scope === 'task' && field === 'autoApproveRun' && !!task && task.autoApproveRun != null;
+      input.checked = values?.[field] === true;
+      input.indeterminate = inherited;
+      input.disabled = scope === 'global' ? false : scope === 'task'
+        ? !task || task.executor !== 'builtin' || task.status === 'running' || taskWorkBusy() || !!state.workspaceSwitchBusy || task.mode === 'plan' && field !== 'autoApproveRun'
+        : !scopeAvailable;
+      input.title = inherited
+        ? `${label} inherits ${scope === 'workspace' ? 'the global' : scope === 'newTask' ? 'the workspace' : 'workspace'} setting (${input.checked ? 'on' : 'off'}). Toggle to set an override.`
+        : `${label} is ${input.checked ? 'on' : 'off'} for ${scope === 'task' ? 'this task' : scope === 'newTask' ? 'new tasks' : scope}.`;
+      input.setAttribute('aria-description', input.title);
+      reset.hidden = !hasOverride;
+      reset.disabled = !scopeAvailable || scope === 'task' && (!task || task.status === 'running' || taskWorkBusy());
+      reset.title = scope === 'workspace' ? 'Remove this workspace override and inherit from Global.'
+        : scope === 'newTask' ? 'Remove this new-task override and inherit from Workspace.'
+          : 'Remove this task override and inherit from Workspace.';
+    }
+  }
   function render() {
+    const activeEditorControl = taskConfigDialog.open && taskConfigDialog.contains?.(document.activeElement) ? document.activeElement : null;
+    const editorFocusSnapshot = activeEditorControl ? {
+      id: activeEditorControl.id || '',
+      hostId: activeEditorControl.closest?.('#skills, #shared-skill-pins, #multi-agent-role-options')?.id || '',
+      tagName: activeEditorControl.tagName,
+      type: activeEditorControl.type || '',
+      value: activeEditorControl.value || '',
+      ariaLabel: activeEditorControl.getAttribute?.('aria-label') || '',
+    } : null;
     updateLaunchingTaskNotice();
     const preserveForm = state.editorDraftDirty && state.editorDraftTaskId === state.selectedId;
+    const preserveRemovedTaskDraft = preserveForm && !state.tasks.some((task) => task.id === state.editorDraftTaskId);
     if (state.editorDraftDirty && !preserveForm) clearEditorDraft();
     const preserveGraph = state.graphConfigDraftDirty && JSON.stringify(state.graphConfigDraftIds) === JSON.stringify(state.selectedTaskIds || []);
     if (state.graphConfigDraftDirty && !preserveGraph) clearGraphDraft();
     const formSnapshot = preserveForm ? captureControls(TASK_FORM_IDS) : null;
+    const autoApproveRunTouchedSnapshot = preserveForm && autoApproveRunTouched;
     const skillSnapshot = preserveForm ? [...$('skills').querySelectorAll('input:checked')].map((input) => input.value) : null;
+    const sharedSkillPinSnapshot = preserveForm ? [...$('shared-skill-pins').querySelectorAll('input:checked')].map((input) => input.value) : null;
     const dependencySnapshot = preserveForm ? [...$('dependencies').selectedOptions].map((item) => item.value) : null;
+    const detailSnapshot = preserveForm ? [...taskConfigDialog.querySelectorAll('.editor details')].map((details) => details.open) : null;
+    $('global-auto-approve').checked = state.autoApproveDefault !== false;
     $('workspace').textContent = state.workspace ? 'Workspace · ' + state.workspace : 'Choose an open workspace folder to manage tasks.';
-    const picker=$('workspace-picker'),wrap=$('workspace-picker-wrap'),projects=state.workspaces||[],defaultRoot=projects[0]?.root;picker.replaceChildren();for(const item of projects){const entry=document.createElement('option');entry.value=item.root;entry.textContent=item.root===defaultRoot?'<default>':item.name;entry.title=item.root===defaultRoot?`Default project · ${item.name}`:item.name;picker.append(entry);}picker.value=state.workspaceRoot||'';picker.disabled=!!state.workspaceSwitchBusy;picker.title=picker.disabled?activeWorkWaitLabel():'Switch the active project board';wrap.hidden=!projects.length;renderWorkspaceProjects();renderWorkspaceInfo();
+    $('tracker-source-status').textContent = state.trackerSource ? `External task source · ${state.trackerSource.label}${state.trackerSource.target ? ` · ${state.trackerSource.target}` : state.trackerSource.projectId ? ` · ${state.trackerSource.projectId}` : ''}` : 'No external task source configured.';
+    $('sync-tracker-source').disabled = !state.hasWorkspace || !state.trackerSource || state.queueActive || state.workspaceSwitchBusy;
+    const boardCreateTask = $('open-task-config'), advancedCreateTask = $('open-advanced-task-config');
+    if (boardCreateTask) {
+      boardCreateTask.textContent = state.hasWorkspace ? 'Create task' : 'Open project folders';
+      boardCreateTask.setAttribute('aria-label', state.hasWorkspace ? 'Create a task' : 'Open project folders');
+      boardCreateTask.title = state.hasWorkspace ? 'Start with a short task draft. It will not be queued or run until you choose to do so.' : 'Add a project folder before creating a task.';
+      document.querySelector('.kanban-create-actions')?.setAttribute('aria-label', state.hasWorkspace ? 'Create a task' : 'Set up a project workspace');
+    }
+    if (advancedCreateTask) advancedCreateTask.hidden = !state.hasWorkspace;
+    renderPermissionSettings();
+    if (!quickTaskDraftDirty) {
+      $('quick-edits').checked = state.newTaskDefaults?.edits === true;
+      $('quick-local-tools').checked = state.newTaskDefaults?.commands === true;
+      $('quick-auto-approve').checked = state.newTaskDefaults?.autoApproveRun === true;
+    }
+    renderWorkspaceProjects();renderWorkspaceInfo();
     $('runtime-note').textContent = state.hasWorkspace
-      ? 'Built-in Coding Agent · schedules still require normal run approval. Worktrees support isolated task files. Opt-in parallel CLI batches run at most eight tasks in clean, distinct prepared worktrees; a worktree is not an OS sandbox.'
+      ? 'Built-in Coding Agent · scheduled runs follow the task approval flow. Worktrees support isolated task files. Opt-in parallel CLI batches run at most eight tasks in clean, distinct prepared worktrees; each external CLI launch requires approval and a worktree is not an OS sandbox.'
       : 'Open a workspace folder to create a task. This view never starts an agent by itself.';
     $('new-task').disabled = !state.hasWorkspace || state.tasks.length >= 100;
+    const queueAllHeader = $('queue-all-pending-header');
+    const pendingDraftCount = state.tasks.filter((task) => task.status === 'draft' && !task.archived).length;
+    const queuedTaskCount = state.tasks.filter((task) => task.status === 'queued' && !task.archived).length;
+    const queueBusy = taskWorkBusy() || !!state.workspaceSwitchBusy || !!state.queueActive || !!pendingQueueAction;
+    queueAllHeader.disabled = !state.hasWorkspace || (!pendingDraftCount && !queuedTaskCount) || queueBusy;
+    if (pendingQueueAction) queueAllHeader.setAttribute('aria-busy', 'true'); else queueAllHeader.removeAttribute('aria-busy');
+    queueAllHeader.textContent = pendingQueueAction ? 'Queueing and starting…' : pendingDraftCount
+      ? `Queue ${pendingDraftCount} draft${pendingDraftCount === 1 ? '' : 's'} · Run${queuedTaskCount ? ` + ${queuedTaskCount} queued` : ''}`
+      : queuedTaskCount ? `Run queue · ${queuedTaskCount}` : 'Queue and run';
+    queueAllHeader.title = !state.hasWorkspace ? 'Open a workspace folder before queueing tasks.'
+     : queueBusy ? activeWorkWaitLabel()
+     : !pendingDraftCount && !queuedTaskCount ? 'Create a task draft or queue a task before running the queue.'
+     : pendingDraftCount
+      ? `Queue all ${pendingDraftCount} active draft${pendingDraftCount === 1 ? '' : 's'}${queuedTaskCount ? ` with ${queuedTaskCount} already queued` : ''}, then run the queue. ${mixedQueueApprovalGuidance()}`
+      : queuedTaskCount ? `Run ${queuedTaskCount} already queued task${queuedTaskCount === 1 ? '' : 's'}. ${mixedQueueApprovalGuidance()}`
+        : 'No active drafts or queued tasks are waiting.';
+    queueAllHeader.setAttribute('aria-description', queueAllHeader.title);
+    const firstRunQueue = $('kanban-first-run-queue');
+    if (firstRunQueue) {
+      firstRunQueue.disabled = queueAllHeader.disabled;
+      firstRunQueue.textContent = pendingQueueAction ? 'Queueing and starting…' : pendingDraftCount
+        ? `Queue ${pendingDraftCount} project draft${pendingDraftCount === 1 ? '' : 's'} and run…`
+        : queuedTaskCount ? `Run project queue · ${queuedTaskCount}` : 'Queue all and run…';
+      firstRunQueue.title = queueAllHeader.title;
+      firstRunQueue.removeAttribute('aria-description');
+      const firstRunQueueHelp = $('kanban-first-run-queue-help');
+      if (firstRunQueueHelp) firstRunQueueHelp.textContent = queueAllHeader.disabled ? queueAllHeader.title : pendingDraftCount
+        ? `Queues all ${pendingDraftCount} active project draft${pendingDraftCount === 1 ? '' : 's'}, including drafts hidden by board filters${queuedTaskCount ? `, and starts the queue with ${queuedTaskCount} already queued task${queuedTaskCount === 1 ? '' : 's'}` : ''}. Tasks with unmet prerequisites or incomplete worktree/setup checks wait until ready. ${mixedQueueApprovalGuidance()}`
+        : queuedTaskCount ? `Starts the project queue with ${queuedTaskCount} queued task${queuedTaskCount === 1 ? '' : 's'}. Tasks with unmet prerequisites or incomplete worktree/setup checks wait until ready. ${mixedQueueApprovalGuidance()}`
+          : mixedQueueApprovalGuidance();
+      if (pendingQueueAction) firstRunQueue.setAttribute('aria-busy', 'true'); else firstRunQueue.removeAttribute('aria-busy');
+    }
     const removeAllTasks = $('remove-all-tasks');
     if (removeAllTasks) removeAllTasks.disabled = !state.hasWorkspace || !state.tasks.length || taskWorkBusy() || !!state.workspaceSwitchBusy;
-    $('editor-title').textContent = state.selectedId ? 'Task configuration' : 'Task configuration';
+    const resetWorkspace = $('reset-workspace');
+    if (resetWorkspace) resetWorkspace.disabled = !state.hasWorkspace || taskWorkBusy() || !!state.workspaceSwitchBusy;
     fillChoices({ preserveForm, preserveGraph });
     const current = state.tasks.find((task) => task.id === state.selectedId);
     const selected = (state.selectedTaskIds || []).map((id) => state.tasks.find((task) => task.id === id)).filter((task) => task && !task.archived);
     renderSkills(current?.skillNames || [], preserveForm);
-    const deps = $('dependencies'); deps.replaceChildren(); for (const item of state.tasks) if (item.id !== current?.id && !item.archived) { const opt = document.createElement('option'); opt.value = item.id; opt.textContent = `${item.title} · ${item.status}`; opt.selected = dependencySnapshot?.includes(item.id) || (!preserveForm && (current?.dependsOn || []).includes(item.id)); deps.append(opt); }
+    const deps = $('dependencies'); deps.replaceChildren(); for (const item of state.tasks) if (item.id !== current?.id && !item.archived) { const opt = document.createElement('option'); opt.value = item.id; opt.textContent = `${item.title} · ${taskStatusLabel(item)}`; opt.selected = dependencySnapshot?.includes(item.id) || (!preserveForm && (current?.dependsOn || []).includes(item.id)); deps.append(opt); }
     renderToolChoices(preserveForm || preserveGraph);
     setForm(current);
-    if (preserveForm) { restoreControls(formSnapshot); for (const input of $('skills').querySelectorAll('input')) input.checked = skillSnapshot.includes(input.value); }
+    if (preserveForm) {
+      restoreControls(formSnapshot);
+      autoApproveRunTouched = autoApproveRunTouchedSnapshot;
+      for (const input of $('skills').querySelectorAll('input')) input.checked = skillSnapshot.includes(input.value);
+      for (const input of $('shared-skill-pins').querySelectorAll('input')) input.checked = sharedSkillPinSnapshot.includes(input.value);
+      [...taskConfigDialog.querySelectorAll('.editor details')].forEach((details, index) => { if (detailSnapshot[index] !== undefined) details.open = detailSnapshot[index]; });
+    }
+    if (preserveRemovedTaskDraft) {
+      $('save-task').textContent = 'Task removed'; $('save-task').disabled = true;
+      $('save-task').title = 'This task was removed from the board. Copy any values you need before closing this editor.';
+      $('save-task').setAttribute('aria-description', $('save-task').title);
+    } else { $('save-task').removeAttribute('title'); $('save-task').removeAttribute('aria-description'); }
+    updateTaskWorktreeReceiptNotice();
+    if (pendingTaskAction) lockTaskEditorControls();
     updateAgentIdentity('agent', 'agent-identity');
     updateAgentIdentity('quick-agent', 'quick-agent-identity');
     updateAgentIdentity('graph-agent', 'graph-agent-identity');
@@ -2827,22 +4927,42 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     syncTaskView();
     renderFleet();
     updateTeamPlanControls();
-    if (state.loadError) statusText(state.loadError, true);
-    else if (!state.hasWorkspace) statusText('No workspace is open.');
+    syncDiffSelectionControls();
+    let renderStatusText = 'Changes save locally to VS Code workspace state.', renderStatusError = false;
+    if (state.loadError) { renderStatusText = state.loadError; renderStatusError = true; }
+    else if (!state.hasWorkspace) renderStatusText = 'No workspace is open.';
+    else if (pendingTaskAction) renderStatusText = taskActionPendingStatus(pendingTaskAction);
     else if (state.queueActive) {
       const limit = state.parallelCliLimit || 8;
       const modes = [state.parallelCli && `CLI batches up to ${limit}`, state.parallelBuiltin && `built-in batches up to ${limit}`].filter(Boolean);
-      statusText(modes.length ? `Queue active · parallel ${modes.join(' · ')} · each task still requires its normal approval. Task-card actions return when the queue stops.` : 'Queue active · tasks are running sequentially. Task-card actions return when the queue stops.');
+      renderStatusText = modes.length ? `Queue active · parallel ${modes.join(' · ')} · ${mixedQueueApprovalGuidance()} Task-card actions return when the queue stops.` : `Queue active · tasks are running sequentially. ${mixedQueueApprovalGuidance()} Task-card actions return when the queue stops.`;
     } else if ((state.activeTaskIds || []).length) {
       const count = state.activeTaskIds.length;
-      statusText(`${count} task${count === 1 ? '' : 's'} running · task-card actions return when active work finishes.`);
-    } else statusText('Changes save locally to VS Code workspace state.');
+      renderStatusText = `${count} task${count === 1 ? '' : 's'} running · task-card actions return when active work finishes.`;
+    }
+    const renderStatusIsAuthoritative = renderStatusError || !state.hasWorkspace || !!state.loadError || !!pendingTaskAction || !!state.queueActive || !!(state.activeTaskIds || []).length;
+    if (renderStatusIsAuthoritative || !$('status').textContent || $('status').textContent === lastRenderStatusText) {
+      statusText(renderStatusText, renderStatusError);
+      lastRenderStatusText = renderStatusText;
+    }
+    if (editorFocusSnapshot && document.activeElement === document.body) {
+      let target = editorFocusSnapshot.id ? $(editorFocusSnapshot.id) : null;
+      if (!target && editorFocusSnapshot.hostId) {
+        const host = $(editorFocusSnapshot.hostId);
+        const candidates = [...(host?.querySelectorAll?.('input,button,select,textarea') || [])].filter((item) => item.tagName === editorFocusSnapshot.tagName);
+        target = candidates.find((item) => editorFocusSnapshot.ariaLabel && item.getAttribute('aria-label') === editorFocusSnapshot.ariaLabel)
+          || candidates.find((item) => item.type === editorFocusSnapshot.type && String(item.value || '') === editorFocusSnapshot.value);
+      }
+      if (target && !target.disabled && target.getClientRects().length) target.focus({ preventScroll: true });
+    }
   }
   document.addEventListener('input', (event) => {
+    if ($('setup-wizard').contains(event.target)) quickTaskDraftDirty = true;
     if (TASK_FORM_IDS.includes(event.target?.id) || event.target?.closest?.('#skills, #multi-agent-role-options')) markEditorDraftDirty();
     if (GRAPH_FORM_IDS.includes(event.target?.id)) markGraphDraftDirty();
   });
   document.addEventListener('change', (event) => {
+    if ($('setup-wizard').contains(event.target)) quickTaskDraftDirty = true;
     if (TASK_FORM_IDS.includes(event.target?.id) || event.target?.closest?.('#skills, #multi-agent-role-options')) markEditorDraftDirty();
     if (GRAPH_FORM_IDS.includes(event.target?.id)) markGraphDraftDirty();
   });
@@ -2851,6 +4971,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     if (!ids.length) { statusText('Select a task on the graph first.', true); return; }
     const requestId = `graph-config-${++graphConfigRequestCounter}`;
     state.graphConfigPendingId = requestId;
+    state.graphConfigPendingFields = Object.keys(patch);
     updateGraphControls();
     post('applyTaskConfiguration', { ids, patch, requestId });
     statusText(`Applying configuration to ${ids.length} tasks…`);
@@ -2868,12 +4989,18 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     const timeoutValue = compare('graph-timeout', 'maxRunSeconds');
     if (timeoutValue !== undefined) {
       const timeout = Number(timeoutValue || 0);
-      if (!Number.isInteger(timeout) || timeout < 0 || timeout > 86400) throw Error('Run timeout must be a whole number from 0 to 86400 seconds.');
+      if (!Number.isInteger(timeout) || timeout < 0 || timeout > 86400) { $('graph-timeout').setAttribute('aria-invalid', 'true'); $('graph-timeout').focus({ preventScroll: true }); throw Error('Run timeout must be a whole number from 0 to 86400 seconds.'); }
+      $('graph-timeout').removeAttribute('aria-invalid');
       patch.maxRunSeconds = timeout;
     }
-    for (const [id, key, emptyValue] of [['graph-verification', 'verificationCommands', []], ['graph-input-schema', 'inputSchema', null], ['graph-output-schema', 'outputSchema', null]]) {
+    for (const [id, key, label, emptyValue] of [['graph-verification', 'verificationCommands', 'Verification commands', []], ['graph-input-schema', 'inputSchema', 'Input schema', null], ['graph-output-schema', 'outputSchema', 'Output schema', null]]) {
       const value = compare(id, key, (element) => element.value);
-      if (value !== undefined) patch[key] = value.trim() ? JSON.parse(value) : emptyValue;
+      if (value !== undefined) {
+        const field = $(id), raw = value.trim();
+        if (!raw) { field.removeAttribute('aria-invalid'); patch[key] = emptyValue; }
+        else try { patch[key] = JSON.parse(raw); field.removeAttribute('aria-invalid'); }
+        catch (error) { field.setAttribute('aria-invalid', 'true'); for (let parent = field.parentElement; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true; field.focus({ preventScroll: true }); throw Error(`${label} must contain valid JSON: ${error.message}`); }
+      }
     }
     if (patch.mode === 'plan') { patch.edits = false; patch.commands = false; }
     if (!Object.keys(patch).length) throw Error('Change a field before applying task configuration.');
@@ -2885,17 +5012,19 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     const roles = (task.delegatedRoles || []).flatMap((role) => [role.id, role.title]);
     const integration = task.worktreeIntegration || {};
     return [task.title, task.goal, task.workspace, task.agentName, task.agentId, task.executor, task.status, task.priority,
-      task.dueDate, task.issueKey, task.lastMessage, task.pendingQuestion, ...humanAttentionReasons(task), ...(task.labels || []), ...roles,
+      task.dueDate, task.trackerLink?.provider, task.trackerLink?.remoteKey, task.trackerLink?.remoteStatus, task.lastMessage, task.pendingQuestion, ...humanAttentionReasons(task), ...(task.labels || []), ...roles,
       integration.status, integration.mergeCommit, ...messages].filter((value) => typeof value === 'string')
       .join(' ').normalize('NFKC').toLocaleLowerCase();
   }
   function updateFleetSaveAction() {
     const name = $('fleet-view-name')?.value.trim().toLocaleLowerCase() || '';
     const exists = name && fleetSavedViews.some((view) => view.name.toLocaleLowerCase() === name);
+    const limitReached = !exists && fleetSavedViews.length >= 12;
     const button = $('fleet-save-view');
     if (!button) return;
     button.textContent = exists ? 'Update view' : 'Save view';
-    button.title = exists ? 'Update this saved view with the current Fleet filter, agent and search.' : 'Save the current Fleet filter, agent and search as a named view.';
+    button.disabled = !name || limitReached;
+    button.title = !name ? 'Enter a name to save this Fleet view.' : limitReached ? 'You can save up to 12 Fleet views. Delete one before adding another.' : exists ? 'Update this saved view with the current Fleet filter, agent and search.' : 'Save the current Fleet filter, agent and search as a named view.';
     button.setAttribute('aria-description', button.title);
   }
   function syncSavedFleetViews(groups) {
@@ -2936,7 +5065,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   function renderFleet() {
     const attentionTab = activeMultiplexerTab === 'attention';
     const entries = Array.isArray(state.fleet) ? [...state.fleet].sort(compareFleetTasks) : [];
-    $('fleet-title').textContent = attentionTab ? 'Attention needed' : 'Fleet · all open projects';
+    $('fleet-title').textContent = attentionTab ? 'Attention' : 'Fleet · all open projects';
     $('fleet-context').textContent = attentionTab
       ? 'Every task across all open project boards that needs your answer, review, decision, or other action. Deferred tasks stay listed here.'
       : 'Cross-project view of task activity. Use the filters to find work across the open projects.';
@@ -2974,8 +5103,8 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       ready: entries.filter((item) => ['draft', 'queued', 'scheduled'].includes(item.status)),
       draft: entries.filter((item) => item.status === 'draft'),
       queued: entries.filter((item) => ['queued', 'scheduled'].includes(item.status)),
-      overdue: entries.filter((item) => item.status !== 'completed' && !!item.dueDate && item.dueDate < localDateKey()),
-      dueSoon: entries.filter((item) => item.status !== 'completed' && !!item.dueDate && item.dueDate >= localDateKey() && item.dueDate <= localDateKeyOffset(7)),
+      overdue: entries.filter((item) => !['completed', 'cancelled'].includes(item.status) && !!item.dueDate && item.dueDate < localDateKey()),
+      dueSoon: entries.filter((item) => !['completed', 'cancelled'].includes(item.status) && !!item.dueDate && item.dueDate >= localDateKey() && item.dueDate <= localDateKeyOffset(7)),
     };
     syncSavedFleetViews(groups);
     const moreFilters = $('fleet-more-filters');
@@ -3003,11 +5132,17 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       .filter((task) => !searchQuery || fleetTaskSearchText(task).includes(searchQuery));
     const visibleCount = filtered.length;
     const projectCount = new Set(entries.map((item) => item.workspaceRoot)).size;
-    $('fleet-summary').textContent = `${attentionTab ? `${filtered.length} tasks need your input` : `${entries.length} tasks across ${projectCount} open projects · ${entries.filter(needsHumanAttention).length} need action · ${groups.review.length} ready for review · ${groups.running.length} running · ${groups.deferred.length} deferred for later`}${state.fleetOmitted ? ` · ${state.fleetOmitted} non-attention tasks omitted by the 500-task Fleet limit` : ''}${state.fleetWorkspacesOmitted ? ` · ${state.fleetWorkspacesOmitted} projects beyond the 50-project scan limit` : ''}${state.fleetUnavailable?.length ? ` · ${state.fleetUnavailable.length} project boards could not be read` : ''}.`;
+    const currentFilterTasks = groups[state.fleetFilter] || groups.all;
+    const activeFilterName = { all: 'All', attention: 'Needs you', review: 'Review', running: 'Running', ready: 'Ready', draft: 'Drafts', queued: 'Queued', overdue: 'Overdue', dueSoon: 'Due soon', deferred: 'Deferred' }[state.fleetFilter] || 'All';
+    const narrowing = !attentionTab && (state.fleetSearch.trim() || state.fleetAgentFilter);
+    $('fleet-summary').textContent = attentionTab
+      ? `${filtered.length} tasks need your input${state.fleetUnavailable?.length ? ` · ${state.fleetUnavailable.length} project boards could not be read` : ''}.`
+      : `${narrowing ? `${visibleCount} of ${currentFilterTasks.length} ${activeFilterName.toLocaleLowerCase()} tasks shown` : `${currentFilterTasks.length} ${activeFilterName.toLocaleLowerCase()} tasks shown`} · ${entries.length} tasks across ${projectCount} open projects · ${entries.filter(needsHumanAttention).length} need action · ${groups.review.length} ready for review · ${groups.running.length} running · ${groups.deferred.length} deferred for later${state.fleetOmitted ? ` · ${state.fleetOmitted} non-attention tasks omitted by the 500-task Fleet limit` : ''}${state.fleetWorkspacesOmitted ? ` · ${state.fleetWorkspacesOmitted} projects beyond the 50-project scan limit` : ''}${state.fleetUnavailable?.length ? ` · ${state.fleetUnavailable.length} project boards could not be read` : ''}${state.fleetCoverageStale ? ' · scan counts may be stale after live updates; refresh to recalculate' : ''}.`;
     const scopeDetails = $('fleet-scope-details'), scopeList = $('fleet-scope-list');
     if (scopeDetails && scopeList) {
       const scopeItems = [];
       if (state.fleetOmitted) scopeItems.push(`All tasks needing attention are included. Fleet omits ${state.fleetOmitted} lower-ranked, non-attention task${state.fleetOmitted === 1 ? '' : 's'} to keep the overview bounded.`);
+      if (state.fleetCoverageStale) scopeItems.push('Live task updates have arrived since the last full Fleet scan. Omitted-task and project counts may be stale; refresh Fleet to recalculate its coverage.');
       const omittedWorkspaces = (state.workspaces || []).slice(50);
       if (state.fleetWorkspacesOmitted) scopeItems.push(`Only the first 50 open project boards are scanned. Beyond the limit: ${omittedWorkspaces.slice(0, 10).map((item) => item.name || item.root?.split(/[\\/]/).filter(Boolean).at(-1) || 'Unnamed project').join(', ') || 'project names unavailable'}${omittedWorkspaces.length > 10 ? `, and ${omittedWorkspaces.length - 10} more` : ''}.`);
       if (state.fleetUnavailable?.length) scopeItems.push(`These project boards could not be read: ${state.fleetUnavailable.slice(0, 10).join(', ')}${state.fleetUnavailable.length > 10 ? `, and ${state.fleetUnavailable.length - 10} more` : ''}. Refresh after checking their access and saved board files.`);
@@ -3015,15 +5150,20 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     }
     if (!filtered.length) {
       const empty = document.createElement('p'); empty.className = 'empty';
-      if (attentionTab) { empty.textContent = state.fleetUnavailable?.length ? 'No attention items are loaded yet. Some project boards could not be read; check the board status below.' : 'You’re all caught up. No task needs your input.'; empty.setAttribute('role', 'status'); host.append(empty); return; }
+      const returnCard = state.fleetReturnTask && entries.find((task) => task.id === state.fleetReturnTask.id && task.workspaceRoot === state.fleetReturnTask.workspaceRoot);
+      const coverageIncomplete = !!(state.fleetCoverageStale || state.fleetOmitted || state.fleetWorkspacesOmitted || state.fleetUnavailable?.length);
+      if (attentionTab) { empty.textContent = state.fleetUnavailable?.length ? 'No attention items are loaded yet. Some project boards could not be read; check the board status below.' : coverageIncomplete ? 'No attention items are visible in the current Fleet results. Scan coverage may be incomplete; check “Why is some work missing?” or refresh.' : 'You’re all caught up. No task needs your input.'; empty.setAttribute('role', 'status'); host.append(empty); if (returnCard) renderFleetReturnCard(returnCard, host); return; }
       const filterActivity = { attention: 'need your attention', review: 'are ready for review', running: 'are running', ready: 'are ready to run', draft: 'are drafts', queued: 'are queued or scheduled', overdue: 'are overdue', dueSoon: 'are due soon', deferred: 'are deferred for later' }[state.fleetFilter];
       const filterEmpty = { attention: 'You’re all caught up.', review: 'No tasks are waiting for review.', running: 'No tasks are running.', ready: 'No tasks are ready to run.', draft: 'No task drafts are saved.', queued: 'No tasks are queued or scheduled.', overdue: 'No tasks are overdue.', dueSoon: 'No tasks are due in the next 7 days.', deferred: 'No tasks are deferred right now.' }[state.fleetFilter];
-      if (searchQuery) empty.textContent = `No task in the current Fleet result matches “${state.fleetSearch.trim()}”. Clear the search or use Clear Fleet filters.${state.fleetOmitted || state.fleetWorkspacesOmitted || state.fleetUnavailable?.length ? ' Some tasks or project boards may be outside the current result; see “Why is some work missing?” for details.' : ''}`;
+      if (searchQuery) empty.textContent = `No task in the current Fleet result matches “${state.fleetSearch.trim()}”. Clear the search or use Clear Fleet filters.${coverageIncomplete ? ' Some tasks or project boards may be outside the current result; see “Why is some work missing?” for details.' : ''}`;
       else if (entries.length && filterActivity && !state.fleetAgentFilter && !groups[state.fleetFilter].length) empty.textContent = filterEmpty;
       else if (entries.length && filterActivity && state.fleetAgentFilter && groups[state.fleetFilter].length) empty.textContent = `No tasks for this agent ${filterActivity}. Clear the agent filter or choose All.`;
       else empty.textContent = entries.length ? 'No tasks match this Fleet filter. Clear the agent filter or choose All to see every open task.' : state.fleetUnavailable?.length ? 'No task boards could be read yet. Refresh after checking the unavailable project boards.' : 'No tasks are saved in the open projects yet. Open a project and use Quick task or Plan a team to create draft work.';
+      if (coverageIncomplete && !searchQuery) empty.textContent += ' Scan coverage may be incomplete; see “Why is some work missing?” or refresh Fleet.';
+      if (returnCard) empty.textContent += ' The opened task is pinned below so you can return to it.';
       empty.setAttribute('role', 'status');
       host.append(empty);
+      if (returnCard) renderFleetReturnCard(returnCard, host);
       if (state.fleetFilter === 'attention' && !state.fleetAgentFilter && !searchQuery && entries.length) {
         const allTasks = document.createElement('button'); allTasks.type = 'button'; allTasks.className = 'fleet-show-all';
         allTasks.textContent = `Show all ${entries.length} tasks`;
@@ -3038,23 +5178,34 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       return;
     }
     const visibleTasks = filtered;
-    const returnTarget = state.fleetReturnTask && filtered.find((task) => task.id === state.fleetReturnTask.id && task.workspaceRoot === state.fleetReturnTask.workspaceRoot);
-    if (returnTarget && !visibleTasks.includes(returnTarget)) {
-      if (visibleTasks.length === 100) visibleTasks[99] = returnTarget;
-      else visibleTasks.push(returnTarget);
-    }
-    for (const task of visibleTasks) {
+    const returnTarget = state.fleetReturnTask && entries.find((task) => task.id === state.fleetReturnTask.id && task.workspaceRoot === state.fleetReturnTask.workspaceRoot);
+    const returnMatches = returnTarget && filtered.includes(returnTarget);
+    const returnWithinCap = returnMatches && (attentionTab || filtered.indexOf(returnTarget) < 100);
+    const displayedTasks = attentionTab ? visibleTasks : visibleTasks.slice(0, 100);
+    for (const task of displayedTasks) renderFleetTaskCard(task, host, task === returnTarget);
+    if (returnTarget && !returnWithinCap) renderFleetReturnCard(returnTarget, host);
+    if (!attentionTab && filtered.length > 100) { const note = document.createElement('p'); note.className = 'hint'; note.textContent = `Showing 100 of ${filtered.length} matching tasks${returnTarget && !returnWithinCap ? ' · plus the opened task for navigation' : ''}.`; host.append(note); }
+    host.scrollTop = state.fleetScrollTop;
+  }
+  function renderFleetReturnCard(task, host) {
+    const note = document.createElement('p'); note.className = 'fleet-return-note'; note.textContent = 'Opened from Fleet · pinned for return; this navigation card may sit outside the current results.'; host.append(note);
+    renderFleetTaskCard(task, host, true);
+  }
+  function renderFleetTaskCard(task, host, isReturnTarget = false) {
       const card = document.createElement('article'); card.className = 'fleet-card'; card.setAttribute('role', 'listitem');
       card.dataset.status = task.status;
       card.dataset.fleetTaskId = task.id;
       card.dataset.workspaceRoot = task.workspaceRoot;
       card.tabIndex = -1;
-      if (state.fleetReturnTask?.id === task.id && state.fleetReturnTask?.workspaceRoot === task.workspaceRoot) card.classList.add('fleet-return-target');
+      const returnTarget = isReturnTarget || state.fleetReturnTask?.id === task.id && state.fleetReturnTask?.workspaceRoot === task.workspaceRoot;
+      if (returnTarget) card.classList.add('fleet-return-target');
+      card.setAttribute('aria-label', `${task.title} · ${taskStatusLabel(task)}${returnTarget ? ' · opened from Fleet return target' : ''}`);
       card.dataset.attention = String(needsHumanAttention(task));
       const info = document.createElement('div'); info.className = 'fleet-info';
       const title = document.createElement('strong'); title.textContent = task.title;
       const priority = document.createElement('span'); priority.className = 'priority-badge'; priority.dataset.priority = task.priority || 'normal'; priority.textContent = ({ urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' })[task.priority] || 'Normal';
       title.append(document.createTextNode(' '), priority);
+      if (returnTarget) { const badge = document.createElement('span'); badge.className = 'fleet-return-badge'; badge.textContent = 'Opened from Fleet'; title.append(document.createTextNode(' '), badge); }
       info.append(title);
       const attentionReason = humanAttentionReason(task);
       if (attentionReason) {
@@ -3075,18 +5226,19 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       const ownerName = document.createElement('small'); ownerName.textContent = agentName; identity.append(ownerName);
       const delegatedParties = delegatedPartyStack(task);
       if (delegatedParties) identity.append(delegatedParties);
-      const meta = document.createElement('small'); meta.textContent = `${task.workspace} · ${task.status}${task.hasSession ? ' · saved session' : ''}`;
+      const meta = document.createElement('small'); meta.textContent = `${task.workspace} · ${taskStatusLabel(task)}${task.hasSession ? ' · saved session' : ''}`;
       info.append(identity, meta);
       if (task.worktreeIntegration) {
         const integration = document.createElement('small'); integration.className = 'fleet-integration';
         const worktree = task.worktreeIntegration;
+        integration.dataset.status = worktree.status;
         integration.textContent = worktree.status === 'merged'
           ? `Worktree merged${worktree.mergeCommit ? ` · ${worktree.mergeCommit.slice(0, 8)}` : ' · commit unavailable'}`
           : worktree.status === 'closed' ? 'Not integrated · worktree closed, branch kept' : 'Not integrated · worktree ready';
         info.append(integration);
       }
       if (task.createdByTaskId || task.createdByAgentKey) { const proposal = document.createElement('small'); proposal.className = 'fleet-proposal-attribution'; proposal.textContent = `Follow-up suggested by ${task.createdByAgentName || 'Agent'}${task.status === 'draft' ? ' · review before queueing' : ''}`; info.append(proposal); }
-      if (task.dueDate) { const due = document.createElement('small'); due.className = 'fleet-due'; const dueState = dueDateState(task.dueDate, task.status); due.dataset.state = dueState; due.textContent = `${dueState === 'overdue' ? 'Overdue' : dueState === 'today' ? 'Due today' : 'Due ' + formatDueDate(task.dueDate)}`; info.append(due); }
+      if (task.dueDate) { const due = document.createElement('small'); due.className = 'fleet-due'; const dueState = dueDateState(task.dueDate, task.status); due.dataset.state = dueState; due.textContent = taskDueDateLabel(task); info.append(due); }
       if (task.usage) {
         const usage = document.createElement('small'); usage.className = 'fleet-usage';
         const reported = task.usage.tokenReports > 0 && Number.isSafeInteger(task.usage.tokens) ? `${task.usage.tokens.toLocaleString()} reported tokens` : 'token usage unreported';
@@ -3118,7 +5270,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         const recipientCanRun = ['queued', 'paused', 'failed'].includes(task.status);
         accept.disabled = taskWorkBusy() || !recipientCanRun;
         accept.setAttribute('aria-label', `${request.status === 'uncertain' ? 'Confirm retry of' : 'Accept'} ${request.kind === 'status_request' ? 'status request' : 'handoff'} for ${task.title} for its next explicit run`);
-        if (taskWorkBusy()) accept.title = activeWorkWaitLabel(); else if (!recipientCanRun) accept.title = `The task is ${task.status}; inbox messages can be accepted only for queued, paused, or failed tasks.`;
+        if (taskWorkBusy()) accept.title = activeWorkWaitLabel(); else if (!recipientCanRun) accept.title = `The task is ${taskStatusLabel(task)}; inbox messages can be accepted only for queued, paused, or failed tasks.`;
         if (accept.title) accept.setAttribute('aria-description', accept.title);
         const dismiss = document.createElement('button'); dismiss.type = 'button'; dismiss.textContent = 'Dismiss'; dismiss.disabled = taskWorkBusy();
         dismiss.setAttribute('aria-label', `Dismiss ${request.kind === 'status_request' ? 'status request' : 'handoff'} for ${task.title}`);
@@ -3193,7 +5345,6 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         saveFleetView(); $('fleet-return').hidden = false;
         post('openFleetTask', { ...state.fleetReturnTask, focusDiscussion: true });
       };
-      info.append(openDiscussion);
       const open = document.createElement('button'); open.type = 'button';
       open.textContent = fleetPrimaryAction(task);
       const opensQuestionAnswer = task.status === 'paused' && !!task.pendingQuestion;
@@ -3202,16 +5353,25 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         state.fleetReturnTask = { id: task.id, workspaceRoot: task.workspaceRoot };
         saveFleetView(); $('fleet-return').hidden = false;
         if (task.status === 'paused' && task.pendingQuestion) { post('answerFleetTask', { id: task.id, workspaceRoot: task.workspaceRoot }); return; }
+        const focusTaskCard = ['Inspect failed run', 'Inspect interrupted run', 'Review cancelled task'].includes(attentionReason);
         const focusInboxCard = ['Confirm uncertain delivery', 'Review status request'].includes(attentionReason) || attentionReason.startsWith('Review handoff');
         post('openFleetTask', {
           ...state.fleetReturnTask,
-          focusTaskCard: focusInboxCard,
+          focusTaskCard: focusTaskCard || focusInboxCard,
+          focusTaskDetails: focusTaskCard,
           focusDueDate: attentionReason === 'Overdue',
           focusReviewResult: attentionReason === 'Review result',
         });
       };
       card.append(info);
-      const cardActions = document.createElement('div'); cardActions.className = 'actions'; cardActions.append(open);
+      const cardActions = document.createElement('div'); cardActions.className = 'actions'; cardActions.append(open, openDiscussion);
+      if (task.status === 'running' && task.executor === 'builtin' && task.runOwnerActorId === state.runOwnerId) {
+        const pause = document.createElement('button'); pause.type = 'button'; pause.textContent = 'Pause task';
+        pause.setAttribute('aria-label', `Pause task · ${task.title}`);
+        pause.title = 'Finish the current agent action, then pause this task. Resume it later from the saved session.';
+        pause.onclick = () => post('pauseTask', { id: task.id });
+        cardActions.append(pause);
+      }
       if (attentionReason) {
         const defer = document.createElement('button'); defer.type = 'button'; defer.className = 'fleet-defer-action';
         defer.textContent = isFleetAttentionDeferred(task) ? 'Restore to Needs you' : 'Defer for 1 hour';
@@ -3226,9 +5386,6 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       }
       card.append(cardActions);
       if (state.queueActive) { const waiting = document.createElement('small'); waiting.className = 'fleet-queue-wait'; waiting.textContent = fleetQueueWaitLabel(); card.append(waiting); } host.append(card);
-    }
-    if (filtered.length > 100) { const note = document.createElement('p'); note.className = 'hint'; note.textContent = `Showing the 100 most recently updated of ${filtered.length} matching tasks.`; host.append(note); }
-    host.scrollTop = state.fleetScrollTop;
   }
   $('fleet-tasks').addEventListener('scroll', () => {
     state.fleetScrollTop = Math.max(0, Math.min(1000000, $('fleet-tasks').scrollTop || 0));
@@ -3237,6 +5394,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   }, { passive: true });
   function renderDiffReview(entries) {
     const host = $('diff-files'); host.replaceChildren(); $('diff-review').hidden = false;
+    diffReviewPending = false;
     let count = 0;
     for (const entry of entries || []) for (const file of entry.files || []) for (const hunk of file.hunks || []) {
       count++;
@@ -3247,9 +5405,24 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       label.append(input, title); card.append(label);
       const pre = document.createElement('pre'); pre.textContent = hunk.lines.join('\n'); card.append(pre); host.append(card);
     }
-    if (!count) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = 'No task worktree changes are ready to review.'; host.append(empty); }
-    $('adopt-hunks').disabled = count === 0;
+    $('diff-review-status').textContent = count
+      ? `${count} change${count === 1 ? '' : 's'} ready to review. Select the changes you want to apply.`
+      : 'No task worktree changes are ready to review.';
+    syncDiffSelectionControls();
   }
+  function syncDiffSelectionControls() {
+    const hunks = [...$('diff-files').querySelectorAll('input[type=checkbox]')];
+    const selected = hunks.filter((input) => input.checked).length;
+    const workActive = !!(state.queueActive || state.activeTaskId || state.launchingTaskId);
+    $('select-all-hunks').disabled = !hunks.length || selected === hunks.length;
+    $('clear-hunks').disabled = selected === 0;
+    $('adopt-hunks').disabled = selected === 0 || workActive;
+    const reason = workActive ? 'Wait for task runs and the queue to stop before applying changes.' : selected ? 'Apply the selected task changes to the base workspace.' : 'Select at least one change to apply.';
+    $('adopt-hunks').title = reason;
+    $('adopt-hunks').setAttribute('aria-description', reason);
+  }
+  let diffReviewPending = false;
+  let taskFileSearchRequestId = '';
   function taskFilePager(id, host, count, page, onPage) {
     let nav = $(id);
     if (!nav) { nav = document.createElement('nav'); nav.id = id; nav.className = 'task-file-pagination'; nav.setAttribute('aria-label', id.includes('search') ? 'Task search result pages' : 'Task file pages'); host.after(nav); }
@@ -3279,11 +5452,13 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   }
   function renderTaskFiles(data) {
     state.taskFilesTaskId = String(data.id || ''); state.taskFiles = Array.isArray(data.files) ? data.files : []; state.taskFilesPage = 0; state.taskFilesTruncated = data.truncated === true;
+    taskFileSearchRequestId = '';
     const scope = data.scope === 'workspace' ? 'workspace' : 'prepared worktree'; $('task-files-title').textContent = 'Task files · ' + String(data.title || data.id || 'task') + ' · ' + scope; $('task-files').hidden = false;
     state.taskSearchResult = null; state.taskSearchPage = 0;
     $('task-file-search-results').replaceChildren(); $('task-file-search-status').textContent = ''; $('task-file-search-query').value = '';
     const searchPager = $('task-file-search-pagination'); if (searchPager) { searchPager.replaceChildren(); searchPager.hidden = true; }
     renderTaskFileListPage();
+    if (taskFilesReturnFocus && document.activeElement === taskFilesReturnFocus) $('task-file-search-query').focus({ preventScroll: true });
   }
   function renderTaskSearchPage() {
     const data = state.taskSearchResult, host = $('task-file-search-results');
@@ -3305,7 +5480,8 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     taskFilePager('task-file-search-pagination', host, matches.length, page, next => { state.taskSearchPage = next; renderTaskSearchPage(); });
   }
   function renderTaskSearchResults(data) {
-    if (String(data.id || '') !== state.taskFilesTaskId) return;
+    if (String(data.id || '') !== state.taskFilesTaskId || !taskFileSearchRequestId || data.requestId !== taskFileSearchRequestId) return;
+    taskFileSearchRequestId = '';
     state.taskSearchResult = data; state.taskSearchPage = 0; renderTaskSearchPage();
   }
   const outputBuffers = new Map(), outputPanelOpen = new Map(), pendingOutputIds = new Set();
@@ -3343,9 +5519,12 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     for (const taskId of pendingOutputIds) {
       const card = [...$('tasks').querySelectorAll('.task-card')].find((item) => item.dataset.taskId === taskId);
       if (!card) continue;
+      const existingOutput = card.querySelector('.task-live-output');
+      const existingPre = existingOutput?.querySelector('pre');
+      const wasFollowingOutput = !existingPre || existingPre.scrollHeight - existingPre.scrollTop - existingPre.clientHeight < 32;
       const output = renderTaskOutput(card, taskId, true);
       if (output?.panel && !outputPanelOpen.has(taskId)) output.panel.open = true;
-      if (output?.panel.open) output.pre.scrollTop = output.pre.scrollHeight;
+      if (output?.panel.open && wasFollowingOutput) output.pre.scrollTop = output.pre.scrollHeight;
       updated = taskId;
     }
     pendingOutputIds.clear();
@@ -3357,32 +5536,97 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     if (!outputFrame) outputFrame = requestAnimationFrame(flushTaskOutput);
   }
   let quickTitleManuallyEdited = false;
-  let quickTaskReturnFocus = null;
-  function suggestQuickTaskTitle() {
-    if (quickTitleManuallyEdited) return;
-    const goal = $('quick-goal').value.trim().replace(/\s+/gu, ' ');
-    let title = goal.split(/(?<=[.!?])\s+/u, 1)[0] || '';
-    if (title.length > 72) title = `${title.slice(0, 69).replace(/\s+\S*$/u, '')}…`;
-    $('quick-title').value = title;
+  let quickTaskReturnFocus = null, quickTaskReturnTab = 'board', quickTaskDraftDirty = false;
+  let quickTaskDiscardRequestId = '';
+  const settleQuickTaskDiscard = (confirmed) => {
+    quickTaskDiscardRequestId = '';
+    if (!confirmed) { $('wizard-close').disabled = false; $('wizard-save').disabled = false; return; }
+    quickTaskDraftDirty = false;
+    beginNewQuickTask();
+  };
+  const rememberQuickTaskReturn = () => {
+    quickTaskReturnTab = activeMultiplexerTab === 'quick-task' ? 'board' : activeMultiplexerTab;
+    const activeElement = document.activeElement;
+    quickTaskReturnFocus = activeElement && activeElement !== document.body && activeElement !== tabButtons.get('quick-task')
+      ? activeElement : tabButtons.get(quickTaskReturnTab) || $('guided-setup');
+  };
+  const showQuickTask = () => {
+    $('setup-wizard').hidden = false;
+    selectMultiplexerTab('quick-task', { focusContent: false });
+    $('setup-wizard').scrollIntoView({ block: 'start', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
+    $('quick-goal').focus({ preventScroll: true });
+  };
+  function showQuickFieldError(field, message) { const error = $(`${field.id}-error`); field.setAttribute('aria-invalid', 'true'); if (error) { field.setAttribute('aria-errormessage', error.id); error.textContent = message; error.hidden = false; } statusText(message, true); field.focus({ preventScroll: true }); }
+  function clearQuickFieldError(field) { const error = $(`${field.id}-error`); if (!field.hasAttribute('aria-invalid') && (!error || error.hidden)) return; const previous = error?.textContent || ''; field.removeAttribute('aria-invalid'); field.removeAttribute('aria-errormessage'); if (error) { error.textContent = ''; error.hidden = true; } if (previous && $('status').textContent === previous) statusText('Ready to save.'); }
+  function updateQuickTitleSuggestionControl() {
+    const button = $('quick-title-suggest');
+    button.disabled = !$('quick-goal').value.trim();
+    button.title = button.disabled ? 'Describe the outcome before suggesting a task title.' : 'Replace the task title with a suggestion from the current outcome.';
   }
-  const createQuickTask = () => {
-    if (!$('setup-wizard').hidden) { $('setup-wizard').scrollIntoView({ block: 'start', behavior: 'smooth' }); $('quick-goal').focus({ preventScroll: true }); return; }
-    if (!state.hasWorkspace) { statusText('Open a workspace folder before creating a task.', true); return; }
-    if (state.tasks.length >= 100) { statusText('The task board is full. Archive or delete a task before creating another.', true); return; }
-    quickTaskReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : $('guided-setup');
+  function suggestQuickTaskTitle() {
+    if (!quickTitleManuallyEdited) {
+      const goal = $('quick-goal').value.trim().replace(/\s+/gu, ' ');
+      let title = goal.split(/(?<=[.!?])\s+/u, 1)[0] || '';
+      if (title.length > 72) title = `${title.slice(0, 69).replace(/\s+\S*$/u, '')}…`;
+      $('quick-title').value = title;
+      if (title) clearQuickFieldError($('quick-title'));
+    }
+    updateQuickTitleSuggestionControl();
+  }
+  const beginNewQuickTask = (discardConfirmed = false) => {
+    if ((state.editorDraftDirty || state.graphConfigDraftDirty) && !discardConfirmed) return requestEditorDiscard(() => beginNewQuickTask(true), { clearGraph: true });
+    if (!state.hasWorkspace) {
+      selectMultiplexerTab('projects');
+      statusText('Add a project folder before creating a task.');
+      addWorkspaceProject.focus({ preventScroll: true });
+      return false;
+    }
+    if (state.tasks.length >= 100) { statusText('The task board is full. Archive or delete a task before creating another.', true); return false; }
+    rememberQuickTaskReturn();
     clearEditorDraft(); clearGraphDraft(); state.quickCreateBusy = false;
+    quickTaskDraftDirty = false;
     quickTitleManuallyEdited = false;
-    $('quick-title').value = ''; $('quick-goal').value = ''; $('quick-agent').value = ''; $('quick-template').value = '';
+    $('quick-title').value = ''; $('quick-goal').value = ''; $('quick-agent').value = ''; $('quick-template').value = ''; for (const id of ['quick-title', 'quick-goal']) clearQuickFieldError($(id)); updateQuickTitleSuggestionControl();
+    $('quick-edits').checked = state.newTaskDefaults?.edits === true; $('quick-local-tools').checked = state.newTaskDefaults?.commands === true; $('quick-auto-approve').checked = state.newTaskDefaults?.autoApproveRun === true;
     updateAgentIdentity('quick-agent', 'quick-agent-identity');
     $('task-id').value = '';
     for (const id of ['quick-title', 'quick-goal', 'quick-agent']) $(id).disabled = false;
-    $('wizard-save').disabled = false; $('setup-wizard').hidden = false;
-    $('setup-wizard').scrollIntoView({ block: 'start', behavior: 'smooth' });
-    $('quick-goal').focus({ preventScroll: true });
+    $('wizard-close').disabled = false; $('wizard-save').disabled = false; $('wizard-save').textContent = 'Save task draft';
+    showQuickTask();
+    if (taskConfigDialog.open) {
+      // The quick-task form is a separate flow. Close the old task editor so its
+      // stale fields cannot be saved after beginNewQuickTask clears task-id.
+      taskDialogReturnFocus = $('quick-goal');
+      taskConfigDialog.close();
+    }
+    return true;
   };
-  $('guided-setup').onclick = () => { createQuickTask(); selectMultiplexerTab('quick-task'); };
-  $('open-team-planner').onclick = () => { selectMultiplexerTab('team-planner'); $('team-planner').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
-  $('close-team-planner').onclick = () => { if (state.teamPlanBusy) return; selectMultiplexerTab('board'); };
+  const createQuickTask = () => {
+    if (!$('setup-wizard').hidden) {
+      if (quickTaskDraftDirty) {
+        if (quickTaskDiscardRequestId) return false;
+        quickTaskDiscardRequestId = `quick-task-discard-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        $('wizard-close').disabled = true; $('wizard-save').disabled = true;
+        post('confirmDiscardQuickTask', { requestId: quickTaskDiscardRequestId });
+        return false;
+      }
+      $('setup-wizard').scrollIntoView({ block: 'start', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); $('quick-goal').focus({ preventScroll: true }); return true;
+    }
+    if (quickTaskDraftDirty) { rememberQuickTaskReturn(); showQuickTask(); return true; }
+    return beginNewQuickTask();
+  };
+  const openQuickTaskTab = () => {
+    if (!$('setup-wizard').hidden) { createQuickTask(); return; }
+    if (quickTaskDraftDirty) { rememberQuickTaskReturn(); showQuickTask(); }
+    else createQuickTask();
+    if (preserveTabFocusOnActivation && activeMultiplexerTab === 'quick-task') tabButtons.get('quick-task')?.focus({ preventScroll: true });
+  };
+  $('guided-setup').onclick = openQuickTaskTab;
+  $('open-team-planner').onclick = () => { selectMultiplexerTab('team-planner'); $('team-planner').scrollIntoView({ block: 'start', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); };
+  $('kanban-first-run-quick')?.addEventListener('click', () => $('guided-setup').click());
+  $('kanban-first-run-team')?.addEventListener('click', () => $('open-team-planner').click());
+  $('kanban-first-run-queue')?.addEventListener('click', () => $('queue-all-pending-header').click());
+  $('close-team-planner').onclick = () => { if (state.teamPlanBusy) return; selectMultiplexerTab('board'); tabButtons.get('board')?.focus({ preventScroll: true }); };
   $('team-plan-template').onchange = updateTeamPlanGlobalSummary; $('team-plan-apply-template').onchange = updateTeamPlanGlobalSummary;
   $('load-team-specification').onclick = () => {
     $('load-team-specification').disabled = true;
@@ -3390,14 +5634,27 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     $('team-plan-status').textContent = 'Choose a Markdown or text specification file…';
     post('loadTeamSpecification');
   };
+  const startTeamPlan = (goal, taskTemplateId) => {
+    state.teamPlan = null; state.teamPlanId = ''; state.teamPlanBusy = true; $('team-plan-preview').replaceChildren();
+    state.teamPlanDraftDirty = false; $('team-plan-model').textContent = ''; $('team-plan-status').textContent = 'Drafting a task plan with the configured Planning model…'; $('team-plan-status').tabIndex = -1; $('team-plan-status').focus({ preventScroll: true }); updateTeamPlanControls(); updateTeamPlanGlobalSummary();
+    post('createTeamPlan', { goal, taskTemplateId });
+  };
   $('create-team-plan').onclick = () => {
     const goal = $('team-goal').value.trim();
     if (!goal) { $('team-plan-status').textContent = 'Describe the outcome before drafting a plan.'; $('team-goal').focus(); return; }
-    state.teamPlan = null; state.teamPlanId = ''; state.teamPlanBusy = true; $('team-plan-preview').replaceChildren();
-    $('team-plan-model').textContent = ''; $('team-plan-status').textContent = 'Drafting a task plan with the configured Planning model…'; updateTeamPlanControls();
-    post('createTeamPlan', { goal, taskTemplateId: $('team-plan-apply-template').checked ? $('team-plan-template').value : '' });
+    const taskTemplateId = $('team-plan-apply-template').checked ? $('team-plan-template').value : '';
+    if (state.teamPlan) {
+      if (pendingTeamPlanReplaceRequestId) return;
+      pendingTeamPlanReplaceDraft = { goal, taskTemplateId };
+      pendingTeamPlanReplaceRequestId = `team-plan-replace-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      $('create-team-plan').disabled = true; $('create-team-plan').textContent = 'Confirming…';
+      $('create-team-plan').setAttribute('aria-busy', 'true');
+      $('team-plan-status').textContent = 'Waiting for confirmation to replace the current proposal…';
+      vscode.postMessage({ command: 'confirmReplaceTeamPlan', requestId: pendingTeamPlanReplaceRequestId }); return;
+    }
+    startTeamPlan(goal, taskTemplateId);
   };
-  $('save-team-plan').onclick = () => {
+  teamPlanSaveButton.onclick = () => {
     if (!state.teamPlan || !state.teamPlanId) return;
     const cards = [...$('team-plan-preview').querySelectorAll('.team-plan-card')];
     const tasks = cards.map(card => ({
@@ -3428,35 +5685,54 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     post('saveTeamPlan', { planId: state.teamPlanId, tasks });
   };
   $('team-plan-preview').addEventListener('input', (event) => {
-    if (event.target.matches('[data-plan-field]')) event.target.removeAttribute('aria-invalid');
+    if (event.target.matches('[data-plan-field]')) { event.target.removeAttribute('aria-invalid'); markTeamPlanDirty(); if (event.target.matches('[data-plan-field="title"]')) updateTeamPlanTaskTitle(event.target.closest('.team-plan-card')); }
   });
   $('team-plan-preview').addEventListener('change', (event) => {
+    if (event.target.matches('[data-plan-field], [data-plan-dependency]')) markTeamPlanDirty();
     if (event.target.matches('[data-plan-field="agentId"], [data-plan-field="reviewRequired"]')) updateTeamPlanStages();
   });
-  $('quick-title').addEventListener('input', () => { quickTitleManuallyEdited = true; $('quick-title').removeAttribute('aria-invalid'); });
-  $('quick-goal').addEventListener('input', () => { $('quick-goal').removeAttribute('aria-invalid'); suggestQuickTaskTitle(); });
-  $('wizard-close').onclick = () => {
+  $('quick-title').addEventListener('input', () => { quickTitleManuallyEdited = true; clearQuickFieldError($('quick-title')); });
+  $('quick-goal').addEventListener('input', () => { clearQuickFieldError($('quick-goal')); suggestQuickTaskTitle(); });
+  $('quick-title-suggest').onclick = () => { quickTitleManuallyEdited = false; suggestQuickTaskTitle(); $('quick-title').removeAttribute('aria-invalid'); $('quick-title').focus({ preventScroll: true }); statusText('Task title suggested from the current outcome. Edit it if needed.'); };
+  const closeQuickTask = () => {
     if (state.quickCreateBusy) return;
     $('setup-wizard').hidden = true;
-    const target = quickTaskReturnFocus?.isConnected && !quickTaskReturnFocus.disabled && quickTaskReturnFocus.getClientRects().length ? quickTaskReturnFocus : $('guided-setup');
-    quickTaskReturnFocus = null; target?.focus();
+    const returnTab = tabButtons.has(quickTaskReturnTab) ? quickTaskReturnTab : 'board';
+    selectMultiplexerTab(returnTab, { focusContent: false });
+    const target = quickTaskReturnFocus?.isConnected && !quickTaskReturnFocus.disabled && quickTaskReturnFocus.getClientRects().length ? quickTaskReturnFocus : tabButtons.get(returnTab);
+    quickTaskReturnFocus = null; quickTaskReturnTab = 'board'; target?.focus();
+  };
+  $('wizard-close').onclick = () => {
+    if (state.quickCreateBusy || quickTaskDiscardRequestId) return;
+    closeQuickTask();
   };
   $('wizard-configure-provider').onclick = () => post('configureProvider');
   $('quick-template-use').onclick = () => { const id = $('quick-template').value; if (!id) return; $('quick-template-use').disabled = true; statusText('Creating an editable task draft from the saved setup…'); post('createTaskFromTemplate', { id }); };
   $('wizard-save').onclick = () => {
     const title = $('quick-title').value.trim(), goal = $('quick-goal').value.trim();
-    if (!goal) { $('quick-goal').setAttribute('aria-invalid', 'true'); statusText('Describe the outcome before saving.', true); $('quick-goal').focus(); return; }
-    if (!title) { $('quick-title').setAttribute('aria-invalid', 'true'); statusText('Add a task title before saving.', true); $('quick-title').focus(); return; }
-    state.quickCreateBusy = true; $('wizard-save').disabled = true; $('wizard-close').disabled = true;
-    post('createQuickTask', { title, goal, agentId: $('quick-agent').value });
+    if (!goal) { showQuickFieldError($('quick-goal'), 'Describe the outcome before saving.'); return; }
+    if (!title) { showQuickFieldError($('quick-title'), 'Add a task title before saving.'); return; }
+    state.quickCreateBusy = true; $('wizard-save').disabled = true; $('wizard-save').textContent = 'Saving…'; $('wizard-close').disabled = true;
+    post('createQuickTask', { title, goal, agentId: $('quick-agent').value, edits: $('quick-edits').checked, allowLocalTools: $('quick-local-tools').checked, autoApproveRun: $('quick-auto-approve').checked });
     statusText('Saving task draft…');
   };
+  $('kanban-view-button').setAttribute('aria-controls', 'kanban-board');
+  $('flow-view-button').setAttribute('aria-controls', 'flow-view');
+  $('queue-view-button').setAttribute('aria-controls', 'task-queue-view');
   $('kanban-view-button').onclick = () => { taskView = 'kanban'; syncTaskView(); saveTaskView(); };
   $('flow-view-button').onclick = () => { taskView = 'flow'; syncTaskView(); saveTaskView(); };
   $('queue-view-button').onclick = () => { taskView = 'queue'; syncTaskView(); saveTaskView(); };
   const sessionHeading = document.createElement('p'); sessionHeading.id = 'active-session-heading'; sessionHeading.className = 'active-session-heading'; document.querySelector('header>div')?.append(sessionHeading);
   $('new-session').onclick = () => post('newSession');
   $('manage-sessions').onclick = () => post('manageSessions');
+  $('configure-tracker-source').onclick = () => post('configureTrackerSource');
+  $('sync-tracker-source').onclick = () => post('syncTrackerSource');
+  $('sync-task-tracker').onclick = () => {
+    if (state.editorDraftDirty) { statusText('Save or discard the task edits before publishing them.', true); return; }
+    const task = state.tasks.find(item => item.id === state.selectedId);
+    if (!task || !task.id || $('sync-task-tracker').disabled) return;
+    post('syncTaskWithTracker', { id: task.id });
+  };
   $('agent-roster').open = agentRosterOpen;
   $('agent-roster').addEventListener('toggle', () => {
     agentRosterOpen = $('agent-roster').open;
@@ -3469,16 +5745,18 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     saveKanbanView(); renderKanban();
     $('agent-roster-modes').querySelector(`[data-team-mode="${agentRosterMode}"]`)?.focus();
   });
-  $('kanban-search').title = 'Search tasks, agents and message history · keyboard shortcut /';
-  $('kanban-search').setAttribute('aria-description', 'Matches task title and instructions, assigned agents and delegated roles, follow-up source, labels, worktree branch and base, and collaboration message participants, task IDs and text.');
-  $('kanban-search').parentElement.firstChild.textContent = 'Search tasks, agents & roles ';
+  $('kanban-search').title = 'Search non-archived tasks, agents and message history · keyboard shortcut /';
+  $('kanban-search').setAttribute('aria-keyshortcuts', '/');
+  $('kanban-search').setAttribute('aria-description', 'Searches non-archived tasks only. Matches task title and instructions, assigned agents and delegated roles, follow-up source, labels, worktree branch and base, and collaboration message participants, task IDs and text.');
+  const searchCaption = document.createElement('span'); searchCaption.className = 'kanban-search-caption'; searchCaption.append(document.createTextNode('Search tasks, agents & roles '));
   const searchShortcut = document.createElement('kbd'); searchShortcut.className = 'keyboard-hint'; searchShortcut.textContent = '/'; searchShortcut.setAttribute('aria-hidden', 'true');
-  $('kanban-search').parentElement.insertBefore(searchShortcut, $('kanban-search'));
+  searchCaption.append(searchShortcut); $('kanban-search').parentElement.replaceChild(searchCaption, $('kanban-search').parentElement.firstChild);
   $('new-task').title = 'Create a task draft · keyboard shortcut N';
   const taskShortcut = document.createElement('kbd'); taskShortcut.className = 'keyboard-hint'; taskShortcut.textContent = 'N';
   taskShortcut.setAttribute('aria-hidden', 'true');
   $('new-task').append(document.createTextNode(' '), taskShortcut);
-  $('switch-task-worktree').title = 'Switch between open projects and prepared task worktrees';
+  $('switch-task-worktree').title = 'Switch between open projects and prepared task worktrees · Ctrl+Tab';
+  $('switch-task-worktree').setAttribute('aria-description', $('switch-task-worktree').title);
   $('kanban-search').addEventListener('input', () => { kanbanSearch = $('kanban-search').value.slice(0, 160); kanbanActiveView = ''; saveKanbanView(); renderKanban(); });
   $('kanban-search').addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && $('kanban-search').value) {
@@ -3494,12 +5772,22 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   $('kanban-group-by').addEventListener('change', () => { kanbanGroupBy = $('kanban-group-by').value === 'agent' ? 'agent' : 'status'; kanbanActiveView = ''; saveKanbanView(); renderKanban(); });
   $('kanban-saved-view').addEventListener('change', () => {
     const view = kanbanSavedViews.find((item) => item.name === $('kanban-saved-view').value);
-    if (!view) { kanbanActiveView = ''; saveKanbanView(); syncSavedKanbanViews(); return; }
+    if (!view) { kanbanActiveView = ''; saveKanbanView(); renderKanban(); return; }
     kanbanActiveView = view.name; kanbanSearch = view.search; kanbanFilter = view.filter; kanbanPriorityFilter = view.priority; kanbanDueFilter = view.due || 'all'; kanbanLabelFilter = view.label; kanbanAgentFilter = view.agent || ''; kanbanRoleFilter = view.role || ''; kanbanGroupBy = view.groupBy || 'status';
-    $('kanban-search').value = kanbanSearch; $('kanban-filter').value = kanbanFilter; $('kanban-priority-filter').value = kanbanPriorityFilter; $('kanban-due-filter').value = kanbanDueFilter; $('kanban-view-name').value = view.name;
+    $('kanban-search').value = kanbanSearch; $('kanban-filter').value = kanbanFilter; $('kanban-priority-filter').value = kanbanPriorityFilter; $('kanban-due-filter').value = kanbanDueFilter; $('kanban-group-by').value = kanbanGroupBy; $('kanban-view-name').value = view.name;
     saveKanbanView(); renderKanban();
   });
   $('kanban-view-name').addEventListener('input', updateSaveKanbanViewAction);
+  $('kanban-view-name').setAttribute('aria-required', 'true');
+  $('kanban-view-name').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    if ($('kanban-save-view').disabled) {
+      if (!$('kanban-view-name').value.trim()) statusText('Enter a name for this saved view.', true);
+      return;
+    }
+    $('kanban-save-view').click();
+  });
   $('kanban-save-view').addEventListener('click', () => {
     const name = $('kanban-view-name').value.trim();
     if (!name) { statusText('Enter a name for this saved view.', true); $('kanban-view-name').focus(); return; }
@@ -3507,39 +5795,81 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     const index = kanbanSavedViews.findIndex((item) => item.name.toLowerCase() === name.toLowerCase());
     if (index < 0 && kanbanSavedViews.length >= 12) { statusText('You can save up to 12 Kanban views. Delete one before adding another.', true); return; }
     if (index < 0) kanbanSavedViews.push(view); else kanbanSavedViews[index] = view;
-    kanbanActiveView = name; saveKanbanView(); syncSavedKanbanViews(); statusText(`${index < 0 ? 'Saved' : 'Updated'} Kanban view “${name}”.`);
+    kanbanActiveView = name; saveKanbanView(); syncSavedKanbanViews(); renderKanban(); statusText(`${index < 0 ? 'Saved' : 'Updated'} Kanban view “${name}”.`);
   });
   $('kanban-delete-view').addEventListener('click', () => {
     const name = $('kanban-saved-view').value;
     if (!name) return;
     kanbanSavedViews = kanbanSavedViews.filter((view) => view.name !== name);
     if ($('kanban-view-name').value.trim().toLowerCase() === name.toLowerCase()) $('kanban-view-name').value = '';
-    kanbanActiveView = ''; saveKanbanView(); syncSavedKanbanViews(); statusText(`Deleted Kanban view “${name}”.`);
+    kanbanActiveView = ''; saveKanbanView(); syncSavedKanbanViews(); renderKanban(); $('kanban-saved-view').focus(); statusText(`Deleted Kanban view “${name}”.`);
   });
   $('kanban-export-views').addEventListener('click', () => post('exportKanbanViews', { views: kanbanSavedViews }));
   $('kanban-import-views').addEventListener('click', () => post('importKanbanViews'));
   $('kanban-reset').addEventListener('click', () => {
+    const resetSavedView = !!kanbanActiveView;
     kanbanSearch = ''; kanbanFilter = 'all'; kanbanPriorityFilter = 'all'; kanbanDueFilter = 'all'; kanbanLabelFilter = ''; kanbanRoleFilter = ''; kanbanActiveView = '';
-    $('kanban-search').value = ''; $('kanban-filter').value = 'all'; $('kanban-priority-filter').value = 'all'; $('kanban-due-filter').value = 'all'; $('kanban-label-filter').value = ''; kanbanAgentFilter = ''; $('kanban-agent-filter').value = ''; kanbanGroupBy = 'status'; $('kanban-group-by').value = 'status';
+    $('kanban-search').value = ''; $('kanban-filter').value = 'all'; $('kanban-priority-filter').value = 'all'; $('kanban-due-filter').value = 'all'; $('kanban-label-filter').value = ''; kanbanAgentFilter = ''; $('kanban-agent-filter').value = '';
+    if (resetSavedView) { kanbanGroupBy = 'status'; $('kanban-group-by').value = 'status'; }
     saveKanbanView(); renderKanban(); $('kanban-search').focus();
+    const activeCount = state.tasks.filter((task) => !task.archived).length;
+    statusText(`${resetSavedView ? 'Saved view reset' : 'Kanban filters cleared'}. ${activeCount} active task${activeCount === 1 ? '' : 's'} shown.`);
   });
   $('new-task').onclick = createQuickTask;
   $('delegate-task').onclick = () => post('delegateToAgent');
-  $('executor').onchange = () => { $('cli-config-details').hidden = $('executor').value !== 'cli'; $('cli-config-details').open = $('executor').value === 'cli'; $('resume-on-rate-limit').disabled = $('executor').value === 'cli'; syncModeControls(); };
+  $('executor').onchange = () => { $('cli-config-details').hidden = $('executor').value !== 'cli'; $('cli-config-details').open = $('executor').value === 'cli'; $('resume-on-rate-limit').disabled = $('executor').value === 'cli'; if ($('executor').value !== 'cli') clearTaskFieldInvalid($('cli-args')); syncModeControls(); };
   $('cli-mode').onchange = () => { if ($('cli-mode').value !== 'detached') $('auto-restart-cli').checked = false; syncModeControls(); };
   $('mode').onchange = syncModeControls;
   $('tool-restrict').onchange = syncModeControls;
-  $('refresh').onclick = () => post('refresh');
+  $('refresh').onclick = () => {
+    const button = $('refresh');
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = 'Refreshing…';
+    statusText('Refreshing Fleet and workspace resources…');
+    post('refresh');
+  };
+  for (const input of [permissionScopeGlobal, permissionScopeWorkspace, permissionScopeTask, permissionScopeNewTask]) {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      selectedPermissionScope = input.value;
+      saveKanbanView();
+      renderPermissionSettings();
+    });
+  }
+  for (const { field, input, reset } of permissionControls) {
+    input.addEventListener('change', () => {
+      const message = { scope: selectedPermissionScope, field, enabled: input.checked };
+      if (selectedPermissionScope === 'task') {
+        const task = state.tasks.find(item => item.id === state.selectedId && !item.archived);
+        if (!task || task.executor !== 'builtin') return;
+        message.id = task.id;
+      }
+      post('setPermissionSetting', message);
+    });
+    reset.onclick = () => {
+      const message = { scope: selectedPermissionScope, field, enabled: null };
+      if (selectedPermissionScope === 'task') {
+        const task = state.tasks.find(item => item.id === state.selectedId && !item.archived);
+        if (!task || task.executor !== 'builtin') return;
+        message.id = task.id;
+      }
+      post('setPermissionSetting', message);
+    };
+  }
+  $('global-auto-approve').onchange = () => post('setPermissionSetting', { scope: 'global', field: 'autoApproveRun', enabled: $('global-auto-approve').checked });
   $('switch-task-worktree').onclick = () => post('switchTaskWorktree');
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Tab' && event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) { event.preventDefault(); post('switchTaskWorktree'); return; }
-    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const worktreeShortcut = event.key === 'Tab' && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing;
+    if (event.isComposing || (!worktreeShortcut && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey))) return;
     const target = event.target;
     const isEditing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
     if (event.key === 'Escape' && !$('setup-wizard').hidden && !state.quickCreateBusy) {
       $('wizard-close').click(); event.preventDefault(); return;
     }
+    if (!$('setup-wizard').hidden || document.querySelector('dialog[open]')) return;
     if (isEditing) return;
+    if (worktreeShortcut) { event.preventDefault(); post('switchTaskWorktree'); return; }
     if (event.key === '/' && taskView === 'kanban' && !$('kanban-board').hidden) {
       $('kanban-search').focus(); event.preventDefault(); return;
     }
@@ -3575,6 +5905,16 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     }
   });
   $('fleet-view-name').addEventListener('input', updateFleetSaveAction);
+  $('fleet-view-name').setAttribute('aria-required', 'true');
+  $('fleet-view-name').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    if ($('fleet-save-view').disabled) {
+      if (!$('fleet-view-name').value.trim()) $('fleet-action-status').textContent = 'Enter a name for this Fleet view.';
+      return;
+    }
+    $('fleet-save-view').click();
+  });
   $('fleet-saved-view').onchange = () => {
     if ($('fleet-saved-view').value) applyFleetView($('fleet-saved-view').value);
     else { state.fleetActiveView = ''; saveFleetView(); renderFleet(); }
@@ -3594,11 +5934,13 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   };
   $('fleet-delete-view').onclick = () => {
     const name = $('fleet-saved-view').value;
-    if (!name || !window.confirm(`Delete saved Fleet view “${name}”?`)) return;
-    fleetSavedViews = fleetSavedViews.filter((view) => view.name !== name);
-    if (state.fleetActiveView === name) state.fleetActiveView = '';
-    $('fleet-view-name').value = ''; $('fleet-action-status').textContent = `Deleted Fleet view “${name}”.`;
-    saveFleetView(); renderFleet();
+    const control = $('fleet-delete-view');
+    if (!name || pendingFleetViewDeleteRequestId) return;
+    pendingFleetViewDeleteName = name; pendingFleetViewDeleteFocus = document.activeElement instanceof HTMLElement ? document.activeElement : control;
+    pendingFleetViewDeleteRequestId = `fleet-view-delete-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    control.disabled = true; control.textContent = 'Confirming…'; control.setAttribute('aria-busy', 'true'); control.setAttribute('aria-label', `Confirming deletion of Fleet view ${name}`);
+    control.title = `Waiting for confirmation to delete saved Fleet view “${name}”.`; control.setAttribute('aria-description', control.title);
+    vscode.postMessage({ command: 'confirmDeleteFleetView', name, requestId: pendingFleetViewDeleteRequestId });
   };
   $('fleet-import-views').onclick = () => post('importFleetViews');
   $('fleet-export-views').onclick = () => {
@@ -3616,54 +5958,88 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
   };
   $('fleet-return').textContent = 'Return to Fleet task';
   $('fleet-return').title = 'Return to and focus the task you opened from Fleet.';
+  function clearFleetReturnTarget() {
+    state.fleetReturnTask = null;
+    saveFleetView();
+    $('fleet-return').hidden = true;
+    $('fleet-action-status').textContent = 'Cleared the Fleet return target. Your filters and search are unchanged.';
+    renderFleet();
+  }
   $('fleet-return').onclick = () => {
     const target = state.fleetReturnTask; if (!target) return;
-    $('fleet').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    if (!state.fleet.some((task) => task.id === target.id && task.workspaceRoot === target.workspaceRoot)) {
+      const incompleteScan = !!(state.fleetCoverageStale || state.fleetOmitted || state.fleetWorkspacesOmitted || state.fleetUnavailable?.length);
+      $('fleet-return').textContent = 'Clear return target';
+      $('fleet-return').title = incompleteScan
+        ? 'Dismiss the saved return target. The current Fleet scan may not include every project or task.'
+        : 'Dismiss the saved return target, which is not present in the current Fleet results.';
+      $('fleet-return').onclick = clearFleetReturnTarget;
+      $('fleet-action-status').textContent = incompleteScan
+        ? 'The return target is not in the loaded Fleet results; some projects or tasks may be omitted. Check “Why is some work missing?” or clear the target.'
+        : 'The return target is not in the current Fleet results. Refresh to check again or clear the target.';
+      return;
+    }
+    $('fleet').scrollIntoView({ block: 'start', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
     requestAnimationFrame(() => {
-      let card = [...$('fleet-tasks').querySelectorAll('[data-fleet-task-id]')].find((item) => item.dataset.fleetTaskId === target.id && item.dataset.workspaceRoot === target.workspaceRoot);
-      if (!card && state.fleet.some((item) => item.id === target.id && item.workspaceRoot === target.workspaceRoot)) {
-        state.fleetFilter = 'all'; state.fleetAgentFilter = ''; state.fleetSearch = ''; state.fleetActiveView = ''; state.fleetScrollTop = 0;
-        $('fleet-search').value = '';
-        saveFleetView(); renderFleet();
-        card = [...$('fleet-tasks').querySelectorAll('[data-fleet-task-id]')].find((item) => item.dataset.fleetTaskId === target.id && item.dataset.workspaceRoot === target.workspaceRoot);
-        $('fleet-action-status').textContent = 'Fleet filters were cleared to reveal the task you opened.';
+      renderFleet();
+      const card = [...$('fleet-tasks').querySelectorAll('[data-fleet-task-id]')].find((item) => item.dataset.fleetTaskId === target.id && item.dataset.workspaceRoot === target.workspaceRoot);
+      if (card) { card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' }); $('fleet-action-status').textContent = 'Returned to the task opened from Fleet; your filters and search are unchanged.'; }
+      else {
+        const incompleteScan = !!(state.fleetCoverageStale || state.fleetOmitted || state.fleetWorkspacesOmitted || state.fleetUnavailable?.length);
+        $('fleet-return').textContent = 'Clear return target';
+        $('fleet-return').title = incompleteScan
+          ? 'Dismiss the saved return target. The current Fleet scan may not include every project or task.'
+          : 'Dismiss the saved return target, which is not present in the current Fleet results.';
+        $('fleet-return').onclick = clearFleetReturnTarget;
+        $('fleet-action-status').textContent = incompleteScan
+          ? 'The return target is not in the loaded Fleet results; some projects or tasks may be omitted. Check “Why is some work missing?” or clear the target.'
+          : 'The return target is not in the current Fleet results. Refresh to check again or clear the target.';
       }
-      if (card) card.focus({ preventScroll: true });
-      else $('fleet-action-status').textContent = 'That task is no longer available in the current Fleet results. Refresh Fleet to check again.';
     });
   };
-  $('review-diffs').onclick = () => { selectMultiplexerTab('review'); post('reviewTaskDiffs'); };
-  $('close-task-files').onclick = () => { state.taskFilesTaskId = ''; state.taskFiles = []; state.taskFilesPage = 0; state.taskSearchResult = null; state.taskSearchPage = 0; $('task-files').hidden = true; $('task-file-list').replaceChildren(); $('task-file-search-results').replaceChildren(); $('task-file-search-status').textContent = ''; $('task-file-search-query').value = ''; for (const id of ['task-file-list-pagination', 'task-file-search-pagination']) { const nav = $(id); if (nav) { nav.replaceChildren(); nav.hidden = true; } } };
-  $('search-task-files').onclick = () => { const query = $('task-file-search-query').value; if (!query.trim() || !state.taskFilesTaskId) { $('task-file-search-status').textContent = 'Enter text and open a task file browser first.'; return; } state.taskSearchResult = null; state.taskSearchPage = 0; $('task-file-search-results').replaceChildren(); taskFilePager('task-file-search-pagination', $('task-file-search-results'), 0, 0, () => {}); $('task-file-search-status').textContent = 'Searching bounded task files…'; post('searchTaskFiles', { id: state.taskFilesTaskId, query }); };
-  $('task-file-search-query').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); $('search-task-files').click(); } });
-  $('close-diff-review').onclick = () => { $('diff-files').replaceChildren(); selectMultiplexerTab('board'); };
-  $('select-all-hunks').onclick = () => $('diff-files').querySelectorAll('input[type=checkbox]').forEach((input) => { input.checked = true; });
-  $('clear-hunks').onclick = () => $('diff-files').querySelectorAll('input[type=checkbox]').forEach((input) => { input.checked = false; });
+  $('review-diffs').onclick = () => { if (diffReviewPending) return; diffReviewPending = true; selectMultiplexerTab('review'); $('diff-files').replaceChildren(); $('diff-review-status').textContent = 'Checking task worktree changes…'; syncDiffSelectionControls(); post('reviewTaskDiffs'); };
+  $('close-task-files').onclick = () => { taskFileSearchRequestId = ''; state.taskFilesTaskId = ''; state.taskFiles = []; state.taskFilesPage = 0; state.taskSearchResult = null; state.taskSearchPage = 0; $('task-files').hidden = true; $('task-file-list').replaceChildren(); $('task-file-search-results').replaceChildren(); $('task-file-search-status').textContent = ''; $('task-file-search-query').value = ''; for (const id of ['task-file-list-pagination', 'task-file-search-pagination']) { const nav = $(id); if (nav) { nav.replaceChildren(); nav.hidden = true; } } const target = taskFilesReturnFocus?.isConnected && !taskFilesReturnFocus.disabled && taskFilesReturnFocus.getClientRects().length ? taskFilesReturnFocus : tabButtons.get(activeMultiplexerTab) || tabButtons.get('board'); taskFilesReturnFocus = null; target?.focus({ preventScroll: true }); };
+  $('search-task-files').onclick = () => { const query = $('task-file-search-query').value; if (!query.trim() || !state.taskFilesTaskId) { $('task-file-search-status').textContent = 'Enter text and open a task file browser first.'; return; } taskFileSearchRequestId = `task-file-search-${Date.now()}-${Math.random().toString(36).slice(2)}`; state.taskSearchResult = null; state.taskSearchPage = 0; $('task-file-search-results').replaceChildren(); taskFilePager('task-file-search-pagination', $('task-file-search-results'), 0, 0, () => {}); $('task-file-search-status').textContent = 'Searching bounded task files…'; post('searchTaskFiles', { id: state.taskFilesTaskId, query, requestId: taskFileSearchRequestId }); };
+  $('task-file-search-query').addEventListener('input', () => {
+    if (!taskFileSearchRequestId && !state.taskSearchResult) return;
+    taskFileSearchRequestId = ''; state.taskSearchResult = null; state.taskSearchPage = 0;
+    $('task-file-search-results').replaceChildren(); taskFilePager('task-file-search-pagination', $('task-file-search-results'), 0, 0, () => {});
+    $('task-file-search-status').textContent = 'Search text changed. Search again to update the results.';
+  });
+  $('task-file-search-query').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); $('search-task-files').click(); return; }
+    if (event.key !== 'Escape' || (!$('task-file-search-query').value && !taskFileSearchRequestId && !state.taskSearchResult)) return;
+    event.preventDefault(); $('task-file-search-query').value = ''; taskFileSearchRequestId = ''; state.taskSearchResult = null; state.taskSearchPage = 0;
+    $('task-file-search-results').replaceChildren(); taskFilePager('task-file-search-pagination', $('task-file-search-results'), 0, 0, () => {});
+    $('task-file-search-status').textContent = 'Search cleared. Enter text and search again to see task file matches.';
+  });
+  $('close-diff-review').onclick = () => { $('diff-files').replaceChildren(); selectMultiplexerTab('board'); tabButtons.get('board')?.focus({ preventScroll: true }); };
+  const setDiffHunkSelection = (selected) => {
+    $('diff-files').querySelectorAll('input[type=checkbox]').forEach((input) => { input.checked = selected; });
+    syncDiffSelectionControls();
+  };
+  $('select-all-hunks').onclick = () => setDiffHunkSelection(true);
+  $('clear-hunks').onclick = () => setDiffHunkSelection(false);
   $('adopt-hunks').onclick = () => { const selection = [...$('diff-files').querySelectorAll('input[type=checkbox]:checked')].map((input) => input.dataset.hunkId); if (selection.length) post('adoptDiffHunks', { selection }); };
-  $('diff-files').addEventListener('change', (event) => { if (event.target.matches('input[type=checkbox]')) $('adopt-hunks').disabled = !$('diff-files').querySelector('input[type=checkbox]:checked'); });
+  $('diff-files').addEventListener('change', (event) => { if (event.target.matches('input[type=checkbox]')) syncDiffSelectionControls(); });
   $('import-flow').onclick = () => post('importFlowBoard');
   $('migrate-relay-profiles').onclick = () => post('migrateRelayProfiles');
   $('export-flow').onclick = () => post('exportFlowBoard');
-  $('import-muxix').onclick = () => post('importMuxixBoard');
-  $('export-muxix').onclick = () => post('exportMuxixBoard');
-  $('import-automatix').onclick = () => post('importAutomatextiXWorkflow');
-  $('export-automatix').onclick = () => post('exportAutomatextiXWorkflow');
-  $('open-chat').onclick = () => post('openChat');
   $('remove-all-tasks').onclick = () => {
-    const tasks = (state.tasks || []).filter((task) => !task.archived);
+    const tasks = state.tasks || [];
     if (!tasks.length || $('remove-all-tasks').disabled) return;
-    if (!confirm(`Remove all ${tasks.length} task records from ${state.workspace || 'this project'}? Existing task worktrees and saved agent sessions will be kept.`)) return;
     post('removeAllTasks', { expectedTaskIds: state.tasks.map((task) => task.id) });
   };
-  $('export-trail').onclick = () => post('exportTrail');
-  $('send-trail').onclick = () => post('sendTrailToTrackix');
-  $('watch-trail').onclick = () => post('toggleTrailWatch');
-  $('workspace-picker').onchange = () => post('selectWorkspace', { root: $('workspace-picker').value });
+  $('reset-workspace').onclick = () => {
+    if (!state.hasWorkspace || taskWorkBusy() || state.workspaceSwitchBusy) return;
+    const tasks = state.tasks || [];
+    post('resetWorkspace', { expectedTaskIds: tasks.map((task) => task.id) });
+  };
   addWorkspaceProject.onclick = () => post('addWorkspaceProject');
   $('discover-task-tools').onclick = () => { $('tool-discovery-status').textContent = 'Inspecting the local native tool catalog…'; post('discoverTools'); };
   $('graph-zoom-in').onclick = () => updateGraphZoom(0.2);
   $('graph-zoom-out').onclick = () => updateGraphZoom(-0.2);
-  $('graph-fit').onclick = () => { state.graphZoom = 1; $('task-graph').scrollTo?.({ left: 0, top: 0 }); renderTaskGraph(state.tasks.filter((task) => !task.archived)); };
+  $('graph-fit').onclick = () => { state.graphZoom = 1; syncGraphZoomControls(true); $('task-graph').scrollTo?.({ left: 0, top: 0 }); renderTaskGraph(state.tasks.filter((task) => !task.archived)); };
   $('graph-align-left').onclick = () => alignSelected('x');
   $('graph-align-top').onclick = () => alignSelected('y');
   $('graph-distribute').onclick = distributeSelected;
@@ -3700,7 +6076,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       $('goal').value = suggestions[state.followupIndex]; markEditorDraftDirty(); state.followupPreview = true; state.followupAccepted = false;
       $('goal').setSelectionRange(0, $('goal').value.length); statusText(`Next step ${state.followupIndex + 1} of ${suggestions.length} · Tab cycles, Enter accepts, Enter again creates a dependent draft.`); return;
     }
-    if (event.key === 'Enter' && !event.shiftKey && state.followupPreview) {
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey && state.followupPreview) {
       event.preventDefault(); state.followupPreview = false; state.followupAccepted = true;
       $('goal').setSelectionRange($('goal').value.length, $('goal').value.length); statusText('Prompt accepted for editing. Press Enter again to create a dependent draft, or keep editing.'); return;
     }
@@ -3709,35 +6085,217 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       state.followupPreview = false; state.followupAccepted = false; return;
     }
   });
-  $('save-task').onclick = () => { try { const task = readForm(); if (editingGlobalTemplate) { const name = $('template-edit-name').value.trim(); if (!name) throw Error('Enter a template name first.'); post('updateTaskTemplate', { id: editingGlobalTemplate.id, task, name }); return; } post('saveTask', { task }); statusText(state.selectedId ? 'Task changes saved to the project board.' : 'Draft saved locally.'); } catch (error) { statusText(error.message, true); } };
+  $('save-task').onclick = () => {
+    const command = editingGlobalTemplate ? 'updateTaskTemplate' : 'saveTask';
+    if (pendingTaskAction) return;
+    let actionStarted = false;
+    try {
+      const task = readForm();
+      if (editingGlobalTemplate) {
+        const field = $('template-edit-name'), name = field.value.trim();
+        if (!name) { const message = 'Enter a template name first.'; field.setAttribute('aria-invalid', 'true'); templateEditNameError.textContent = message; templateEditNameError.hidden = false; field.focus({ preventScroll: true }); throw Error(message); }
+        field.removeAttribute('aria-invalid');
+        if (!beginTaskEditorAction(command)) return;
+        actionStarted = true; post(command, { id: editingGlobalTemplate.id, task, name }); statusText('Saving global task template…'); return;
+      }
+      if (!beginTaskEditorAction(command)) return;
+      actionStarted = true; post(command, { task }); statusText('Saving task to the project board…');
+    } catch (error) { if (actionStarted) finishTaskEditorAction(command, true); statusText(error.message, true); }
+  };
   $('task-template').onchange = fillTaskTemplates;
   $('use-task-template').onclick = () => { if ($('task-template').value) post('createTaskFromTemplate', { id: $('task-template').value }); };
-  $('edit-task-template').onclick = () => {
-    const template = state.taskTemplates.find(item => item.id === $('task-template').value);
-    if (!template) return;
+  const openTemplateEditor = (template) => {
     editingGlobalTemplate = structuredClone(template);
     clearEditorDraft(); clearGraphDraft(); state.selectedId = ''; state.selectedTaskIds = [];
     setForm({ ...template, id: `mux_template_edit_${template.id}`, status: 'draft' }); renderSkills(template.skillNames || []);
-    $('template-edit-name').value = template.name; templateEditBanner.hidden = false; taskConfigDialog.dataset.editingTemplate = 'true'; taskDialogTitle.textContent = 'Edit global task template'; $('save-task').textContent = 'Save template';
+    $('template-edit-name').value = template.name; $('template-edit-name').removeAttribute('aria-invalid'); templateEditNameError.textContent = ''; templateEditNameError.hidden = true; templateEditBanner.hidden = false; taskConfigDialog.dataset.editingTemplate = 'true'; taskDialogTitle.textContent = 'Edit global task template'; $('save-task').textContent = 'Save template';
     showTaskConfiguration(); $('template-edit-name').focus({ preventScroll: true });
   };
-  $('save-task-template').onclick = () => { try { const task = readForm(), name = $('task-template-name').value.trim(); if (!name) throw Error('Enter a template name first.'); if ($('executor').value === 'cli') throw Error('Only built-in task configurations can be saved as global templates.'); post('saveTaskTemplate', { task, name }); } catch (error) { statusText(error.message, true); } };
-  $('delete-task-template').onclick = () => { const id = $('task-template').value, template = state.taskTemplates.find(item => item.id === id); if (!template || !confirm(`Remove the global task template “${template.name}”? Existing tasks are unchanged.`)) return; post('deleteTaskTemplate', { id }); };
-  $('queue-task').onclick = () => { try { post('saveAndQueueTask', { task: readForm() }); } catch (error) { statusText(error.message, true); } };
-  $('schedule-task').onclick = () => { try { post('saveAndScheduleTask', { task: readForm(), scheduledAt: $('schedule-at').value }); } catch (error) { statusText(error.message, true); } };
-  $('run-task').onclick = () => { try { post('saveAndRunTask', { task: readForm() }); } catch (error) { statusText(error.message, true); } };
+  $('edit-task-template').onclick = () => {
+    const template = state.taskTemplates.find(item => item.id === $('task-template').value);
+    if (!template) return;
+    if (state.editorDraftDirty || state.graphConfigDraftDirty) { requestEditorDiscard(() => openTemplateEditor(template), { clearGraph: true }); return; }
+    openTemplateEditor(template);
+  };
+  $('save-task-template').onclick = () => { try { const task = readForm(), field = $('task-template-name'), name = field.value.trim(); if (!name) { const message = 'Enter a template name first.', error = $('task-template-name-error'); field.setAttribute('aria-invalid', 'true'); error.textContent = message; error.hidden = false; field.focus({ preventScroll: true }); throw Error(message); } field.removeAttribute('aria-invalid'); $('task-template-name-error').textContent = ''; $('task-template-name-error').hidden = true; if ($('executor').value === 'cli') throw Error('Only built-in task configurations can be saved as global templates.'); post('saveTaskTemplate', { task, name }); } catch (error) { statusText(error.message, true); } };
+  $('delete-task-template').onclick = () => {
+    const id = $('task-template').value, template = state.taskTemplates.find(item => item.id === id), control = $('delete-task-template');
+    if (!template || pendingTaskTemplateDeleteId) return;
+    pendingTaskTemplateDeleteId = id; pendingTaskTemplateDeleteFocus = document.activeElement instanceof HTMLElement ? document.activeElement : control;
+    pendingTaskTemplateDeleteRequestId = `template-delete-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    control.disabled = true; control.textContent = 'Confirming…'; control.setAttribute('aria-busy', 'true'); control.setAttribute('aria-label', `Confirming removal of ${template.name}`);
+    control.title = `Waiting for confirmation to remove ${template.name}. Existing tasks will not change.`; control.setAttribute('aria-description', control.title);
+    vscode.postMessage({ command: 'confirmDeleteTaskTemplate', id, requestId: pendingTaskTemplateDeleteRequestId });
+  };
+  $('queue-task').onclick = () => {
+    if (pendingTaskAction) return;
+    let actionStarted = false;
+    try { const task = readForm({ requireGoal: true }); if (!beginTaskEditorAction('saveAndQueueTask')) return; actionStarted = true; post('saveAndQueueTask', { task }); statusText('Saving task and adding it to the queue…'); }
+    catch (error) { if (actionStarted) finishTaskEditorAction('saveAndQueueTask', true); statusText(error.message, true); }
+  };
+  $('schedule-task').onclick = () => {
+    if (pendingTaskAction) return;
+    let actionStarted = false;
+    try { const task = readForm({ requireGoal: true }); const scheduledAt = readScheduledAt(); if (!beginTaskEditorAction('saveAndScheduleTask')) return; actionStarted = true; post('saveAndScheduleTask', { task, scheduledAt }); statusText('Saving task and schedule…'); }
+    catch (error) { if (actionStarted) finishTaskEditorAction('saveAndScheduleTask', true); statusText(error.message, true); }
+  };
+  $('run-task').onclick = () => {
+    if (pendingTaskAction) return;
+    let actionStarted = false;
+    try { const task = readForm({ requireGoal: true }); if (!beginTaskEditorAction('saveAndRunTask')) return; actionStarted = true; post('saveAndRunTask', { task }); statusText('Saving task and preparing the run…'); }
+    catch (error) { if (actionStarted) finishTaskEditorAction('saveAndRunTask', true); statusText(error.message, true); }
+  };
   $('run-setup').onclick = () => { try { post('runWorktreeSetup', { id: $('task-id').value, task: readForm() }); } catch (error) { statusText(error.message, true); } };
   $('run-teardown').onclick = () => { const id = $('task-id').value; if (state.activeSetupOperations?.[id] === 'teardown') { post('stopWorktreeTeardown', { id }); return; } try { post('runWorktreeTeardown', { id, task: readForm() }); } catch (error) { statusText(error.message, true); } };
   const saveGlobalQueueConfiguration = () => post('saveQueueConfiguration', { configuration: { parallelCli: $('parallel-cli').checked, parallelBuiltin: $('parallel-builtin').checked, parallelCliLimit: Number($('parallel-cli-limit').value) } });
   $('parallel-cli').onchange = () => { state.parallelCli = $('parallel-cli').checked; $('parallel-cli-limit').disabled = state.queueActive || !(state.parallelCli || $('parallel-builtin').checked); saveGlobalQueueConfiguration(); };
   $('parallel-builtin').onchange = () => { state.parallelBuiltin = $('parallel-builtin').checked; $('parallel-cli-limit').disabled = state.queueActive || !(state.parallelCli || state.parallelBuiltin); saveGlobalQueueConfiguration(); };
   $('parallel-cli-limit').onchange = () => { state.parallelCliLimit = Number($('parallel-cli-limit').value); saveGlobalQueueConfiguration(); };
-  $('run-queue').onclick = () => post('runQueue', { parallelCli: $('parallel-cli').checked, parallelBuiltin: $('parallel-builtin').checked, parallelCliLimit: Number($('parallel-cli-limit').value) });
-  $('stop-queue').onclick = () => post('stopQueue');
+  const beginQueueAction = (command) => { if (pendingQueueAction) return; pendingQueueAction = command; const label = command === 'queueAllPendingAndRun' ? 'Queueing and starting…' : 'Starting queue…'; for (const id of ['queue-all-pending', 'queue-all-pending-header', 'kanban-first-run-queue', 'run-queue']) { const button = $(id); if (button) { button.disabled = true; button.textContent = label; button.setAttribute('aria-busy', 'true'); } } post(command, { parallelCli: $('parallel-cli').checked, parallelBuiltin: $('parallel-builtin').checked, parallelCliLimit: Number($('parallel-cli-limit').value) }); };
+  $('queue-all-pending').onclick = () => beginQueueAction('queueAllPendingAndRun');
+  $('queue-all-pending-header').onclick = () => beginQueueAction('queueAllPendingAndRun');
+  $('run-queue').onclick = () => beginQueueAction('runQueue');
+  $('stop-queue').onclick = () => { if (pendingQueueStop) return; pendingQueueStop = true; const button = $('stop-queue'); button.disabled = true; button.textContent = 'Stopping…'; button.setAttribute('aria-busy', 'true'); button.title = 'Stopping active tasks and clearing the remaining queue.'; post('stopQueue'); };
   $('pauseTask').onclick = () => post('pauseTask', { id: state.activeTaskId });
   $('stopTask').onclick = () => post('stopTask');
+  function applyTeamSpecification(data) {
+    const loadedText = String(data.text || '');
+    $('team-goal').value = loadedText;
+    $('team-plan-status').textContent = `Loaded “${String(data.fileName || 'specification').slice(0, 120)}”. Review or edit it, then start three-round planning.`;
+    $('team-goal').focus({ preventScroll: true });
+  }
   window.addEventListener('message', ({ data }) => {
     if (!data || typeof data !== 'object') return;
+    if (data.kind === 'fleetViewDeleteConfirmation' && pendingFleetViewDeleteRequestId === data.requestId) {
+      const name = pendingFleetViewDeleteName, focus = pendingFleetViewDeleteFocus;
+      pendingFleetViewDeleteRequestId = ''; pendingFleetViewDeleteName = ''; pendingFleetViewDeleteFocus = null;
+      const control = $('fleet-delete-view'); control.textContent = 'Delete view'; control.removeAttribute('aria-busy'); control.removeAttribute('aria-label'); control.removeAttribute('aria-description'); control.removeAttribute('title');
+      if (data.confirmed === true && fleetSavedViews.some((view) => view.name === name)) {
+        fleetSavedViews = fleetSavedViews.filter((view) => view.name !== name);
+        if (state.fleetActiveView === name) state.fleetActiveView = '';
+        $('fleet-view-name').value = ''; $('fleet-action-status').textContent = `Deleted Fleet view “${name}”.`;
+        saveFleetView(); renderFleet(); $('fleet-saved-view').focus({ preventScroll: true });
+      } else {
+        renderFleet(); if (focus?.isConnected) focus.focus({ preventScroll: true }); else $('fleet-saved-view').focus({ preventScroll: true });
+        $('fleet-action-status').textContent = `Fleet view “${name}” was kept.`;
+      }
+      return;
+    }
+    if (data.kind === 'error' && data.command === 'confirmDeleteFleetView' && pendingFleetViewDeleteRequestId === data.requestId) {
+      const focus = pendingFleetViewDeleteFocus, name = pendingFleetViewDeleteName;
+      pendingFleetViewDeleteRequestId = ''; pendingFleetViewDeleteName = ''; pendingFleetViewDeleteFocus = null;
+      const control = $('fleet-delete-view'); control.textContent = 'Delete view'; control.removeAttribute('aria-busy'); control.removeAttribute('aria-label'); control.removeAttribute('aria-description'); control.removeAttribute('title');
+      renderFleet(); if (focus?.isConnected) focus.focus({ preventScroll: true }); else $('fleet-saved-view').focus({ preventScroll: true });
+      $('fleet-action-status').textContent = data.text || `Could not confirm deletion. Fleet view “${name}” was kept.`; return;
+    }
+    if (data.kind === 'teamPlanReplaceConfirmation' && pendingTeamPlanReplaceRequestId === data.requestId) {
+      const draft = pendingTeamPlanReplaceDraft; pendingTeamPlanReplaceRequestId = ''; pendingTeamPlanReplaceDraft = null;
+      $('create-team-plan').textContent = 'Start three-round planning'; $('create-team-plan').removeAttribute('aria-busy'); updateTeamPlanControls();
+      if (data.confirmed === true && draft && state.teamPlan) startTeamPlan(draft.goal, draft.taskTemplateId);
+      else { $('team-plan-status').textContent = 'Current proposal and its edits were kept.'; $('create-team-plan').focus({ preventScroll: true }); }
+      return;
+    }
+    if (data.kind === 'teamSpecificationOverwriteConfirmation' && pendingTeamSpecificationRequestId === data.requestId) {
+      const pending = pendingTeamSpecification; pendingTeamSpecificationRequestId = ''; pendingTeamSpecification = null;
+      $('load-team-specification').textContent = 'From Spec Driven Specification'; $('load-team-specification').removeAttribute('aria-busy'); updateTeamPlanControls();
+      if (data.confirmed === true && pending && $('team-goal').value === pending.originalGoal) applyTeamSpecification(pending.data);
+      else { $('team-plan-status').textContent = 'Specification was not applied. Your current outcome text was kept.'; $('team-goal').focus({ preventScroll: true }); }
+      return;
+    }
+    if (data.kind === 'error' && data.command === 'confirmReplaceTeamGoal' && pendingTeamSpecificationRequestId === data.requestId) {
+      pendingTeamSpecificationRequestId = ''; pendingTeamSpecification = null;
+      $('load-team-specification').textContent = 'From Spec Driven Specification'; $('load-team-specification').removeAttribute('aria-busy'); updateTeamPlanControls();
+      $('team-plan-status').textContent = data.text || 'Could not confirm replacing the outcome. Your current text was kept.';
+      $('team-goal').focus({ preventScroll: true }); return;
+    }
+    if (data.kind === 'error' && data.command === 'confirmReplaceTeamPlan' && pendingTeamPlanReplaceRequestId === data.requestId) {
+      pendingTeamPlanReplaceRequestId = ''; pendingTeamPlanReplaceDraft = null;
+      $('create-team-plan').textContent = 'Start three-round planning'; $('create-team-plan').removeAttribute('aria-busy'); updateTeamPlanControls();
+      $('team-plan-status').textContent = data.text || 'Could not confirm replacing the current proposal. Its edits were kept.';
+      $('create-team-plan').focus({ preventScroll: true }); return;
+    }
+    if (data.kind === 'taskTemplateDeleteConfirmation' && pendingTaskTemplateDeleteRequestId === data.requestId) {
+      pendingTaskTemplateDeleteRequestId = '';
+      const control = $('delete-task-template');
+      if (data.confirmed === true && pendingTaskTemplateDeleteId === data.id) {
+        control.textContent = 'Removing…'; control.setAttribute('aria-label', 'Removing template'); control.title = 'Removing the global template. Existing tasks are unchanged.'; control.setAttribute('aria-description', control.title);
+        post('deleteTaskTemplate', { id: data.id });
+      } else {
+        const focus = pendingTaskTemplateDeleteFocus; pendingTaskTemplateDeleteId = ''; pendingTaskTemplateDeleteFocus = null;
+        control.textContent = 'Remove template'; control.removeAttribute('aria-busy'); control.removeAttribute('aria-label'); fillTaskTemplates();
+        if (focus?.isConnected) focus.focus({ preventScroll: true }); else control.focus({ preventScroll: true });
+        statusText('Template removal canceled. Existing tasks are unchanged.');
+      }
+      return;
+    }
+    if (data.kind === 'error' && data.command === 'confirmDeleteTaskTemplate' && pendingTaskTemplateDeleteRequestId === data.requestId) {
+      const focus = pendingTaskTemplateDeleteFocus; pendingTaskTemplateDeleteRequestId = ''; pendingTaskTemplateDeleteId = ''; pendingTaskTemplateDeleteFocus = null;
+      const control = $('delete-task-template'); control.textContent = 'Remove template'; control.removeAttribute('aria-busy'); control.removeAttribute('aria-label'); fillTaskTemplates();
+      if (focus?.isConnected) focus.focus({ preventScroll: true }); else control.focus({ preventScroll: true });
+      statusText(data.text || 'Could not confirm template removal. The template is still available.', true); return;
+    }
+    if (data.kind === 'error' && data.command === 'deleteTaskTemplate' && pendingTaskTemplateDeleteId) {
+      const focus = pendingTaskTemplateDeleteFocus; pendingTaskTemplateDeleteId = ''; pendingTaskTemplateDeleteFocus = null;
+      const control = $('delete-task-template'); control.textContent = 'Remove template'; control.removeAttribute('aria-busy'); control.removeAttribute('aria-label'); fillTaskTemplates();
+      if (focus?.isConnected) focus.focus({ preventScroll: true }); else control.focus({ preventScroll: true });
+      statusText(data.text || 'Could not remove the template. It is still available.', true); return;
+    }
+    if (data.kind === 'taskDeleteConfirmation' && pendingTaskDeleteRequestId === data.requestId) {
+      const id = pendingTaskDeleteId; pendingTaskDeleteRequestId = '';
+      if (data.confirmed === true && id) {
+        pendingTaskDeleteRequestFocus = null;
+        for (const control of document.querySelectorAll('[data-task-delete], .task-queue-actions .danger')) if (control.dataset.taskId === id || control.closest?.('[data-task-id]')?.dataset.taskId === id) { const title = state.tasks.find((task) => task.id === id)?.title || 'task'; control.textContent = 'Deleting…'; control.title = `Deleting ${title} from the board.`; control.setAttribute('aria-label', `Deleting ${title}`); control.setAttribute('aria-description', control.title); }
+        statusText('Deleting task from the board…'); post('deleteTask', { id });
+      } else {
+        const snapshot = pendingTaskDeleteFocus, requestFocus = pendingTaskDeleteRequestFocus;
+        pendingTaskDeleteId = ''; pendingTaskDeleteFocus = null; pendingTaskDeleteRequestFocus = null;
+        if (taskView === 'queue') renderTaskQueue(); else renderKanban();
+        if (requestFocus?.isConnected) requestFocus.focus({ preventScroll: true }); else restoreTaskDeleteFocus(snapshot, false);
+        statusText('Task deletion canceled.');
+      }
+      return;
+    }
+    if (data.kind === 'error' && data.command === 'confirmDeleteTask' && pendingTaskDeleteRequestId === data.requestId) {
+      const snapshot = pendingTaskDeleteFocus, requestFocus = pendingTaskDeleteRequestFocus;
+      pendingTaskDeleteRequestId = ''; pendingTaskDeleteId = ''; pendingTaskDeleteFocus = null; pendingTaskDeleteRequestFocus = null;
+      if (taskView === 'queue') renderTaskQueue(); else renderKanban();
+      if (requestFocus?.isConnected) requestFocus.focus({ preventScroll: true }); else restoreTaskDeleteFocus(snapshot, false);
+      statusText(data.text || 'Could not confirm task deletion. The task remains on the board.', true); return;
+    }
+    if (data.kind === 'taskEditorCloseConfirmed' && pendingEditorDiscard?.requestId === data.requestId) {
+      const request = pendingEditorDiscard; pendingEditorDiscard = null;
+      if (data.confirmed === true) {
+        if (request.hasEditorDraft && pendingTaskAction) { statusText('Task settings are still saving. Your edits were kept in the editor.'); request.focusTarget?.focus?.(); return; }
+        if (request.hasEditorDraft) clearEditorDraft();
+        if (request.clearGraph) clearGraphDraft();
+        request.onConfirm();
+      } else {
+        statusText(request.hasEditorDraft ? editingGlobalTemplate ? 'Template edits were kept open.' : 'Task edits were kept open. Save them or continue editing.' : 'Bulk configuration edits were kept.');
+        request.focusTarget?.focus?.();
+      }
+      return;
+    }
+    if (data.kind === 'error' && data.command === 'confirmTaskEditorClose' && pendingEditorDiscard?.requestId === data.requestId) {
+      const request = pendingEditorDiscard; pendingEditorDiscard = null;
+      statusText(data.text || 'Discard confirmation was unavailable. Your edits are still open.', true);
+      request.focusTarget?.focus?.(); return;
+    }
+    if (data.kind === 'taskEditorCloseConfirmed' && data.requestId === taskDialogCloseRequestId) {
+      taskDialogCloseRequestId = ''; closeTaskDialog.disabled = false;
+      if (data.confirmed === true && !pendingTaskAction) { clearEditorDraft(); taskConfigDialog.close(); }
+      else statusText(data.confirmed === true ? 'Task settings are still saving. The editor remains open.' : editingGlobalTemplate ? 'Template edits were kept open.' : 'Task edits were kept open. Save them or continue editing.');
+      return;
+    }
+    if (data.kind === 'error' && data.command === 'confirmTaskEditorClose' && data.requestId === taskDialogCloseRequestId) {
+      taskDialogCloseRequestId = ''; closeTaskDialog.disabled = false;
+      statusText(data.text || 'Close confirmation was unavailable. Your edits are still open.', true); return;
+    }
+    if (data.kind === 'quickTaskDiscardConfirmed' && data.requestId === quickTaskDiscardRequestId) { settleQuickTaskDiscard(data.confirmed === true); return; }
+    if (data.kind === 'error' && data.command === 'confirmDiscardQuickTask' && data.requestId === quickTaskDiscardRequestId) {
+      quickTaskDiscardRequestId = ''; $('wizard-close').disabled = false; $('wizard-save').disabled = false;
+      statusText(data.text || 'Discard confirmation was unavailable. Your quick-task draft is still open.', true); return;
+    }
+    if (data.kind === 'error' && pendingTaskAction && data.command === pendingTaskAction) finishTaskEditorAction(pendingTaskAction, true);
     if (data.kind === 'fleetInboxResult') {
       renderFleet();
       const feedback = $('fleet-action-status');
@@ -3746,7 +6304,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       feedback.textContent = data.outcome === 'cancelled'
         ? data.wasUncertain ? 'No change made; delivery remains uncertain.' : 'No inbox changes made.'
         : data.status === 'dismissed' ? `${subject} dismissed in ${data.workspace}. The task was not started.`
-            : data.wasUncertain ? `Retry confirmed for the next explicit run in ${data.workspace}. The task was not started; its normal run approval will still be required.`
+            : data.wasUncertain ? `Retry confirmed for the next explicit run in ${data.workspace}. The task was not started; run it explicitly when ready.`
             : `${subject} accepted for the next explicit run in ${data.workspace}. The task was not started.`;
       const card = [...$('fleet-tasks').querySelectorAll('[data-fleet-task-id]')].find((item) => item.dataset.fleetTaskId === data.id && item.dataset.workspaceRoot === data.workspaceRoot);
       if (card) card.focus();
@@ -3760,7 +6318,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         if (index < 0) merged.push(view); else merged[index] = view;
       }
       if (merged.length > 12) { statusText('Import would exceed the 12 saved view limit. Delete a view and try again.', true); return; }
-      kanbanSavedViews = merged; kanbanActiveView = ''; saveKanbanView(); syncSavedKanbanViews();
+      kanbanSavedViews = merged; kanbanActiveView = ''; saveKanbanView(); renderKanban();
       statusText(`Imported ${data.views.length} Kanban view${data.views.length === 1 ? '' : 's'}; matching names were updated.`); return;
     }
     if (data.kind === 'fleetViewsImported' && Array.isArray(data.views)) {
@@ -3786,10 +6344,34 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     }
     if (data.kind === 'sessionMetadata') { sessionHeading.replaceChildren(); if (data.name) { const name = document.createElement('strong'); name.textContent = data.name; sessionHeading.append(name); } if (data.description) { const description = document.createElement('span'); description.textContent = data.description; sessionHeading.append(description); } return; }
     if (data.kind === 'fullscreenChanged') { multiplexerFullscreen = data.enabled === true; $('toggle-fullscreen').textContent = multiplexerFullscreen ? 'Exit full screen' : 'Full screen'; return; }
-    if (data.kind === 'globalTaskTemplateSaved') { if (editingGlobalTemplate?.id === data.id) { editingGlobalTemplate = null; templateEditBanner.hidden = true; taskConfigDialog.removeAttribute('data-editing-template'); taskDialogTitle.textContent = 'Task configuration'; $('save-task').textContent = 'Save task'; taskConfigDialog.close(); } statusText(`Saved global task template “${data.name}”. Existing tasks were not changed.`); return; }
+    if (data.kind === 'globalTaskTemplateSaved') { if (editingGlobalTemplate?.id === data.id) { clearEditorDraft(); editingGlobalTemplate = null; templateEditBanner.hidden = true; taskConfigDialog.removeAttribute('data-editing-template'); taskDialogTitle.textContent = 'Task configuration'; $('save-task').textContent = 'Save task'; taskConfigDialog.close(); } finishTaskEditorAction('updateTaskTemplate', true); statusText(`Saved global task template “${data.name}”. Existing tasks were not changed.`); return; }
+    if (data.kind === 'resetWorkspace') {
+      const root = data.workspaceRoot || state.workspaceRoot || '';
+      delete kanbanTaskOrderByWorkspace[root];
+      kanbanWorkspaceRoot = root;
+      kanbanFilter = 'all'; kanbanPriorityFilter = 'all'; kanbanDueFilter = 'all'; kanbanLabelFilter = ''; kanbanAgentFilter = ''; kanbanRoleFilter = ''; kanbanGroupBy = 'status'; kanbanSearch = '';
+      kanbanCollapsedLanes = []; kanbanCollapsedTasks.clear(); kanbanSavedViews = []; kanbanActiveView = '';
+      taskView = 'kanban'; state.fleetActiveView = ''; fleetSavedViews = []; outputBuffers.clear(); outputPanelOpen.clear(); pendingOutputIds.clear();
+      clearKanbanNarrowing(); saveTaskView(); saveKanbanView(); return;
+    }
     if (data.kind === 'multiplexerState') {
+      const deletedTemplateId = pendingTaskTemplateDeleteId && Array.isArray(data.taskTemplates) && !data.taskTemplates.some((template) => template.id === pendingTaskTemplateDeleteId) ? pendingTaskTemplateDeleteId : '';
+      const queuedTask = pendingTaskQueueId && data.tasks?.find((task) => task.id === pendingTaskQueueId && task.status === 'queued');
+      const deletedTask = pendingTaskDeleteId && Array.isArray(data.tasks) && !data.tasks.some((task) => task.id === pendingTaskDeleteId)
+        ? state.tasks.find((task) => task.id === pendingTaskDeleteId)
+        : null;
+      const approvedReviewTask = pendingTaskReviewAction?.command === 'approveTaskResult'
+        ? data.tasks?.find((task) => task.id === pendingTaskReviewAction.id && task.status === 'completed' && state.tasks.some((previous) => previous.id === task.id && previous.status === 'review'))
+        : null;
+      if (pendingQueueAction && (data.queueActive || data.activeTaskId || data.launchingTaskId || data.activeTaskIds?.length)) pendingQueueAction = '';
+      if (pendingQueueStop && data.queueActive === false) pendingQueueStop = false;
+      if (pendingTaskRunId && (data.launchingTaskId === pendingTaskRunId || data.activeTaskId === pendingTaskRunId || data.tasks?.some((task) => task.id === pendingTaskRunId && task.status === 'running'))) pendingTaskRunId = '';
+      if (pendingTaskQueueId && data.tasks?.some((task) => task.id === pendingTaskQueueId && !['draft', 'failed', 'interrupted'].includes(task.status))) pendingTaskQueueId = '';
+      if (pendingTaskReviewAction && (data.launchingTaskId === pendingTaskReviewAction.id || data.activeTaskId === pendingTaskReviewAction.id || data.tasks?.some((task) => task.id === pendingTaskReviewAction.id && (task.status !== 'review' || task.archived)))) pendingTaskReviewAction = null;
+      if (pendingTaskControl && data.tasks?.some((task) => task.id === pendingTaskControl.id && task.status !== 'running')) pendingTaskControl = null;
+      if (pendingTaskDeleteId && Array.isArray(data.tasks) && !data.tasks.some((task) => task.id === pendingTaskDeleteId)) pendingTaskDeleteId = '';
       const previousWorkspaceRoot = state.workspaceRoot;
-      Object.assign(state, data); state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      Object.assign(state, data); state.tasks = Array.isArray(data.tasks) ? data.tasks : []; state.fleetCoverageStale = false;
       if (typeof data.workspaceRoot === 'string' && data.workspaceRoot !== kanbanWorkspaceRoot) {
         clearKanbanNarrowing();
         kanbanWorkspaceRoot = data.workspaceRoot;
@@ -3797,35 +6379,61 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       }
       state.multiAgentRoles = Array.isArray(data.multiAgentRoles) ? data.multiAgentRoles : [];
       state.taskTemplates = Array.isArray(data.taskTemplates) ? data.taskTemplates : []; state.taskTemplateError = typeof data.taskTemplateError === 'string' ? data.taskTemplateError : '';
-      $('watch-trail').textContent = data.trailWatchEnabled ? 'Stop trail watch' : 'Watch trackiX evidence';
-      if (previousWorkspaceRoot && state.workspaceRoot && previousWorkspaceRoot !== state.workspaceRoot) { clearEditorDraft(); clearGraphDraft(); outputBuffers.clear(); outputPanelOpen.clear(); pendingOutputIds.clear(); state.taskFollowups = {}; state.teamPlan = null; state.teamPlanId = ''; state.teamPlanAgents = []; $('team-plan-preview').replaceChildren(); $('team-plan-model').textContent = ''; $('team-plan-status').textContent = ''; state.followupIndex = -1; state.followupAccepted = false; state.followupPreview = false; state.followupOriginalGoal = ''; }
+      if (deletedTemplateId) { pendingTaskTemplateDeleteId = ''; pendingTaskTemplateDeleteFocus = null; }
+      if (previousWorkspaceRoot && state.workspaceRoot && previousWorkspaceRoot !== state.workspaceRoot) { clearEditorDraft(); clearGraphDraft(); outputBuffers.clear(); outputPanelOpen.clear(); pendingOutputIds.clear(); state.taskFollowups = {}; state.teamPlan = null; state.teamPlanId = ''; state.teamPlanAgents = []; state.teamPlanDraftDirty = false; $('team-plan-preview').replaceChildren(); $('team-plan-model').textContent = ''; $('team-plan-status').textContent = ''; state.followupIndex = -1; state.followupAccepted = false; state.followupPreview = false; state.followupOriginalGoal = ''; }
       for (const task of state.tasks) if (task.outputTail) outputBuffers.set(task.id, boundedOutputTail(task.outputTail, 12000));
       const taskIds = new Set(state.tasks.map((task) => task.id));
       for (const id of outputBuffers.keys()) if (!taskIds.has(id)) { outputBuffers.delete(id); outputPanelOpen.delete(id); pendingOutputIds.delete(id); }
       state.selectedTaskIds = (state.selectedTaskIds || []).filter((id) => state.tasks.some((task) => task.id === id && !task.archived));
-      if (!state.selectedId || !state.tasks.some((task) => task.id === state.selectedId)) state.selectedId = state.tasks[0]?.id || '';
+      const preserveRemovedTaskDraft = state.editorDraftDirty && state.editorDraftTaskId && !state.tasks.some((task) => task.id === state.editorDraftTaskId);
+      if (preserveRemovedTaskDraft) state.selectedId = state.editorDraftTaskId;
+      else if (!state.selectedId || !state.tasks.some((task) => task.id === state.selectedId)) state.selectedId = state.tasks[0]?.id || '';
+      if (state.editorDraftDirty) taskDialogDirty.textContent = preserveRemovedTaskDraft ? 'Task removed · unsaved changes' : 'Unsaved changes';
+      refreshTeamPlanAgentChoices();
       refreshTeamPlanDelegationRoles();
-      render(); return;
+      render();
+      if (deletedTemplateId) $('task-template')?.focus({ preventScroll: true });
+      if (pendingTaskDeleteFocus && !taskIds.has(pendingTaskDeleteFocus.id)) {
+        const focusSnapshot = pendingTaskDeleteFocus; pendingTaskDeleteFocus = null;
+        restoreTaskDeleteFocus(focusSnapshot, true);
+      }
+      if (preserveRemovedTaskDraft) statusText('The task you were editing was removed from the board. Its unsaved form is preserved, but Save cannot update a removed task.', true);
+      else if (deletedTask) statusText(`Deleted “${deletedTask.title}” from the task board.`);
+      else if (queuedTask) statusText(`Added “${queuedTask.title}” to the queue. It will start only when you run the queue. ${taskQueueApprovalGuidance(queuedTask)}`);
+      else if (approvedReviewTask) statusText(`Approved the saved result for “${approvedReviewTask.title}”.`);
+      return;
     }
     if (data.kind === 'taskCommentPosted' && typeof data.id === 'string') {
+      if (pendingTaskComment?.id === data.id) pendingTaskComment = null;
+      renderKanban();
       const card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === data.id);
       const discussion = card?.querySelector('.kanban-task-discussion');
       if (discussion) {
         discussion.open = true;
-        discussion.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        discussion.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
         const composer = discussion.querySelector('textarea');
-        if (composer && !composer.disabled) composer.focus({ preventScroll: true });
+        if (composer && !composer.disabled) {
+          composer.value = '';
+          composer.dispatchEvent(new Event('input', { bubbles: true }));
+          composer.placeholder = 'Comment saved · add another note…';
+          composer.focus({ preventScroll: true });
+        }
       }
+      const taskTitle = state.tasks.find((task) => task.id === data.id)?.title || 'Task';
+      statusText(`Comment saved to “${taskTitle}”.`);
       return;
     }
     if (data.kind === 'teamPlanPending') { state.teamPlanBusy = true; $('team-plan-status').textContent = 'Preparing the three-round planning wizard…'; updateTeamPlanControls(); return; }
     if (data.kind === 'teamSpecificationLoaded') {
-      $('team-goal').value = String(data.text || '');
-      $('load-team-specification').textContent = 'From Spec Driven Specification';
-      updateTeamPlanControls();
-      $('team-plan-status').textContent = `Loaded “${String(data.fileName || 'specification').slice(0, 120)}”. Review or edit it, then start three-round planning.`;
-      $('team-goal').focus();
-      return;
+      $('load-team-specification').textContent = 'From Spec Driven Specification'; updateTeamPlanControls();
+      const loadedText = String(data.text || ''), goal = $('team-goal');
+      if (goal.value.trim() && goal.value !== loadedText) {
+        pendingTeamSpecification = { data, originalGoal: goal.value };
+        pendingTeamSpecificationRequestId = `team-goal-replace-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        $('load-team-specification').disabled = true; $('load-team-specification').textContent = 'Confirming…'; $('load-team-specification').setAttribute('aria-busy', 'true');
+        vscode.postMessage({ command: 'confirmReplaceTeamGoal', requestId: pendingTeamSpecificationRequestId }); return;
+      }
+      applyTeamSpecification(data); return;
     }
     if (data.kind === 'teamSpecificationCancelled') {
       $('load-team-specification').textContent = 'From Spec Driven Specification'; updateTeamPlanControls();
@@ -3834,20 +6442,23 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     if (data.kind === 'teamPlanRound') { $('team-plan-status').textContent = String(data.text || `Planning round ${data.round || ''} of ${data.total || 3}…`); return; }
     if (data.kind === 'teamPlanReady') {
       state.teamPlan = { title: String(data.title || 'Team plan'), tasks: Array.isArray(data.tasks) ? data.tasks.map((task, index) => ({ ...task, sourceIndex: index })) : [], audit: data.audit && typeof data.audit === 'object' ? data.audit : null, model: String(data.model || 'Planning model'), defaults: data.defaults && typeof data.defaults === 'object' ? data.defaults : null, templateName: String(data.templateName || '') };
-      state.teamPlanId = String(data.planId || ''); state.teamPlanAgents = Array.isArray(data.agents) ? data.agents : []; state.teamPlanBusy = false;
+      state.teamPlanId = String(data.planId || ''); state.teamPlanAgents = Array.isArray(data.agents) ? data.agents : []; state.teamPlanBusy = false; state.teamPlanDraftDirty = false;
       $('team-plan-model').textContent = `Planning model · ${state.teamPlan.model}`;
       $('team-plan-status').textContent = 'Three planning rounds are complete. Review the completeness notes, task instructions, assignments and prerequisites, then add the plan as drafts.';
-      renderTeamPlan(); return;
+      renderTeamPlan(); updateTeamPlanGlobalSummary(); return;
     }
     if (data.kind === 'teamPlanSaved') {
-      state.teamPlan = null; state.teamPlanId = ''; state.teamPlanAgents = []; $('team-plan-preview').replaceChildren(); $('team-plan-model').textContent = '';
+      state.teamPlan = null; state.teamPlanId = ''; state.teamPlanAgents = []; state.teamPlanDraftDirty = false; $('team-plan-preview').replaceChildren(); $('team-plan-model').textContent = ''; updateTeamPlanGlobalSummary();
       $('team-plan-status').textContent = `${data.count} draft tasks added. Review the dependency graph, prepare isolated worktrees as needed, then queue them when ready.`;
       updateTeamPlanControls(); statusText(`Added ${data.count} team-plan drafts. No agent was started.`); return;
     }
     if (data.kind === 'toolChoices') { state.toolChoices = Array.isArray(data.tools) ? data.tools : []; renderToolChoices(true); return; }
-    if (data.kind === 'taskConfigurationSettled' && data.requestId === state.graphConfigPendingId) { state.graphConfigPendingId = ''; clearGraphDraft(); updateGraphControls(); return; }
+    if (data.kind === 'taskConfigurationSettled' && data.requestId === state.graphConfigPendingId) { const count=state.graphConfigDraftIds.length||state.selectedTaskIds.length, fields=state.graphConfigPendingFields||[];state.graphConfigPendingId='';state.graphConfigPendingFields=[];updateGraphControls();const snapshot=state.graphConfigSnapshot||{};const controls={title:'graph-title',goal:'graph-goal',priority:'graph-priority',agentId:'graph-agent',providerId:'graph-provider',modelId:'graph-model',mode:'graph-mode',edits:'graph-edits',commands:'graph-commands',reviewRequired:'graph-review-required',maxRunSeconds:'graph-timeout',verificationCommands:'graph-verification',inputSchema:'graph-input-schema',outputSchema:'graph-output-schema'};for(const field of fields){if(field==='skillNames'){for(const option of $('graph-skills').options)option.selected=(snapshot.skillNames||[]).includes(option.value);}else if(field==='toolNames'){$('graph-tools-restricted').checked=!!snapshot.toolsRestricted;for(const option of $('graph-tools').options)option.selected=(snapshot.toolNames||[]).includes(option.value);}else if(controls[field]){const control=$(controls[field]);if(control.type==='checkbox')control.checked=!!snapshot[field];else control.value=snapshot[field]??'';}}updateGraphControls();if(hasUnappliedGraphChanges()){markGraphDraftDirty();statusText(`Applied selected fields to ${count} tasks. Other edits remain unapplied.`);}else{clearGraphDraft();statusText(`Configuration applied to ${count} selected task${count===1?'':'s'}.`);}return; }
     if (data.kind === 'taskFollowups' && typeof data.id === 'string') { state.taskFollowups[data.id] = Array.isArray(data.suggestions) ? data.suggestions.slice(0, 3) : []; state.taskFollowupPendingIds = data.pending ? [...new Set([...(state.taskFollowupPendingIds || []), data.id])] : (state.taskFollowupPendingIds || []).filter(id => id !== data.id); state.followupIndex = -1; state.followupAccepted = false; state.followupPreview = false; state.followupOriginalGoal = ''; renderTasks({ renderGraph: false, updatedTaskIds: [data.id] }); statusText(data.pending ? 'Suggesting next steps from the saved task session…' : data.error ? `Next-step request failed: ${data.error}. Retry when ready.` : state.taskFollowups[data.id].length ? 'Next steps ready · focus the task prompt and press Tab to preview.' : 'No useful next step was suggested for this task.'); return; }
     if (data.kind === 'launchingTask') {
+      if (data.id && data.id === pendingTaskRunId) pendingTaskRunId = '';
+      if (data.id && data.id === pendingTaskReviewAction?.id) pendingTaskReviewAction = null;
+      if (data.id && pendingTaskAction === 'saveAndRunTask') { const actionButton = $(pendingTaskActionFocusId); if (actionButton && pendingTaskActionButtonNodes) actionButton.replaceChildren(...pendingTaskActionButtonNodes); pendingTaskAction = ''; pendingTaskActionId = ''; pendingTaskActionFocusId = ''; pendingTaskActionButtonNodes = null; closeTaskDialog.disabled = false; restoreTaskEditorControls(); }
       state.launchingTaskId = typeof data.id === 'string' ? data.id : '';
       updateLaunchingTaskNotice();
       render();
@@ -3855,11 +6466,24 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
     }
     if (data.kind === 'state') { state.running = !!data.running; state.preparing = !!data.preparing; state.pauseRequested = !!data.pauseRequested; renderTasks(); return; }
     if (data.kind === 'editTask' && data.task) {
+      if ((state.editorDraftDirty || state.graphConfigDraftDirty) && acceptedEditTaskResponse !== data) {
+        requestEditorDiscard(() => { acceptedEditTaskResponse = data; window.dispatchEvent(new MessageEvent('message', { data })); }, { clearGraph: true }); return;
+      }
+      if (acceptedEditTaskResponse === data) acceptedEditTaskResponse = null;
+      const advancedTaskCreated = advancedTaskCreationPending;
+      if (advancedTaskCreationPending) {
+        advancedTaskCreationPending = false;
+        $('open-advanced-task-config')?.removeAttribute('disabled');
+        if (!state.tasks.some((task) => task.id === data.task.id)) state.tasks = [data.task, ...state.tasks];
+      }
       $('setup-wizard').hidden = true; quickTaskReturnFocus = null; clearEditorDraft(); clearGraphDraft(); resetFollowupPreviewForTask(data.task.id);
-      const needsKanbanCard = data.focusDiscussion;
+      const needsBoardNavigation = data.focusTaskCard || data.focusDiscussion || data.focusDueDate || data.focusReviewResult;
+      if (needsBoardNavigation && activeMultiplexerTab !== 'board') selectMultiplexerTab('board');
+      const needsKanbanCard = data.focusTaskCard || data.focusDiscussion || data.focusReviewResult;
       if (needsKanbanCard && taskView !== 'kanban') { taskView = 'kanban'; saveTaskView(); }
-      state.selectedId = data.task.id; render(); setForm(data.task); if (!data.focusDiscussion && !data.focusReviewResult && !data.focusDueDate) showTaskConfiguration();
-      if (data.focusTaskCard && !data.focusDiscussion && !data.focusReviewResult && !data.focusDueDate) focusTaskOnBoard(data.task.id);
+      state.selectedId = data.task.id; render(); setForm(data.task); if (!data.focusDiscussion && !data.focusReviewResult && !data.focusTaskCard) showTaskConfiguration();
+      if (data.focusTaskCard) focusTaskOnBoard(data.task.id, { openDetails: data.focusTaskDetails });
+      if (advancedTaskCreated) statusText('Task draft created in Advanced setup. Save your changes when ready; it has not been queued or started.');
       if (data.focusDiscussion) {
         let card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === data.task.id);
         let filtersCleared = false;
@@ -3869,7 +6493,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         }
         const target = data.focusDiscussion ? card?.querySelector('.kanban-task-discussion') : card?.querySelector('.kanban-result-review');
         if (target) {
-          target.open = true; target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          target.open = true; target.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
           const focusTarget = data.focusDiscussion ? target.querySelector('textarea') : target.querySelector('summary');
           focusTarget?.focus({ preventScroll: true });
           if (filtersCleared) statusText('Kanban filters were cleared to show the task you opened from Fleet.');
@@ -3888,7 +6512,7 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
         }
         const review = card?.querySelector(reviewSelector);
         if (review) {
-          review.open = true; review.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          review.open = true; review.scrollIntoView({ block: 'center', behavior: reducedMotion?.matches ? 'auto' : 'smooth' });
           review.querySelector('summary')?.focus({ preventScroll: true });
           if (filtersCleared) statusText('Kanban filters were cleared to show the task you opened from Fleet.');
         } else {
@@ -3899,13 +6523,32 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       else $('title').focus();
       return;
     }
-    if (data.kind === 'quickTaskSaved') { state.quickCreateBusy = false; $('wizard-close').disabled = false; $('wizard-save').disabled = false; state.selectedId = data.id; selectMultiplexerTab('board'); $('setup-wizard').hidden = true; quickTaskReturnFocus = null; const task = state.tasks.find(item => item.id === data.id); if (task) { render(); setForm(task); } focusCreatedTask(data.id); statusText(`“${data.title}” saved as a draft. It has not been queued or started.`); return; }
-    if (data.kind === 'selectTasks' && Array.isArray(data.ids)) { clearEditorDraft(); clearGraphDraft(); state.selectedTaskIds = data.ids.filter((id) => typeof id === 'string'); const id = state.selectedTaskIds[0] || ''; resetFollowupPreviewForTask(id); state.selectedId = id; render(); const task = state.tasks.find((item) => item.id === state.selectedId); if (task) setForm(task); return; }
+    if (data.kind === 'taskSaved') {
+      const matchesPendingEditorAction = ['saveTask', 'saveAndQueueTask', 'saveAndScheduleTask'].includes(pendingTaskAction) && pendingTaskActionId === data.id;
+      if (matchesPendingEditorAction) { if (state.selectedId === data.id) clearEditorDraft(); finishTaskEditorAction(pendingTaskAction, true); }
+      statusText(data.action === 'queued' ? 'Task changes saved and added to the queue.' : data.action === 'scheduled' ? 'Task changes saved and scheduled.' : 'Task changes saved to the project board.'); return;
+    }
+    if (data.kind === 'quickTaskSaved') { state.quickCreateBusy = false; $('wizard-close').disabled = false; $('wizard-save').disabled = false; state.selectedId = data.id; selectMultiplexerTab('board'); $('setup-wizard').hidden = true; quickTaskReturnFocus = null; quickTaskReturnTab = 'board'; quickTaskDraftDirty = false; const task = state.tasks.find(item => item.id === data.id); if (task) { render(); setForm(task); } focusCreatedTask(data.id); statusText(`“${data.title}” saved as a draft. It has not been queued or started.`); return; }
+    if (data.kind === 'selectTasks' && Array.isArray(data.ids)) { const selectTasks = () => { clearGraphDraft(); state.selectedTaskIds = data.ids.filter((id) => typeof id === 'string'); const id = state.selectedTaskIds[0] || ''; resetFollowupPreviewForTask(id); state.selectedId = id; render(); const task = state.tasks.find((item) => item.id === state.selectedId); if (task) setForm(task); }; if (state.editorDraftDirty || state.graphConfigDraftDirty) requestEditorDiscard(selectTasks, { clearGraph: true }); else selectTasks(); return; }
     if (data.kind === 'diffReview') { renderDiffReview(data.entries); return; }
     if (data.kind === 'taskFiles') { renderTaskFiles(data); return; }
     if (data.kind === 'taskSearchResults') { renderTaskSearchResults(data); return; }
-    if (data.kind === 'taskProgress' && data.task) { const i = state.tasks.findIndex((task) => task.id === data.task.id); if (i >= 0) state.tasks[i] = data.task; if (data.task.outputTail) outputBuffers.set(data.task.id, boundedOutputTail(data.task.outputTail, 12000)); if (i >= 0 && !data.task.archived) renderTasks({ renderGraph: false, updatedTaskIds: [data.task.id, ...state.tasks.filter((task) => !task.archived && task.dependsOn?.includes(data.task.id)).map((task) => task.id)] }); else renderTasks(); updateTaskGraphProgress(data.task); return; }
-    if (data.kind === 'fleetProgress' && data.item) { const i = state.fleet.findIndex((item) => item.id === data.item.id && item.workspaceRoot === data.item.workspaceRoot); if (i >= 0) state.fleet[i] = { ...state.fleet[i], ...data.item }; else state.fleet.push(data.item); state.fleet.sort(compareFleetTasks); state.fleet = state.fleet.slice(0, 500); renderFleet(); return; }
+    if (data.kind === 'taskProgress' && data.task) { if (data.task.id === pendingTaskRunId && data.task.status === 'running') pendingTaskRunId = ''; if (data.task.id === pendingTaskQueueId && !['draft', 'failed', 'interrupted'].includes(data.task.status)) pendingTaskQueueId = ''; const reviewAction = pendingTaskReviewAction?.id === data.task.id ? pendingTaskReviewAction : null; const previousTask = state.tasks.find((task) => task.id === data.task.id); if (reviewAction && (data.task.status !== 'review' || data.task.archived)) pendingTaskReviewAction = null; const settledControl = settleTaskControl(data.task); const i = state.tasks.findIndex((task) => task.id === data.task.id); if (i >= 0) state.tasks[i] = data.task; if (i >= 0 && !data.task.archived) renderTasks({ renderGraph: false, updatedTaskIds: [data.task.id, ...state.tasks.filter((task) => !task.archived && task.dependsOn?.includes(data.task.id)).map((task) => task.id)] }); else if (settledControl || !data.task.archived) renderTasks(); if (reviewAction?.command === 'approveTaskResult' && previousTask?.status === 'review' && data.task.status === 'completed') statusText(`Approved the saved result for “${data.task.title}”.`); updateTaskGraphProgress(data.task); return; }
+    if (data.kind === 'fleetProgress' && data.item) {
+      state.fleetCoverageStale = true;
+      const i = state.fleet.findIndex((item) => item.id === data.item.id && item.workspaceRoot === data.item.workspaceRoot);
+      if (i >= 0) state.fleet[i] = { ...state.fleet[i], ...data.item }; else state.fleet.push(data.item);
+      state.fleet.sort(compareFleetTasks);
+      const returnTarget = state.fleetReturnTask && state.fleet.find((item) => item.id === state.fleetReturnTask.id && item.workspaceRoot === state.fleetReturnTask.workspaceRoot);
+      if (state.fleet.length > 500) {
+        const attention = state.fleet.filter(needsHumanAttention);
+        const ordinary = state.fleet.filter((item) => !needsHumanAttention(item));
+        const limit = Math.max(0, 500 - attention.length);
+        state.fleet = [...attention, ...ordinary.slice(0, limit)];
+        if (returnTarget && !state.fleet.some((item) => item.id === returnTarget.id && item.workspaceRoot === returnTarget.workspaceRoot)) state.fleet.push(returnTarget);
+      }
+      renderFleet(); return;
+    }
     if (data.kind === 'agentEvent') { statusText((data.event?.kind || 'Agent') + (data.event?.text ? ' · ' + data.event.text : '')); return; }
     if (data.kind === 'cliOutput') {
       const text = boundedOutputTail(data.event?.text || '', 16000);
@@ -3916,14 +6559,47 @@ ${task.executor === 'cli' ? 'External CLI' : 'Built-in Coding Agent'} · ${permi
       return;
     }
     if (data.kind === 'taskResolutionSuggestionSettled') { resetResolutionButtons(); return; }
-    if (data.kind === 'error') { if (data.command === 'suggestTaskResolution') resetResolutionButtons(); if (data.command === 'loadTeamSpecification') { $('load-team-specification').textContent = 'From Spec Driven Specification'; updateTeamPlanControls(); $('team-plan-status').textContent = data.text || 'Could not load the specification file.'; } if (data.command === 'updateFleetInboxMessage') { renderFleet(); const feedback = $('fleet-action-status'); feedback.dataset.state = 'error'; feedback.textContent = `Inbox decision failed: ${data.text || 'Refresh Fleet and try again.'}`; feedback.tabIndex = -1; feedback.focus(); } if (data.command === 'postTaskComment') { for (const form of document.querySelectorAll('.kanban-comment-composer')) { const submit = form.querySelector('button[type="submit"]'), input = form.querySelector('textarea'); if (submit) { submit.textContent = 'Post comment'; input?.dispatchEvent(new Event('input', { bubbles: true })); input?.focus(); } } } if (data.command === 'createTaskFromTemplate') { $('quick-template-use').disabled = false; } if (data.command === 'createQuickTask') { state.quickCreateBusy = false; $('wizard-save').disabled = false; $('wizard-close').disabled = false; $('quick-goal').focus(); } if (['createTeamPlan', 'saveTeamPlan'].includes(data.command) || state.teamPlanBusy) { state.teamPlanBusy = false; $('team-plan-status').textContent = data.text || 'The team plan could not be completed.'; updateTeamPlanControls(); } if (data.requestId === state.graphConfigPendingId) { state.graphConfigPendingId = ''; clearGraphDraft(); updateGraphControls(); } statusText(data.text || 'Multiplexer operation failed.', true); return; }
+    if (data.kind === 'taskQueueActionSettled' && pendingTaskQueueId === data.id && data.command === 'queueTask') { pendingTaskQueueId = ''; renderTasks(); return; }
+    if (data.kind === 'taskWorktreeActionSettled' && pendingTaskWorktreeAction?.id === data.id && pendingTaskWorktreeAction.command === data.command) {
+      const { restoreFocus } = pendingTaskWorktreeAction; pendingTaskWorktreeAction = null; renderTasks();
+      restoreWorktreeActionFocus(data.id, data.command, restoreFocus);
+      return;
+    }
+    if (data.kind === 'taskMessageActionSettled' && pendingTaskMessageAction?.id === data.id && pendingTaskMessageAction.kind === data.messageKind) { pendingTaskMessageAction = null; renderTasks(); return; }
+    if (data.kind === 'error' && pendingTaskDeleteId && data.command === 'deleteTask') {
+      const focusSnapshot = pendingTaskDeleteFocus; pendingTaskDeleteFocus = null; pendingTaskDeleteId = '';
+      if (taskView === 'queue') renderTaskQueue(); else renderKanban();
+      restoreTaskDeleteFocus(focusSnapshot, false);
+    }
+    if (data.kind === 'error' && pendingTaskWorktreeAction && data.command === pendingTaskWorktreeAction.command) {
+      const action = pendingTaskWorktreeAction; pendingTaskWorktreeAction = null; renderTasks();
+      restoreWorktreeActionFocus(action.id, action.command, action.restoreFocus);
+    }
+    if (data.kind === 'taskReviewActionSettled' && pendingTaskReviewAction?.id === data.id && pendingTaskReviewAction.command === data.command) { pendingTaskReviewAction = null; renderTasks(); return; }
+    if (data.kind === 'error' && pendingTaskQueueId && data.command === 'queueTask') { pendingTaskQueueId = ''; renderTasks(); }
+    if (data.kind === 'error' && pendingTaskWorktreeAction && data.command === pendingTaskWorktreeAction.command) { pendingTaskWorktreeAction = null; renderTasks(); }
+    if (data.kind === 'error' && pendingTaskMessageAction && data.command === 'sendHumanTaskMessage') { pendingTaskMessageAction = null; renderTasks(); }
+    if (data.kind === 'error' && pendingTaskReviewAction && data.command === pendingTaskReviewAction.command) { pendingTaskReviewAction = null; renderTasks(); }
+    if (data.kind === 'error' && pendingTaskRunId && data.command === 'runTask') { pendingTaskRunId = ''; renderTasks(); }
+    if (data.kind === 'error' && pendingTaskControl && data.command === pendingTaskControl.command) { pendingTaskControl = null; renderTasks(); }
+    if (data.kind === 'error' && pendingQueueStop && data.command === 'stopQueue') { pendingQueueStop = false; render(); }
+    if (data.kind === 'error' && pendingQueueAction && ['queueAllPendingAndRun', 'runQueue'].includes(data.command)) { pendingQueueAction = ''; render(); }
+    if (data.kind === 'error' && data.command === 'searchTaskFiles' && data.requestId === taskFileSearchRequestId) { taskFileSearchRequestId = ''; $('task-file-search-status').textContent = `${data.text || 'Task file search failed.'} Search again to retry.`; }
+    if (data.kind === 'error') { if (data.command === 'reviewTaskDiffs') { diffReviewPending = false; $('diff-review-status').textContent = data.text || 'Could not load task changes. Try again.'; } if (data.command === 'newTask') { advancedTaskCreationPending = false; $('open-advanced-task-config')?.removeAttribute('disabled'); } if (data.command === 'suggestTaskResolution') resetResolutionButtons(); if (data.command === 'loadTeamSpecification') { $('load-team-specification').textContent = 'From Spec Driven Specification'; updateTeamPlanControls(); $('team-plan-status').textContent = data.text || 'Could not load the specification file.'; } if (data.command === 'updateFleetInboxMessage') { renderFleet(); const feedback = $('fleet-action-status'); feedback.dataset.state = 'error'; feedback.textContent = `Inbox decision failed: ${data.text || 'Refresh Fleet and try again.'}`; feedback.tabIndex = -1; feedback.focus(); } if (data.command === 'postTaskComment' && pendingTaskComment) { const draft = pendingTaskComment; pendingTaskComment = null; renderKanban(); const card = [...document.querySelectorAll('.kanban-task')].find((item) => item.dataset.taskId === draft.id); const discussion = card?.querySelector('.kanban-task-discussion'); const input = discussion?.querySelector('textarea'); if (discussion) discussion.open = true; if (input) { input.value = draft.text; input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); } } if (data.command === 'createTaskFromTemplate') { $('quick-template-use').disabled = false; } if (data.command === 'createQuickTask') { state.quickCreateBusy = false; $('wizard-save').disabled = false; $('wizard-save').textContent = 'Save task draft'; $('wizard-close').disabled = false; $('quick-goal').focus(); } if (['createTeamPlan', 'saveTeamPlan'].includes(data.command) || state.teamPlanBusy) { state.teamPlanBusy = false; $('team-plan-status').textContent = data.text || 'The team plan could not be completed.'; updateTeamPlanControls(); } if (data.requestId === state.graphConfigPendingId) { state.graphConfigPendingId = ''; state.graphConfigPendingFields = []; if (!state.graphConfigDraftDirty) markGraphDraftDirty(); updateGraphControls(); } statusText(data.text || 'Multiplexer operation failed.', true); return; }
     if (data.kind === 'status') statusText(data.text || '');
+    if (data.kind === 'refreshProgress') {
+      const button = $('refresh');
+      button.disabled = data.active === true;
+      button.textContent = data.active === true ? 'Refreshing…' : 'Refresh';
+      if (data.text) statusText(data.text, data.error === true);
+    }
   });
   window.addEventListener('keydown', (event) => {
-    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'enter' || $('run-task').disabled) return;
+    if (event.isComposing || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'enter' || $('run-task').disabled) return;
     const target = event.target;
     const isEditing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-    if (isEditing) return;
+    const inTaskEditor = taskConfigDialog.open && taskConfigDialog.dataset.editingTemplate !== 'true' && target instanceof Node && taskConfigDialog.contains(target);
+    if (isEditing && !inTaskEditor) return;
     event.preventDefault(); $('run-task').click();
   });
   post('ready');

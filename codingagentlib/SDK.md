@@ -73,6 +73,51 @@ validate endpoint/model/transport configuration at construction. Use the host
 `policy.preflight` hook for service authentication or workspace-specific checks;
 configuration checks do not establish live provider authorization.
 
+## Guardrails
+
+`createAgent` / `create_agent` and Rust `CoreOptions` accept host-defined,
+phase-scoped guardrails. Phases are `input`, `model_output`, `tool_call`,
+`tool_result` and `completion`. A check receives a defensive, secret-redacted
+`value` and session `state`; return `true` or `{action:'allow'}` to continue.
+Return `{action:'deny', reason}` to deny. A callback error, missing result or
+unrecognized decision fails closed. Guardrails can only restrict; normal tool
+permissions, command allowlists, approvals, verification and OS isolation still
+apply. Denials are recorded as `guardrail_denied` events. A denied tool call
+becomes a failed receipt; a denied tool result is withheld from later model
+context. Input denials pause before inference, and repeated model-output or
+completion denials stop for explicit follow-up.
+
+All three SDKs include destructive-command checks for common root wipes,
+filesystem formatting, raw disk writes, fork bombs, force pushes, hard resets and
+recursive world-writable root permissions. Provider-bound model requests and
+model-response audit payloads redact common API tokens, bearer values, private
+key blocks, and values stored under credential-like field names such as `apiKey`,
+`accessToken`, `password` and `authorization`. This is a bounded pattern check,
+not a general secret detector.
+Session stores and host event callbacks may still contain original user input,
+tool arguments and tool results; protect those stores as workspace data. The
+VS Code extension applies the same command rules and redacts provider traffic
+and user-visible notifications.
+
+```js
+const agent = createAgent({
+  model,
+  tools,
+  guardrails: [{
+    id: 'deny-delete-tool',
+    phases: ['tool_call'],
+    check: ({value}) => value.tool === 'delete_file'
+      ? {action: 'deny', reason: 'Deletion requires a separate reviewed workflow.'}
+      : true
+  }]
+});
+```
+
+Python uses the same `guardrails=[{'id', 'phases', 'check'}]` option; Rust
+provides `Guardrail::new(id, phases, callback)` and
+`GuardrailDecision::{allow, deny}`. Guardrails are host code. Never load a
+workspace-provided callback or workflow as executable policy.
+
 ## Lifecycle, storage and uncertainty
 
 | State | Behavior |
@@ -121,6 +166,21 @@ power-loss durability on every filesystem. Stores are not encryption or access
 control against other processes running as the same OS user. Rust hosts inject
 their durable store through the same `SessionStore` contract.
 
+## Wisper conversation archives
+
+`codingagentlib/wisper.schema.json` defines the portable `wisper-conversation/v1`
+envelope. JavaScript exports `wisper.validate`, `wisper.fromLegacy`,
+`wisper.toTranscript` and `wisper.fromSession`; Python exports the matching
+`validate`, `from_legacy`, `to_transcript` and `from_session` functions; Rust
+exports `wisper::validate`, `wisper::from_legacy`, `wisper::to_transcript` and
+`wisper::from_session`. Session projection preserves native event kind/value
+payloads, call IDs, sequence and available timestamps. A Wisper archive is
+reference data, not a restorable session: it cannot restore permissions, pending
+calls, leases, or tool execution. Projected native events may contain workspace
+data returned by tools; review them before sharing outside the host. Legacy suite
+chat archives are migrated by
+`fromLegacy` / `from_legacy`.
+
 ## Optional extensions
 
 - **Replay:** `replay(snapshot)` runs recorded model responses against recorded
@@ -149,6 +209,18 @@ their durable store through the same `SessionStore` contract.
   agreement is not completion evidence. Depth is limited to 1–8; cancellation and
   parent budgets still apply around the child call. Rust uses a child-options
   factory. Hosts must not label effectful callbacks as read-only.
+
+### A2A protocol versions
+
+The Python `A2AServer` and `A2AClient` retain the v0.3 JSON-RPC contract by
+default. Set `A2AClient(..., protocol_version="1.0")` to use the v1.0
+`SendMessage`, `GetTask` and `CancelTask` methods and message shape with a v1.0
+peer. `agent_card_v1()` builds the corresponding Agent Card. The local suite
+server keeps v0.3 at `/.well-known/agent.json` and `/api/a2a`, and serves v1.0
+at `/.well-known/agent-card.json` and `/api/a2a/v1`. The v1.0 server capability
+card reports `streaming: false`; task listing and push notifications are also
+unsupported. JavaScript and Rust A2A helpers remain v0.3. See the [independent
+protocol qualification](../qualification/protocols/README.md).
 
 ## Coding adapters, packages and compatibility
 

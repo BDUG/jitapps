@@ -4,7 +4,7 @@ const base=process.env.BASE_URL||'http://127.0.0.1:8031';
 (async()=>{const browser=await chromium.launch({executablePath:(process.env.CHROMIUM_PATH || '/usr/bin/google-chrome'),args:['--no-sandbox']});try{
  const page=await browser.newPage(),errors=[],googleRequests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/accounts\.google\.com|googleapis\.com\/(?:drive|oauth2|upload|v1\/documents)/.test(r.url()))googleRequests.push(r.url());});
  await page.addInitScript(()=>{for(const id of ['desktop','textiX','sheetiX','presentiX','colabriX'])localStorage.setItem('suite-export-destination-'+id,'drive');});
- for(const app of ['', 'textiX/', 'sheetiX/', 'presentiX/', 'colabriX/']){
+ for(const app of ['', 'webapps/textiX/', 'webapps/sheetiX/', 'webapps/presentiX/', 'webapps/colabriX/']){
   await page.goto(base+'/'+app);await page.waitForFunction(()=>window.SuiteDiskUI);assert.equal(await page.evaluate(()=>SuiteDiskUI.getDestination()),'computer','Retired Drive preference falls back to local downloads');
   assert.equal(await page.locator('#desktop-google,#importGoogle,#exportGoogle,#suite-load-drive,#sd-drive,#sd-save-drive,#pz-drive-load,#pz-drive-save').count(),0);
   assert.equal(await page.evaluate(()=>typeof SuiteDiskUI.googleDrive),'undefined');assert.equal(await page.evaluate(()=>typeof SuiteDiskUI.googleAccount),'undefined');

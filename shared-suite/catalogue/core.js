@@ -3,7 +3,6 @@
   "use strict";
   const copy = (v) => JSON.parse(JSON.stringify(v));
   const names = {
-    schematiX: ["Document knowledge examples", "Example contract discovery"],
     mergiX: ["Release branch comparison", "Document change review"],
     colabriX: ["Product discovery workshop", "Team decision workshop"],
     designiX: ["Community event poster", "Product announcement"],
@@ -76,7 +75,6 @@
   function entries(tool) {
     if (!names[tool]) throw Error("Unknown app catalogue.");
     const specific = {
-      schematiX: ["Column knowledge sketch", "Stacked knowledge sketch", "Rearranges graph cards while preserving evidence and schemas."],
       mergiX: ["Side-by-side comparison", "Unified comparison", "Changes only the comparison layout; input bytes and merge decisions remain intact."],
       projectiX: [
         "Compact timeline",
@@ -147,7 +145,6 @@
         cwd: ".",
         timeout: 10000,
       };
-    if (tool === "schematiX") d.nodes.forEach((n,i)=>{n.x=id==="warm"?60:40+(i%4)*260;n.y=id==="warm"?40+i*80:40+Math.floor(i/4)*100;});
     if (tool === "mergiX") d.view={...d.view,layout:id==="warm"?"unified":"side-by-side"};
     if (tool === "textiX") {
       d.html =

@@ -60,7 +60,7 @@ The suite's headless coding-agent components, reusable without the desktop, chat
 - **ReAct Loop Protocols & Standards**:
   - **Thought → Action (`providers.py`)**: Native JSON Schema tool-use adapters (`openai_tool_model`, `anthropic_tool_model`, `gemini_tool_model`, `tool_schemas`, `parse_provider_response`, `tool_use_to_react_model`) extracting reasoning tokens, `tool_calls`, normalized `stop_reason`, and token `usage`.
   - **Action → Observation (`mcp_transports.py`, `rpc.py`)**: MCP stdio (`ShellMCP`, `MCPService`) and Streamable HTTP (`HttpMCPTransport`, `POST /api/mcp`).
-  - **Nested ReAct Loops (`a2a.py`)**: Agent2Agent (`agent_card`, `A2AServer`, `A2AClient`, `a2a_delegation_tool`) with `GET /.well-known/agent.json` and `POST /api/a2a` (`tasks/send`, `tasks/get`, `tasks/cancel`, `message/send`).
+  - **Nested ReAct Loops (`a2a.py`)**: Agent2Agent (`agent_card`, Python `agent_card_v1`, `A2AServer`, `A2AClient`, `a2a_delegation_tool`). The local Python relay preserves v0.3 on `GET /.well-known/agent.json` and `POST /api/a2a`, and adds synchronous v1.0 JSON-RPC on `GET /.well-known/agent-card.json` and `POST /api/a2a/v1` (`SendMessage`, `GetTask`, `CancelTask`). Python `A2AClient(protocol_version="1.0")` uses that method and message shape. The v1.0 endpoint does not advertise streaming, task listing or push notifications. JavaScript and Rust SDK A2A helpers retain their documented v0.3 contracts.
   - **Loop → Editor / UI (`streaming.py`)**: SSE Data Streams (`format_sse`, `SSEStreamBridge`), AG-UI lifecycle events (`ag_ui_events`, `POST /api/agent/stream`), and Zed ACP (`ACPServer` `initialize`, `session/new`, `session/prompt`, `session/update`, `session/request_permission`).
   - **Loop Observability (`otel_genai.py`)**: OpenTelemetry GenAI Semantic Conventions (`GenAITracer`, `ReactOtelObserver`, `TraceContext` W3C `traceparent`, OTLP JSON export via `export_otlp_json()` and `GET /api/agent/otel`).
 - **Hybrid Orchestration (`hybrid_agent.py`)**: `HybridPlanReflexionAgent` combines Plan-and-Execute (DAG task decomposition & adaptive `replanner`), Reflexion (mandatory post-failure self-critique + episodic memory capture), and ReAct execution.
@@ -68,7 +68,9 @@ The suite's headless coding-agent components, reusable without the desktop, chat
 
 ## Portable SDK v1
 
-The versioned generic `createAgent` / `create_agent` core supports registered host tools, policy, context, pluggable sessions, budgets, replay, streaming, MCP transports and scoped delegation without requiring a coding workspace. [Contracts, lifecycle, optional packages and compatibility](README.md#sdk). Existing coding APIs remain available.
+The versioned generic `createAgent` / `create_agent` core supports registered host tools, phase-scoped guardrails, policy, context, pluggable sessions, budgets, replay, streaming, MCP transports and scoped delegation without requiring a coding workspace. [Contracts, lifecycle, optional packages and compatibility](README.md#sdk). Existing coding APIs remain available.
+
+Portable conversation archives use the **Wisper** contract (`wisper-conversation/v1`). The JavaScript, Python and Rust SDKs validate archives, import legacy `suite-conversation/v1` transcripts and export SDK session snapshots with their ordered event payloads as inert `agentEvents`. See [the Wisper spec](../specs/WISPER-SPEC.md) and [SDK contract reference](SDK.md#wisper-conversation-archives). Archive import never resumes a session or applies a proposal.
 
 ## Project knowledge, Python tools, skills and targets
 
@@ -476,24 +478,27 @@ Ten web-chat providers are available without API keys. The VS Code extension use
 | Reviewed coding runs | Python `Runtime`/`ReactAgent`, JavaScript `LocalRuntime`, Rust `CoreOptions` | Explicit reviewer/model callbacks and existing permissions | [Feature HOWTO](FEATURES.md) |
 | Isolated Python task execution | Python `DockerSandbox` / `docker_run_task` | Host-approved image, workspace and Docker runtime; optional in-workspace cwd | [Feature HOWTO](FEATURES.md#explicit-docker-execution) |
 | Isolated Agent command execution | Suite relay `--agent-command-isolation docker` | Locally available digest-pinned image with `python3`; host command allowlist | [Feature HOWTO](FEATURES.md#explicit-docker-execution) |
-| Local relay + LFM3 | Root `localrelayinference.sh`, RabbitHole configure bridge | Python, current editor extension, trusted CPU host or git/Cargo; optional named backup | [Runnable guide and screenshots](../LOCALRELAYINFERENCE.md) |
+| Local relay + LFM3 | Root `localrelayinference.sh`, RabbitHole configure bridge | Python, current editor extension, trusted CPU host or git/Cargo; optional named backup | [Runnable guide and screenshots](../docs/LOCALRELAYINFERENCE.md) |
 | Configuration ZIPs | Root `configmanager.sh`, optional browser/editor bridges | Explicit archive path; `--vscode` and `--browser-origin` for live private stores; plaintext keys | [Archive guide](../docs/CONFIGMANAGER.md) |
 | Optional hosted input models | Server `/relay` UI, `model_hosting.py` / `model_routing.py` | Explicit suite relay, trusted Lighter executable and pinned model entries; local/remote profiles, no automatic launch | [Hosting setup](../server/README.md#optional-lighter-hosting-and-input-model-selection) |
 | SuiteDB vector/graph storage | `javascript/database.js`, Python `Database`/`DatabaseClient`, Rust `database` | Local service or injected authorized JSON transport; optional ASGI/OAuth host | [Database HOWTO](DATABASE.md) |
 | Plain HTML text chat | No agent library required | UI, conversation history and backend model call | Send messages to your authenticated `/api/chat`; render its text. |
 | HTML assistant with application tools | `javascript/embedded.js` | UI, model callback, application tool handlers | Change the selected SVG rectangle through an editor callback. See A. |
-| Generic SDK with contracts, policies and budgets | `javascript/core.js` or Python `create_agent`; Rust `core` | Model, tool registry, context and policy | Look up a customer record and return an answer. See B. |
+| Portable conversation archives | `wisper.schema.json`; JS `wisper.js`, Python `wisper.py`, Rust `wisper` module | Archive document or native session snapshot | Validate, migrate and export inert conversation history across SDK languages. |
+| Generic SDK with contracts, policies, guardrails and budgets | `javascript/core.js` or Python `create_agent`; Rust `core` | Model, tool registry, context and policy | Look up a customer record and return an answer. See B and [guardrails](SDK.md#guardrails). |
 | Node coding agent over local files | `javascript/local.js`, or `coding.js` for exclusive ownership | Workspace, installed Python package, provider callback, permissions | Read, edit and verify an SVG file on disk. See C. |
 | Native Python coding automation | `from codingagentlib import Agent` or `ReactAgent` | Workspace, model callback, executable allowlist | Fix a source file and run its existing checks. See D. |
 | Native Rust coding automation | `rust/` crate: `Agent`, `RunOptions` | Workspace and model callback | Compile a standalone native coding tool. See E. |
 | Another language talking to Python | Root `__main__.py` worker | Subprocess transport and JSON frame handling | C# host sends `agent_next` and `agent_submit`. See F. |
 | Existing suite app/browser coding tab | `javascript/loop.js` and its script dependencies; suite host code outside this library | Runtime/project bridge, provider relay, context and UI | Apply reviewed changes to the open browser project. See G. |
 | Durable generic sessions | `node-store.js`, `python/sqlite_store.py`, or Rust host `SessionStore` | Private storage location and lifecycle handling | Resume after a process restart. See H. |
-| MCP / external-agent / editor protocols | Optional transports and extensions | Explicit trust, authentication and real transport | Expose a read-only lookup through MCP. See I. |
+| MCP / A2A / editor protocols | MCP transports; Python A2A `agent_card`/`agent_card_v1`, `A2AServer` and `A2AClient`; JS/Rust A2A v0.3 helpers | Explicit trust, authentication and real transport; Python A2A version `0.3` or `1.0` | Delegate a bounded read-only subtask or expose a reviewed tool through MCP. A2A v1.0 currently supports synchronous `SendMessage`, `GetTask` and `CancelTask` in Python; stream, task-list and push operations are not advertised. See I and [protocol qualification](../qualification/protocols/README.md). |
 | Multiple model roles / complex planning | Mosaic, handoff, collaboration, state machines or other orchestrators | Explicit role callbacks, budgets and evidence policy | Ask a bounded reviewer to inspect a proposed change. See J. |
 | Governed durable Python jobs | `extension_pack`: `ExtensionPack.core_options` around `create_agent` | Git repository, private state, trusted check/model callbacks; POSIX locks | Checkpoints, verification, approval and budget controls. See L. |
 | SVG + rich text + chat UI | `examples/two-views/` and Rust `examples/two_views.rs` | Python UI host plus selected SDK runtime; optional model endpoint | Separate view tools and exportable communication trace. See M. |
 | VS Code user interface | `vscode/` extension | Supported native worker build and provider settings | Install a VSIX with chat, file review and saved sessions. See K. |
+| VS Code RAG integration management | `vscode/src/rag-integrations.cjs`, `vscode/src/rag-content-adapters.cjs` and `vscode/src/rag-integrations-view.cjs` | Ten provider profiles, separate SecretStorage keys, one active native `rag_search` integration, provider REST/gateway record CRUD and local source adaptation | Manage retrieval and content endpoints, edit remote records, upsert confirmed adapted chunks, or export provider-neutral JSONL. See the [RAG Integrations view](vscode/README.md#rag-integrations-view). |
+| VS Code Agent Multiplexer task sync | `vscode/src/multiplexer-view.cjs`, `../mcp-server/tracker`, and the local suite server bridge | Optional workspace tracker settings and a token entered for each explicit action | Import external issues as drafts or publish a task title and goal. See [tracker MCP guide](../mcp-server/README.md) and [VS Code guide](vscode/README.md). |
 | VS Code shared workspace | `vscode/src/remote-workspace-store.cjs`, `workspace-sync.cjs`, `shared-file-tools.cjs`, `shared-workspace-filesystem.cjs` | Qdrant, Weaviate, OpenSearch or Elasticsearch endpoint, shared tenant/workspace IDs and SecretStorage key | Configure and migrate, then optionally open the `rabbithole-db` workspace so VS Code editor reads and writes go through shared revisions before the local mirror. Terminals and external processes remain local-first. See [shared database setup and limits](vscode/README.md#shared-database-for-rabbithole-and-the-agent-multiplexer). |
 
 A browser editor document and a server workspace file are different resources.
@@ -583,6 +588,13 @@ host orchestration, checking each language's actual signatures. Generic core has
 no built-in workspace tools. Add your own authorization and completion policies.
 Tool callbacks have real host permissions; a `read` annotation cannot make an
 unsafe callback read-only.
+
+Portable SDK agents also accept phase-scoped `guardrails` checks for user input,
+model responses, tool calls/results and completion. Checks only deny, fail closed,
+and produce `guardrail_denied` events. Built-ins redact common credentials and
+credential-named fields from provider-bound requests and block a bounded set of
+destructive shell patterns.
+See the [guardrail API and limits](SDK.md#guardrails).
 
 **Browser deployment:** `core.js` in this checkout is CommonJS. Bundle it and its
 dependencies with your browser build tools; do not add it as a plain script tag.
@@ -786,7 +798,7 @@ ledgers are empty templates, not evidence that external research has been done.
 
 ### K. VS Code
 
-For direct OpenAI-compatible and relay transports, the host may configure `codingagent.headers` as a map of extra request header names to string values. The extension validates names and values, rejects transport-owned fields, and applies the map after its protocol authentication header. Per-role model overrides can inherit or replace the map. These values remain plaintext in VS Code settings; use the [extension setup guide](../VSCODEGETSTARTED.md#direct-api-automatic-requests) for examples and the full credential boundary.
+For direct OpenAI-compatible and relay transports, the host may configure `codingagent.headers` as a map of extra request header names to string values. The extension validates names and values, rejects transport-owned fields, and applies the map after its protocol authentication header. Per-role model overrides can inherit or replace the map. These values remain plaintext in VS Code settings; use the [extension setup guide](../docs/VSCODEGETSTARTED.md#direct-api-automatic-requests) for examples and the full credential boundary.
 
 Before the first request for each chat session/provider, a login-only window opens without entering or submitting a prompt. Sign in if needed, then close that tab/window within the request timeout; the pending request proceeds in a new page using the same temporary login cookies. Later turns reuse that login. Cancellation during login sends no prompt.
 
@@ -818,6 +830,12 @@ a missing terminal requires review and a fresh retry. A worktree is not an OS
 sandbox, and external CLI processes run with the user's OS permissions and network access. CLI
 credentials and session history remain managed by that CLI; interchange does
 not include its executable path or argument vector.
+Paused, failed and interrupted built-in tasks with saved sessions also offer a
+temporary **Resolution dialog** chat using the configured task model and bounded
+session context. It has no tools and does not change board state. Choosing
+**Resume task with this reply** submits the latest model reply while honoring
+the task's configured run-approval setting; dialog messages are not saved to
+the task or session. Web-only providers do not support the dialog.
 Each multiplexer task can use the native read-only Plan mode or approved Build mode; Plan is unavailable for external CLI processes.
 Completed prerequisites pass a bounded, redacted result summary to dependent tasks as explicitly untrusted context with task/session provenance. This does not change run permissions.
 The VS Code Agent Multiplexer board renders task prerequisites as an SVG DAG and lets each task keep its own persona, provider/model, skills, runtime and permission settings. Its **[d] Design a team** action starts a planning wizard. The wizard uses the Coding Agent's currently selected provider configuration, including its Plan-mode model override when configured, for three bounded rounds over the objective and repository facts: task decomposition, a completeness/risk/ownership/dependency audit, then plan refinement. The audit and editable task titles/goals/agent assignments/prerequisites are shown for human review. Saving adds only validated local drafts; it does not start agents, prepare worktrees or grant permissions. Queue runs follow dependency order and stop before tasks whose prerequisites did not complete.
@@ -925,6 +943,7 @@ own dependencies; avoid manually copying selected internal files.
 | --- | --- | --- |
 | `embedded.js` | Browser script / Node; lightweight `EmbeddedAgent` | HTML assistant with registered tools; case A. |
 | `core.js` | Node / browser bundle; generic SDK loop | Policies, schema validation, budgets and stores; B. |
+| `guardrails.js` | Node / browser bundle; SDK guardrail checks and sanitizers | Custom phase checks, secret redaction and destructive-command rule. |
 | `contracts.js` | Core JSON/schema validators | Automatically loaded by generic core/extensions. |
 | `contracts-data.js` | Generated contract schema data | Required by validators; regenerate, do not hand-edit. |
 | `index.js` | CommonJS aggregate exports | Node convenience imports; not a raw HTML script. |
@@ -967,6 +986,7 @@ runtime implementation modules, automatically composed by the coding entry point
 | --- | --- |
 | `agent.py`, `react.py`, `agent_runtime.py` | Coding next/submit/run, enhanced ReAct driver, actual workspace runtime; D. |
 | `core.py`, `embedded.py`, `adapters.py`, `coding.py` | Generic core, lightweight host API, migration and exclusive coding adapter; B/D. |
+| `guardrails.py` | Portable guardrail callbacks, secret redaction and destructive-command checks | Used by generic Python `create_agent`; exposed publicly. |
 | `contracts.py`, `contracts_data.py` | Contract validators and generated types/schema data. |
 | `providers.py` | Provider adapters, retry, and native tool-use conversion; host model transport. |
 | `integration.py` | Named dynamic context sources; H. |
@@ -1011,7 +1031,7 @@ the package: its relative dependencies and protocol data are required.
 
 ### Rust, packaging, examples and tests
 
-Rust `lib.rs` exports APIs; `core.rs` and contract modules implement generic SDK
+Rust `lib.rs` exports APIs; `core.rs`, `guardrails.rs` and contract modules implement generic SDK
 orchestration. `runtime.rs`, `tools.rs`, `edits.rs`, `instructions.rs`, `planning.rs`,
 `verification.rs` and `recovery.rs` support native coding execution. `embedded.rs`,
 `integration.rs`, `extensions.rs`, `mcp_stdio.rs`, `graph_memory.rs`, `knowledge.rs`,
@@ -1160,7 +1180,7 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 - [vscode/src/multiplexer-model.cjs](vscode/src/multiplexer-model.cjs) — Bounded task schema, lifecycle transitions, and safe visual flow mapping.
 - [vscode/src/team-planning.cjs](vscode/src/team-planning.cjs) — Bounded structured task-plan requests and validation of proposed agent assignments and acyclic prerequisites.
 - [vscode/src/multiplexer-tools.cjs](vscode/src/multiplexer-tools.cjs) — Validates and narrows each built-in task to tools already available under host policy.
-- [vscode/src/multiplexer-view.cjs](vscode/src/multiplexer-view.cjs) — Project-local `.codingagentlib` task-board persistence, webview bridge, sequential queue runner, and optional visual-flow JSON import/export.
+- [vscode/src/multiplexer-view.cjs](vscode/src/multiplexer-view.cjs) — Project-local `.codingagentlib` task-board persistence, optional external tracker sync, guardrail-redacted webview bridge, sequential queue runner, and optional visual-flow JSON import/export.
 - [vscode/src/multiplexer-runtime.cjs](vscode/src/multiplexer-runtime.cjs) — Validates task worktree state, resolves the native run root and guards dirty-session resumes.
 - [vscode/src/task-worktrees.cjs](vscode/src/task-worktrees.cjs) — Explicit local Git worktree preparation, bounded status/diff inspection, clean merge and safe close operations.
 - [vscode/test/multiplexer-browser.cjs](vscode/test/multiplexer-browser.cjs) — Chromium task configuration, launch and responsive-layout check.
@@ -1177,7 +1197,7 @@ const text = await browser.complete('gemini', 'Return JSON: {"status":"done"}',
 - [vscode/test/task-worktree-run.test.cjs](vscode/test/task-worktree-run.test.cjs) — Task board worktree-bound session persistence, inspection and reload coverage.
 
 
-Inventory: **506 existing nonignored SDK files**, including examples, documentation,
+Inventory: **528 existing nonignored SDK files**, including examples, documentation,
 fixtures and tests; build/cache/session artifacts are excluded. Each is listed
 below. Counts include the optional extension pack; importing the core does not
 load all these files.
@@ -1247,6 +1267,7 @@ packaging support. No integration requires you to load this whole index.
 | [cli.py](cli.py) | Python command-line utility |
 | [integration-context.schema.json](integration-context.schema.json) | Integration schema; host validation contract |
 | [protocol.json](protocol.json) | Protocol/contract data; generated copies must stay synchronized |
+| [wisper.schema.json](wisper.schema.json) | Portable Wisper conversation archive schema |
 | [pyproject.toml](pyproject.toml) | Package/build manifest or pinned dependency lock |
 | [rpc.py](rpc.py) | Explicit MCP JSON-RPC service |
 | [test_all_commands.py](test_all_commands.py) | Test / fixture: test all commands |
@@ -1277,6 +1298,7 @@ packaging support. No integration requires you to load this whole index.
 | [test_task_planning.py](test_task_planning.py) | Test / fixture: test task planning |
 | [test_tool_discovery.py](test_tool_discovery.py) | Test / fixture: test tool discovery |
 | [test_verification_binding.py](test_verification_binding.py) | Test / fixture: test verification binding |
+| [test_wisper.py](test_wisper.py) | Test / fixture: Wisper conversation contract and migration |
 
 <a id="howto-shared-conformance-fixtures"></a>
 | [test_docs_index.py](test_docs_index.py) | Regression checks for source-index section boundaries and inventory counts |
@@ -1291,6 +1313,8 @@ packaging support. No integration requires you to load this whole index.
 | [conformance/graph-query-v1.json](conformance/graph-query-v1.json) | Shared cross-language protocol fixture |
 | [conformance/mcp-frames-v1.json](conformance/mcp-frames-v1.json) | Shared cross-language protocol fixture |
 | [conformance/workflows-v2.json](conformance/workflows-v2.json) | Shared cross-language protocol fixture |
+| [fixtures/suite-conversation-v1.json](fixtures/suite-conversation-v1.json) | Legacy conversation archive migration fixture |
+| [fixtures/wisper-conversation-v1.json](fixtures/wisper-conversation-v1.json) | Shared Wisper archive conformance fixture |
 
 <a id="howto-runnable-host-examples"></a>
 
@@ -1344,6 +1368,8 @@ packaging support. No integration requires you to load this whole index.
 | [javascript/executable.js](javascript/executable.js) | Runtime module; see language reference above: executable |
 | [javascript/extensions.d.ts](javascript/extensions.d.ts) | TypeScript declarations; corresponding API type support |
 | [javascript/extensions.js](javascript/extensions.js) | Runtime module; see language reference above: extensions |
+| [javascript/guardrails.d.ts](javascript/guardrails.d.ts) | TypeScript declarations for guardrail phases, decisions and helpers |
+| [javascript/guardrails.js](javascript/guardrails.js) | Runtime module; portable guardrail phases, secret redaction and destructive-command checks |
 | [javascript/graph-memory.d.ts](javascript/graph-memory.d.ts) | TypeScript declarations; corresponding API type support |
 | [javascript/graph-memory.js](javascript/graph-memory.js) | Runtime module; see language reference above: graph memory |
 | [javascript/graph-query-test.cjs](javascript/graph-query-test.cjs) | Test / fixture: graph query test |
@@ -1387,6 +1413,9 @@ packaging support. No integration requires you to load this whole index.
 | [javascript/tool-routing-test.cjs](javascript/tool-routing-test.cjs) | Test / fixture: tool routing test |
 | [javascript/tool-routing.d.ts](javascript/tool-routing.d.ts) | TypeScript declarations; corresponding API type support |
 | [javascript/tool-routing.js](javascript/tool-routing.js) | Runtime module; see language reference above: tool routing |
+| [javascript/wisper-test.cjs](javascript/wisper-test.cjs) | Test / fixture: Wisper conversation contract and migration |
+| [javascript/wisper.d.ts](javascript/wisper.d.ts) | TypeScript declarations; Wisper archive APIs |
+| [javascript/wisper.js](javascript/wisper.js) | Runtime module; Wisper validation, migration, transcript and session projection |
 | [javascript/tree-search.d.ts](javascript/tree-search.d.ts) | TypeScript declarations; corresponding API type support |
 | [javascript/tree-search.js](javascript/tree-search.js) | Runtime module; see language reference above: tree search |
 
@@ -1436,6 +1465,7 @@ packaging support. No integration requires you to load this whole index.
 | [python/embedded.py](python/embedded.py) | Runtime module; see language reference above: embedded |
 | [python/extensions.py](python/extensions.py) | Runtime module; see language reference above: extensions |
 | [python/graph_query.py](python/graph_query.py) | Runtime module; see language reference above: graph query |
+| [python/guardrails.py](python/guardrails.py) | Runtime module; portable guardrail phases, secret redaction and destructive-command checks |
 | [python/handoff.py](python/handoff.py) | Runtime module; see language reference above: handoff |
 | [python/hybrid_agent.py](python/hybrid_agent.py) | Runtime module; see language reference above: hybrid agent |
 | [python/integration.py](python/integration.py) | Runtime module; see language reference above: integration |
@@ -1455,6 +1485,7 @@ packaging support. No integration requires you to load this whole index.
 | [python/tool_library.py](python/tool_library.py) | Runtime module; see language reference above: tool library |
 | [python/tree_search.py](python/tree_search.py) | Runtime module; see language reference above: tree search |
 | [python/workspace_lock.py](python/workspace_lock.py) | Runtime module; see language reference above: workspace lock |
+| [python/wisper.py](python/wisper.py) | Runtime module; Wisper validation, migration, transcript and session projection |
 
 <a id="howto-rust-crate-native-worker-examples-and-tests"></a>
 
@@ -1480,6 +1511,7 @@ packaging support. No integration requires you to load this whole index.
 | [rust/src/embedded.rs](rust/src/embedded.rs) | Runtime module; see language reference above: embedded |
 | [rust/src/extensions.rs](rust/src/extensions.rs) | Runtime module; see language reference above: extensions |
 | [rust/src/graph_memory.rs](rust/src/graph_memory.rs) | Runtime module; see language reference above: graph memory |
+| [rust/src/guardrails.rs](rust/src/guardrails.rs) | Runtime module; guardrail callback contracts, secret redaction and destructive-command checks |
 | [rust/src/handoff.rs](rust/src/handoff.rs) | Runtime module; see language reference above: handoff |
 | [rust/src/instructions.rs](rust/src/instructions.rs) | Runtime module; see language reference above: instructions |
 | [rust/src/integration.rs](rust/src/integration.rs) | Runtime module; see language reference above: integration |
@@ -1495,6 +1527,7 @@ packaging support. No integration requires you to load this whole index.
 | [rust/src/streaming.rs](rust/src/streaming.rs) | Runtime module; SSE Data Streams, AG-UI events, and Zed ACP server |
 | [rust/src/tools.rs](rust/src/tools.rs) | Runtime module; see language reference above: tools |
 | [rust/src/verification.rs](rust/src/verification.rs) | Runtime module; see language reference above: verification |
+| [rust/src/wisper.rs](rust/src/wisper.rs) | Runtime module; Wisper validation, migration, transcript and session projection |
 | [rust/tests/beyond_react.rs](rust/tests/beyond_react.rs) | Test / fixture: beyond react |
 | [rust/tests/collaboration.rs](rust/tests/collaboration.rs) | Test / fixture: collaboration |
 | [rust/tests/command_resolution.rs](rust/tests/command_resolution.rs) | Test / fixture: command resolution |
@@ -1515,6 +1548,7 @@ packaging support. No integration requires you to load this whole index.
 | [rust/tests/providers.rs](rust/tests/providers.rs) | Test / fixture: provider adapters, tool schemas, and retry helpers |
 | [rust/tests/recovery.rs](rust/tests/recovery.rs) | Test / fixture: recovery |
 | [rust/tests/runtime.rs](rust/tests/runtime.rs) | Test / fixture: runtime |
+| [rust/tests/wisper.rs](rust/tests/wisper.rs) | Test / fixture: Wisper conversation contract and migration |
 | [rust/tests/ui-browser-test.cjs](rust/tests/ui-browser-test.cjs) | Test / fixture: ui browser test |
 
 <a id="howto-generation-and-packaging-scripts"></a>
@@ -1548,6 +1582,9 @@ portable browser, JavaScript SDK, Python SDK or Rust SDK.
 | [vscode/media/icon.png](vscode/media/icon.png) | Extension icon: RabbitHole logo |
 | [vscode/media/panel.css](vscode/media/panel.css) | Extension webview UI: panel |
 | [vscode/media/panel.js](vscode/media/panel.js) | Extension webview UI: panel |
+| [vscode/media/rag-integrations.css](vscode/media/rag-integrations.css) | Theme-aware RAG integrations view styles |
+| [vscode/media/rag-integrations.js](vscode/media/rag-integrations.js) | Provider activation, remote record CRUD, local source editing and chunk-preview controls for the RAG integrations view |
+| [vscode/media/rag.svg](vscode/media/rag.svg) | Extension Activity Bar icon: RAG integrations |
 | [vscode/media/project-memory-ui.js](vscode/media/project-memory-ui.js) | Extension webview UI: project memory ui |
 | [vscode/media/project-memory.css](vscode/media/project-memory.css) | Extension webview UI: project memory |
 | [vscode/media/specification-ui.js](vscode/media/specification-ui.js) | Extension webview UI: specification ui |
@@ -1566,6 +1603,7 @@ portable browser, JavaScript SDK, Python SDK or Rust SDK.
 | [vscode/scripts/download-vscode-test.cjs](vscode/scripts/download-vscode-test.cjs) | Download stable VS Code into a temporary cache and export executable/CLI paths for installed-artifact checks |
 | [vscode/scripts/release-provenance.cjs](vscode/scripts/release-provenance.cjs) | Deterministic Git-visible source and artifact identity report |
 | [vscode/scripts/sync-codeix-default-skills.cjs](vscode/scripts/sync-codeix-default-skills.cjs) | Reproducibly sync or check the pinned-MIT codeiX offline skill snapshot from the server seed |
+| [vscode/scripts/run-tests.cjs](vscode/scripts/run-tests.cjs) | Bounded-concurrency runner for the VS Code extension unit-test files |
 | [vscode/scripts/test-editor-host.cjs](vscode/scripts/test-editor-host.cjs) | Disposable actual VS Code extension-host runner; requires an installed editor and display |
 | [vscode/scripts/test-installed-flow.cjs](vscode/scripts/test-installed-flow.cjs) | Installed extension flow runner with disposable VS Code profile and report output |
 | [vscode/scripts/vscode-cli.cjs](vscode/scripts/vscode-cli.cjs) | Platform-aware VS Code CLI launcher for native binaries and Windows command shims |
@@ -1587,15 +1625,19 @@ portable browser, JavaScript SDK, Python SDK or Rust SDK.
 | [vscode/src/execution-mode.cjs](vscode/src/execution-mode.cjs) | Extension host component: execution mode |
 | [vscode/src/extension.cjs](vscode/src/extension.cjs) | Extension host component: extension |
 | [vscode/src/followup-context.cjs](vscode/src/followup-context.cjs) | Bounded, secret-screened transcript and Git context for next-task suggestions |
+| [vscode/src/guardrails.cjs](vscode/src/guardrails.cjs) | Bundled canonical JavaScript SDK guardrail module, copied and freshness-checked at build time |
 | [vscode/src/team-planning.cjs](vscode/src/team-planning.cjs) | Bounded Planning-model task breakdown requests and validated task/dependency proposals |
 | [vscode/src/history-context.cjs](vscode/src/history-context.cjs) | Extension host component: history context |
 | [vscode/src/loop-guard.cjs](vscode/src/loop-guard.cjs) | Extension host component: loop guard |
 | [vscode/src/output.cjs](vscode/src/output.cjs) | Extension host component: output |
 | [vscode/src/problem-draft.cjs](vscode/src/problem-draft.cjs) | Extension host component: problem draft |
 | [vscode/src/project-memory.cjs](vscode/src/project-memory.cjs) | Extension host component: project memory |
+| [vscode/src/rag-content-adapters.cjs](vscode/src/rag-content-adapters.cjs) | Provider REST and HTTP gateway adapters for bounded RAG record listing, upsert and deletion |
+| [vscode/src/rag-integrations-view.cjs](vscode/src/rag-integrations-view.cjs) | CSP-restricted VS Code Activity Bar webview provider for RAG integration management |
+| [vscode/src/rag-integrations.cjs](vscode/src/rag-integrations.cjs) | Provider profiles and SecretStorage, active RAG tool configuration, workspace-local content staging, chunking, remote content workflow and JSONL export |
 | [vscode/src/prompt-workflows.cjs](vscode/src/prompt-workflows.cjs) | Extension host component: prompt workflows |
 | [vscode/src/provider-recovery.cjs](vscode/src/provider-recovery.cjs) | Extension host component: provider recovery |
-| [vscode/src/provider.cjs](vscode/src/provider.cjs) | Extension host component: provider |
+| [vscode/src/provider.cjs](vscode/src/provider.cjs) | Extension host component: provider request/response transport and secret-redaction boundary |
 | [vscode/src/review.cjs](vscode/src/review.cjs) | Extension host component: review |
 | [vscode/src/session-summary.cjs](vscode/src/session-summary.cjs) | Extension host component: session summary |
 | [vscode/src/usage.cjs](vscode/src/usage.cjs) | Extension host component: usage |
@@ -1806,6 +1848,8 @@ configuration checks do not establish live provider authorization.
 | waiting | The model asked a question or exhausted three response/completion repairs. Resume explicitly. |
 | paused | Cancellation, resource exhaustion, an exception or an uncertain action stopped progress. |
 | complete | The completion policy accepted the answer. Further work starts a new run. |
+
+The portable SDK exposes the `waiting` state and accepts a host-provided answer on resume; it does not draft human answers itself. RabbitHole adds an explicit, no-tools answer-draft action using bounded saved-session context. The user reviews and edits the draft, then resumes through the normal approval flow. See [paused-session answer drafts in the VS Code host](vscode/README.md#paused-session-answer-drafts).
 
 `sessionStore` implements `acquire`, `release`, `load`, and revision-checked `save`.
 Each operation receives the host-selected tenant and session ID. A tenant name is

@@ -20,9 +20,9 @@ const root=path.resolve(__dirname,'..');
  child.stderr.on('data',data=>stderr+=data);
  try{
   const base=await new Promise((resolve,reject)=>{let output='';const timer=setTimeout(()=>reject(Error('Suite startup timed out: '+stderr)),15000);child.stdout.on('data',data=>{output+=data;const match=output.match(/listening on (\S+)/);if(match){clearTimeout(timer);resolve('http://'+match[1]);}});child.once('exit',()=>{clearTimeout(timer);reject(Error(stderr));});});
-  browser=await chromium.launch({headless:true});const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  browser=await chromium.launch({headless:true});const page=await browser.newPage();const errors=[],consoleErrors=[],exceptions=[];page.on('pageerror',error=>errors.push({message:error.message,stack:error.stack}));page.on('console',message=>{if(message.type()==='error')consoleErrors.push({text:message.text(),location:message.location()});});const cdp=await page.context().newCDPSession(page);await cdp.send('Runtime.enable');cdp.on('Runtime.exceptionThrown',event=>exceptions.push({text:event.exceptionDetails?.text,url:event.exceptionDetails?.url,lineNumber:event.exceptionDetails?.lineNumber,columnNumber:event.exceptionDetails?.columnNumber,stack:event.exceptionDetails?.stackTrace}));
   const requests=[];page.on('request',request=>{if(new URL(request.url()).pathname==='/api/web-model')requests.push(request.postDataJSON());});
-  await page.goto(base+'/codeiX/');await page.evaluate(()=>{window.addEventListener('suite-agent-result',event=>window.webResult=event.detail);SuiteCodingAgent.open();});
+  await page.goto(base+'/webapps/codeiX/');await page.evaluate(()=>{window.addEventListener('suite-agent-result',event=>window.webResult=event.detail);SuiteCodingAgent.open();});
   await page.waitForFunction(()=>document.querySelector('#ag-runtime').textContent.includes('Workspace:'));
   await page.locator('#ag-web-model').selectOption('gemini');
   await page.locator('#ag-goal').fill('List the workspace files and report the listing.');
@@ -32,6 +32,7 @@ const root=path.resolve(__dirname,'..');
   assert.equal(requests.filter(request=>request.op==='complete').length,2);
   assert.ok(requests.every(request=>request.provider==='gemini'&&request.sessionId));
   assert.equal(await page.locator('dialog[aria-label*="web model request"]').count(),0);
+  if(errors.length)console.error('Browser page errors:',JSON.stringify({errors,consoleErrors,exceptions}));
   assert.deepEqual(errors,[]);
   console.log('PASS: suite provider selection, full prompt, cookie acceptance, two automatic browser turns, assistant replies and run completion through the real Python/Node bridge.');
  }finally{

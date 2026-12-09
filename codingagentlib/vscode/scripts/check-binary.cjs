@@ -4,3 +4,4 @@ if(marker.platform!==process.platform||marker.arch!==process.arch)throw Error('R
 fs.accessSync(path.join(root,'bin/codingagent-worker'+(process.platform==='win32'?'.exe':'')));
 
 if(!fs.readFileSync(path.join(root,'src/result-judge.cjs')).equals(fs.readFileSync(path.join(root,'../javascript/result-judge.js'))))throw Error('Rebuild the bundled result-judge helper before packaging.');
+if(!fs.readFileSync(path.join(root,'src/guardrails.cjs')).equals(fs.readFileSync(path.join(root,'../javascript/guardrails.js'))))throw Error('Rebuild the bundled guardrails helper before packaging.');

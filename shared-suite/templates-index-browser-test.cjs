@@ -16,7 +16,7 @@ const {chromium}=require('playwright');
     tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>reject(tx.error);
    };
   }));
-  await page.goto(base+'/textiX/');
+  await page.goto(base+'/webapps/textiX/');
   const result=await page.evaluate(async()=>{
    const original=IDBObjectStore.prototype.getAll;let scans=0;
    IDBObjectStore.prototype.getAll=function(...args){if(this.transaction.db.name==='agentic-suite-templates')scans++;return original.apply(this,args);};

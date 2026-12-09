@@ -9,7 +9,7 @@ const {agentControl}=require('./browser-tools.cjs');
   await page.route('**/api/health',r=>r.fulfill({json:{agentHandoff:{mode:'off'}}}));
   await page.route('**/api/agent/health',r=>r.fulfill({json:{enabled:true,workspace:'/tmp/example',commands:[],tools:[]}}));
   await page.route('**/api/agent',r=>{const op=r.request().postDataJSON().op;if(op==='resume')resumed++;return r.fulfill({json:op==='list'?{sessions:[fixture]}:op==='session'?fixture:op==='changes'?{changes:[]}:{scripts:[]}});});
-  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/textiX/');
+  await page.goto((process.env.BASE_URL||'http://127.0.0.1:8013')+'/webapps/textiX/');
   await page.evaluate(()=>SuiteCodingAgent.open());
   await agentControl(page,'#ag-sessions','selectOption','partial-run');await agentControl(page,'#ag-load','click');
   await page.locator('#ag-completion').waitFor();

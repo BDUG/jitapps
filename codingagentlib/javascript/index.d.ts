@@ -1,4 +1,5 @@
 export * from './core';
+export * as guardrails from './guardrails';
 export * from './contracts';
 export * from './graph-memory';
 export * from './mosaic';

@@ -22,7 +22,7 @@ class ConfigurationTest(unittest.TestCase):
                 tool.configure(args)
             data = json.loads(args.config.read_text())
             self.assertEqual(data['activeProfileId'], 'gemini')
-            self.assertEqual(len(data['profiles']), 6)
+            self.assertEqual({profile['id'] for profile in data['profiles']}, set(tool.relay_config.TEMPLATES))
             self.assertEqual(next(p for p in data['profiles'] if p['id'] == 'gemini')['apiKey'], 'fixture-key')
             self.assertEqual(args.config.stat().st_mode & 0o777, 0o600)
             self.assertIsNone(json.loads((root/'model-hosting.json').read_text())['routes'])

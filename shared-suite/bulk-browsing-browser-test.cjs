@@ -8,7 +8,7 @@ const {chromium}=require('playwright');
   const routes=await home.evaluate(()=>SuiteApps.map(app=>app.id+'/'));
   await home.evaluate(async()=>{for(let i=0;i<125;i++)await SuiteDisk.write((i<105?'keep-':'other-')+String(i).padStart(3,'0')+'.txt',new Blob(['Exact '+i],{type:'text/plain'}));});
   await home.close();
-  for(const route of [...routes,'sketchiX/sketch.html','sketchiX/shape.html']){
+  for(const route of [...routes,'webapps/sketchiX/sketch.html','webapps/sketchiX/shape.html']){
    const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));await page.goto(base+'/'+route);
    await page.locator('#suite-disk-open').click();await page.waitForFunction(()=>document.querySelector('#sd-list').getAttribute('aria-busy')==='false');
    await page.evaluate(()=>{const list=SuiteDisk.list;window.folderReads=0;SuiteDisk.list=(...args)=>{folderReads++;return list(...args);};});
@@ -29,7 +29,7 @@ const {chromium}=require('playwright');
      await page.locator('#sc-invert-matching').click();assert.ok(await page.locator('#sc-clear-selection').isDisabled());
     }
    }
-   if(route==='shelliX/'){
+   if(route==='webapps/shelliX/'){
     await page.evaluate(()=>{SuiteDisk.list=()=>new Promise((resolve,reject)=>window.rejectFolder=reject);window.pendingFolder=SuiteDiskUI.open();});
     await page.waitForFunction(()=>document.querySelector('#sd-list').getAttribute('aria-busy')==='true');
     assert.ok(await page.locator('#sd-list').evaluate(node=>node.inert));
