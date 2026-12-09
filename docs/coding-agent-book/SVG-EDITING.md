@@ -1,6 +1,6 @@
 # Worked example: edit an SVG and follow every message
 
-[Back to the Coding Agent How-to Book](README.md)
+[Back to the Coding Agent integration chapters](README.md) · [Documentation book](../BOOK.md)
 
 This walkthrough changes a red rectangle to blue in a **workspace SVG file**.
 It uses the Python coding API, whose real file tools also back JavaScript

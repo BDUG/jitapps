@@ -215,4 +215,4 @@ Sharing a model or transport does not make these formats interchangeable; Python
 - [Browser coding loop](javascript/loop.js), [Python driver](python/agent.py), [native Rust runtime](rust/src/runtime.rs)
 - [Integration choices](README.md#howto), [app tools and requirements](apps.md)
 - [SVG edit: requests, hashes, edits and verification](../docs/coding-agent-book/SVG-EDITING.md)
-- [Full coding-agent book](../docs/coding-agent-book/README.md)
+- [Coding Agent integration chapters](../docs/coding-agent-book/README.md)

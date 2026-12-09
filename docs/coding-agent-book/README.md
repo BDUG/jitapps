@@ -1,4 +1,6 @@
-# Coding Agent How-to Book
+# Coding Agent Integration Chapters
+
+This is the detailed Coding Agent section of the [TLAL OS Documentation Book](../BOOK.md).
 
 For a compact overview, read [the suite coding-agent protocol guide](../../codingagentlib/SUITEAGENT.md).
 
@@ -30,7 +32,7 @@ Extension host: [durable jobs, governance and verification gates](../../codingag
 
 Worked example: [Edit an SVG and follow every message](SVG-EDITING.md) — Python SDK setup and application code, source read, guarded color edit, verification command, tool receipts, provider messages, skills, scoped `AGENTS.md` guidance, optional reviewer agents and final SDK result.
 
-Complete SDK & Architecture Reference: [Coding Agent & SDK Handbook](HANDBOOK.md) — `ReactAgent`, beyond-ReAct orchestrators (Tree Search, CodeAct, Agentless + SDD gate, `StateGraph`, Planner–Executor, Multi-Agent, Reflexion), `uv` Python environments, `ScriptLibrary`, `MemoryManager` + StructMem/egGENT/A-MEM/MAGMA/GAM, per-session skills, multi-provider adapters, Rust/JS/Python SDKs, and CLI.
+Deep SDK and architecture reference: [Coding Agent and SDK reference](HANDBOOK.md) — `ReactAgent`, beyond-ReAct orchestrators (Tree Search, CodeAct, Agentless + SDD gate, `StateGraph`, Planner–Executor, Multi-Agent, Reflexion), `uv` Python environments, `ScriptLibrary`, `MemoryManager` + StructMem/egGENT/A-MEM/MAGMA/GAM, per-session skills, multi-provider adapters, Rust/JS/Python SDKs, and CLI.
 
 ## 1. Choose an interface
 

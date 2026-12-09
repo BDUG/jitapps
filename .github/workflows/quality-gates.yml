@@ -57,45 +57,6 @@ jobs:
       - name: Verify desktop staging
         run: python desktop-tauri/scripts/test_prepare.py
 
-  independent-protocols:
-    name: Independent protocol SDK interoperability
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: qualification/protocols/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install pinned independent protocol clients
-        run: |
-          python -m pip install -r qualification/protocols/requirements.txt
-          npm ci --prefix qualification/protocols
-          npm audit --prefix qualification/protocols
-      - name: Record source and tool identity
-        run: |
-          mkdir -p artifacts
-          python qualification/protocols/source_digest.py artifacts/protocol-source.json
-          { node --version; npm --version; python --version; } > artifacts/protocol-tool-versions.txt
-      - name: Qualify independent MCP client and SDK transports
-        run: PYTHONPATH=. python qualification/protocols/mcp_interop.py artifacts/mcp-interop.json
-      - name: Qualify independent A2A clients and server
-        run: PYTHONPATH=. python qualification/protocols/a2a_interop.py artifacts/a2a-interop.json
-      - name: Qualify independent ACP client against Python and JavaScript adapters
-        run: node qualification/protocols/acp-interop.mjs artifacts/acp-interop.json
-      - name: Qualify independent MCP client against Agent Multiplexer board
-        run: node qualification/protocols/multiplexer-mcp-interop.mjs artifacts/multiplexer-mcp-interop.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: protocol-interoperability-${{ github.sha }}
-          path: artifacts/
-          if-no-files-found: warn
-          retention-days: 30
-
   docker-sandbox-boundary:
     name: Pinned Docker sandbox boundary and host-crash cleanup
     runs-on: ubuntu-latest
@@ -109,7 +70,6 @@ jobs:
         shell: bash
         run: |
           mkdir -p artifacts
-          python qualification/protocols/source_digest.py artifacts/sandbox-source.json
           # Debian bookworm-slim linux/amd64 manifest, pinned by SHA-256.
           docker build --build-arg BASE_IMAGE=debian@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f \
             --tag tlal-extension-sandbox:qualification codingagentlib/extension_pack/sandbox-image

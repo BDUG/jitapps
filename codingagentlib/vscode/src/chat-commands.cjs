@@ -1,7 +1,7 @@
 'use strict';
 
 const SLASH_COMMANDS = [
-  { name: 'goal', usage: '/goal <task>', description: 'Run autonomous goal mode in Build with full 500-step budget and verification.' },
+  { name: 'goal', usage: '/goal <task>', description: 'Run autonomously in Build with a 500-step budget, self-resolving questions, and verification.' },
   { name: 'plan', usage: '/plan <task>', description: 'Run in read-only Plan mode to inspect code and produce a plan.' },
   { name: 'build', usage: '/build <task>', description: 'Run in Build mode with approved edit/command permissions.' },
   { name: 'review', usage: '/review [scope]', description: 'Activate reviewer persona in read-only mode to inspect changes and diagnostics.' },
@@ -92,7 +92,9 @@ const GOAL_MODE_INSTRUCTIONS = [
   '1. Inspect the relevant code, tests, and repository instructions before making edits.',
   '2. Decompose multi-step work into an explicit task list (`tasks`) and complete each item systematically.',
   '3. Verify all changes with real tests/checks within approved permissions; report only directly observed results.',
-  '4. Continue autonomously until the goal and verification are complete; use `ask` only when genuinely blocked or a user decision is required.',
+  '4. Resolve uncertainty autonomously: inspect workspace evidence, compare feasible approaches, and choose the safest useful option that advances the goal. Do not ask the user to choose, clarify, or grant permission.',
+  '5. Respect the supplied permissions, allowlists, approval gates, and safety checks. Never bypass them or repeat a denied action; continue with independent permitted work or a safe fallback.',
+  '6. If no safe permitted path remains, report a partial or blocked outcome with the concrete constraint and no question. Do not claim completion unless the goal and its verification are actually complete.',
 ].join('\n');
 
 const PLAN_MODE_INSTRUCTIONS = [

@@ -18,6 +18,9 @@
   let contentSignature = '';
   const remoteLists = new Map();
   let remoteBusy = false;
+  let proposalRunning = false;
+  let pendingProposal = null;
+  let chunkPlans = Array.isArray(vscode.getState()?.chunkPlans) ? vscode.getState().chunkPlans : [];
 
   function status(text, error = false) {
     $('status').textContent = text;
@@ -143,6 +146,10 @@
   }
 
   function renderContents(documents) {
+    if (contentSignature && signature(documents) !== contentSignature) {
+      pendingProposal = null;
+      $('chunk-proposal').hidden = true;
+    }
     const list = $('content-list');
     list.replaceChildren();
     $('content-count').textContent = documents.length + (documents.length === 1 ? ' source' : ' sources');
@@ -189,6 +196,10 @@
       list.append(card);
     }
     contentSignature = signature(documents);
+    const revisions = new Map((documents || []).map(item => [item.id, item.revision]));
+    chunkPlans = chunkPlans.filter(plan => revisions.get(plan.sourceId) === plan.revision);
+    vscode.setState({ chunkPlans });
+    if (!pendingProposal && $('chunk-proposal')) $('chunk-proposal').hidden = true;
   }
 
   function signature(documents) {
@@ -203,11 +214,122 @@
     $('remote-target').textContent = !profile.endpoint
       ? 'Save a provider profile before browsing or writing remote records.'
       : `${selected} · ${profile.collection || 'default'} · ${profile.contentMode === 'gateway' ? 'HTTP gateway adapter' : 'provider REST API'}${matchesSaved ? '' : ' · save the changed profile before using these controls'}`;
-    for (const id of ['refresh-remote', 'load-more-remote', 'new-remote-record', 'write-staged']) $(id).disabled = remoteBusy || !matchesSaved;
+    for (const id of ['refresh-remote', 'load-more-remote', 'new-remote-record']) $(id).disabled = remoteBusy || !matchesSaved;
+    $('write-staged').disabled = remoteBusy || !state?.ingestTargets?.length || !state?.contents?.length;
     const data = remoteLists.get(currentRemoteKey());
     $('remote-count').textContent = data ? `${data.records.length} loaded` : 'Not loaded';
     $('load-more-remote').disabled = remoteBusy || !matchesSaved || !data?.cursor;
     renderRemoteRecords();
+  }
+
+  function renderIngestTargets() {
+    const list = $('ingest-target-list');
+    list.replaceChildren();
+    const targets = new Set(state?.ingestTargets || []);
+    const configured = providers.filter(([id]) => state?.profiles?.[id]?.endpoint);
+    if (!configured.length) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'Save a provider profile above to make it an ingestion target.';
+      list.append(empty);
+      return;
+    }
+    for (const [id, name] of configured) {
+      const profile = state.profiles[id];
+      const label = document.createElement('label');
+      label.className = 'ingest-target';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = targets.has(id);
+      checkbox.addEventListener('change', () => {
+        const selectedTargets = [...list.querySelectorAll('input:checked')].map(input => input.value);
+        vscode.postMessage({ kind: 'setIngestTargets', providers: selectedTargets });
+      });
+      checkbox.value = id;
+      const text = document.createElement('span');
+      const title = document.createElement('strong');
+      title.textContent = name + ' · ' + (profile.collection || 'default');
+      const detail = document.createElement('small');
+      try { detail.textContent = new URL(profile.contentEndpoint || profile.endpoint).origin + (profile.namespace ? ' · ' + profile.namespace : ''); }
+      catch { detail.textContent = profile.endpoint; }
+      text.append(title, detail);
+      label.append(checkbox, text);
+      list.append(label);
+    }
+  }
+
+  function renderChunkProposal(proposals, relayWorker) {
+    pendingProposal = Array.isArray(proposals) ? proposals : [];
+    const list = $('chunk-proposal-list');
+    list.replaceChildren();
+    const titleById = new Map((state?.contents || []).map(item => [item.id, item.title]));
+    for (const plan of pendingProposal) {
+      const card = document.createElement('article');
+      card.className = 'chunk-proposal-card';
+      card.dataset.sourceId = plan.sourceId;
+      const heading = document.createElement('strong');
+      heading.textContent = titleById.get(plan.sourceId) || 'Unknown source';
+      const detail = document.createElement('small');
+      detail.textContent = plan.rationale;
+      const controls = document.createElement('div');
+      controls.className = 'chunk-proposal-controls';
+      const strategyLabel = document.createElement('label');
+      strategyLabel.textContent = 'Strategy';
+      const strategy = document.createElement('select');
+      strategy.dataset.planStrategy = 'true';
+      for (const [value, label] of [['markdown', 'Headings'], ['code', 'Code declarations'], ['paragraph', 'Paragraphs'], ['fixed', 'Fixed size']]) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        strategy.append(option);
+      }
+      strategy.value = plan.strategy;
+      strategyLabel.append(strategy);
+      const sizeLabel = document.createElement('label');
+      sizeLabel.textContent = 'Chunk size';
+      const size = document.createElement('input');
+      size.type = 'number';
+      size.min = '256';
+      size.max = '8000';
+      size.value = String(plan.chunkSize);
+      size.dataset.planSize = 'true';
+      sizeLabel.append(size);
+      const overlapLabel = document.createElement('label');
+      overlapLabel.textContent = 'Overlap';
+      const overlap = document.createElement('input');
+      overlap.type = 'number';
+      overlap.min = '0';
+      overlap.max = String(Math.floor(plan.chunkSize / 2));
+      overlap.value = String(plan.overlap);
+      overlap.dataset.planOverlap = 'true';
+      size.addEventListener('input', () => { overlap.max = String(Math.floor(Math.max(256, Math.min(8000, Number(size.value) || 1500)) / 2)); });
+      overlapLabel.append(overlap);
+      controls.append(strategyLabel, sizeLabel, overlapLabel);
+      card.append(heading, controls, detail);
+      list.append(card);
+    }
+    $('proposal-mode').textContent = relayWorker ? 'Relay workers · read-only' : 'Coding Agent model · no tools';
+    $('chunk-proposal').hidden = !pendingProposal.length;
+  }
+
+  function renderChunkPreview(preview) {
+    const entries = Array.isArray(preview) ? preview : [];
+    $('chunk-preview').hidden = !entries.length;
+    $('chunk-preview').textContent = entries.map(item => `${item.title} · ${item.strategy} · chunk ${item.index + 1}/${item.count}\n${item.text}`).join('\n\n──────────\n\n');
+    status(entries.length ? `Previewing up to ${entries.length} chunks from saved sources.` : 'No content to adapt.');
+  }
+
+  function chunkingOptions() {
+    return {
+      chunkSize: Number($('chunk-size').value) || 1500,
+      overlap: Number($('chunk-overlap').value) || 0,
+      plans: chunkPlans,
+    };
+  }
+
+  function sourcesAreSaved() {
+    const docs = currentContents();
+    return !docs.some((item, index) => item.title !== state.contents[index].title || item.content !== state.contents[index].content);
   }
 
   function renderRemoteRecords() {
@@ -294,7 +416,7 @@
     } else if (!data.records.length) {
       const empty = document.createElement('p');
       empty.className = 'muted';
-      empty.textContent = 'No records were returned. Add a record or write adapted local sources.';
+      empty.textContent = 'No records were returned. Add a record or index selected sources.';
       list.append(empty);
     }
   }
@@ -304,6 +426,7 @@
     if (!state) return;
     if (!selected || !state.profiles?.[selected]) selected = state.activeProvider || 'qdrant';
     renderProviderCards();
+    renderIngestTargets();
     const enabled = state.researchEnabled && state.ragEnabled;
     $('tool-toggle').setAttribute('aria-checked', String(enabled));
     $('tool-toggle').classList.toggle('on', enabled);
@@ -314,26 +437,9 @@
       ? `${activeName} is selected for agent retrieval${state.researchEnabled ? '.' : ', but Research tools are disabled.'}`
       : 'RAG search is disabled. Turn it on when the active provider is ready.';
     selectProvider(selected);
+    renderRemoteInfo();
     const incomingSignature = signature(state.contents || []);
     if (incomingSignature !== contentSignature) renderContents(state.contents || []);
-  }
-
-  function chunkText(value, size, overlap) {
-    const text = String(value || '').replace(/\r\n?/g, '\n').trim();
-    const chunks = [];
-    let start = 0;
-    while (start < text.length) {
-      let end = Math.min(text.length, start + size);
-      if (end < text.length) {
-        const boundary = Math.max(text.lastIndexOf('\n', end), text.lastIndexOf(' ', end));
-        if (boundary >= start + Math.floor(size * .6)) end = boundary;
-      }
-      const chunk = text.slice(start, end).trim();
-      if (chunk) chunks.push(chunk);
-      if (end >= text.length) break;
-      start = Math.max(start + 1, end - overlap);
-    }
-    return chunks;
   }
 
   function currentContents() {
@@ -404,40 +510,58 @@
     status('Enter the record content, then choose Save remote record.');
   });
   $('write-staged').addEventListener('click', () => {
+    if (!sourcesAreSaved()) return status('Save edited sources before indexing them.', true);
+    const destinations = state?.ingestTargets || [];
+    if (!destinations.length) return status('Select at least one configured RAG database above.', true);
     remoteBusy = true;
     renderRemoteInfo();
-    vscode.postMessage({ kind: 'writeStagedContents', provider: selected, limit: Number($('remote-page-size').value) || 50, options: { chunkSize: Number($('chunk-size').value) || 1500, overlap: Number($('chunk-overlap').value) || 0 } });
-    status('Waiting for confirmation to write adapted chunks…');
+    vscode.postMessage({ kind: 'writeStagedContents', providers: destinations, limit: Number($('remote-page-size').value) || 50, options: chunkingOptions() });
+    status('Waiting for confirmation to index chunks…');
   });
-  $('add-sources').addEventListener('click', () => $('source-files').click());
-  $('source-files').addEventListener('change', async event => {
-    try {
-      const files = [...(event.target.files || [])];
-      const documents = [];
-      for (const file of files) {
-        if (file.size > 200000) throw Error(file.name + ' is larger than 200 KB. Split it before adding it.');
-        documents.push({ title: file.name, content: await file.text() });
-      }
-      if (documents.length) {
-        vscode.postMessage({ kind: 'importContents', documents });
-        status('Adding ' + documents.length + ' source file(s)…');
-      }
-    } catch (error) { status(error.message, true); }
-    finally { event.target.value = ''; }
+  $('add-sources').addEventListener('click', () => {
+    vscode.postMessage({ kind: 'chooseSources' });
+    status('Choose text files or folders in the VS Code file picker…');
+  });
+  $('propose-chunks').addEventListener('click', () => {
+    if (!sourcesAreSaved()) return status('Save edited sources before asking the Coding Agent to analyze them.', true);
+    proposalRunning = true;
+    $('propose-chunks').disabled = true;
+    $('cancel-proposal').hidden = false;
+    $('chunk-proposal').hidden = true;
+    vscode.postMessage({ kind: 'proposeChunking', relayWorker: $('relay-workers').checked, options: { chunkSize: Number($('chunk-size').value) || 1500, overlap: Number($('chunk-overlap').value) || 0 } });
+    status('Preparing bounded source excerpts for the Coding Agent…');
+  });
+  $('cancel-proposal').addEventListener('click', () => {
+    vscode.postMessage({ kind: 'cancelChunkingProposal' });
+    status('Stopping chunking analysis…');
+  });
+  $('use-chunk-proposal').addEventListener('click', () => {
+    if (!pendingProposal?.length) return;
+    chunkPlans = [...$('chunk-proposal-list').querySelectorAll('.chunk-proposal-card')].map(card => {
+      const proposal = pendingProposal.find(item => item.sourceId === card.dataset.sourceId);
+      const chunkSize = Math.max(256, Math.min(8000, Math.round(Number(card.querySelector('[data-plan-size]').value) || proposal.chunkSize)));
+      return {
+        ...proposal,
+        strategy: card.querySelector('[data-plan-strategy]').value,
+        chunkSize,
+        overlap: Math.max(0, Math.min(Math.floor(chunkSize / 2), Math.round(Number(card.querySelector('[data-plan-overlap]').value) || 0))),
+      };
+    });
+    vscode.setState({ chunkPlans });
+    pendingProposal = null;
+    $('chunk-proposal').hidden = true;
+    vscode.postMessage({ kind: 'previewChunks', options: chunkingOptions() });
+    status('Accepted the proposal for preview. Review the chunks before indexing.');
+  });
+  $('dismiss-chunk-proposal').addEventListener('click', () => {
+    pendingProposal = null;
+    $('chunk-proposal').hidden = true;
+    status('Dismissed the chunking proposal.');
   });
   $('preview-chunks').addEventListener('click', () => {
-    const size = Math.max(256, Math.min(8000, Math.round(Number($('chunk-size').value) || 1500)));
-    const overlap = Math.max(0, Math.min(Math.floor(size / 2), Math.round(Number($('chunk-overlap').value) || 0)));
-    const docs = currentContents();
-    const preview = [];
-    for (const document of docs) {
-      const chunks = chunkText(document.content, size, overlap);
-      chunks.slice(0, 3).forEach((text, index) => preview.push(`${document.title} · chunk ${index + 1}/${chunks.length}\n${text}`));
-      if (preview.length >= 12) break;
-    }
-    $('chunk-preview').hidden = !preview.length;
-    $('chunk-preview').textContent = preview.length ? preview.join('\n\n──────────\n\n') : 'Add source content to preview adapted chunks.';
-    status(preview.length ? `Previewing up to ${preview.length} chunks. Save edited sources before export.` : 'No content to adapt.');
+    if (!sourcesAreSaved()) return status('Save edited sources before previewing their chunks.', true);
+    vscode.postMessage({ kind: 'previewChunks', options: chunkingOptions() });
+    status('Preparing chunk preview…');
   });
   $('export-content').addEventListener('click', () => {
     const docs = currentContents();
@@ -445,17 +569,39 @@
     if (dirty) return status('Save edited sources before exporting the ingest bundle.', true);
     const chunkSize = Number($('chunk-size').value) || 1500;
     const overlap = Number($('chunk-overlap').value) || 0;
-    vscode.postMessage({ kind: 'exportContents', options: { chunkSize, overlap, provider: selected, collection: $('collection').value.trim() } });
+    vscode.postMessage({ kind: 'exportContents', options: { chunkSize, overlap, provider: selected, collection: $('collection').value.trim(), plans: chunkPlans } });
     status('Preparing adapted content bundle…');
   });
 
   window.addEventListener('message', event => {
     const message = event.data;
     if (message?.kind === 'state') render(message.state);
-    if (message?.kind === 'error') { remoteBusy = false; renderRemoteInfo(); status(message.text || 'The operation failed.', true); }
+    if (message?.kind === 'error') {
+      remoteBusy = false;
+      proposalRunning = false;
+      $('propose-chunks').disabled = false;
+      $('cancel-proposal').hidden = true;
+      renderRemoteInfo();
+      status(message.text || 'The operation failed.', true);
+    }
     if (message?.kind === 'notice') { remoteBusy = false; renderRemoteInfo(); status(message.text || 'Done.'); }
     if (message?.kind === 'contentProgress') status(message.text || 'Writing provider records…');
     if (message?.kind === 'remoteCancelled') { remoteBusy = false; renderRemoteInfo(); status('Provider write cancelled.'); }
+    if (message?.kind === 'proposalProgress') status(message.text || 'Analyzing source excerpts…');
+    if (message?.kind === 'proposalCancelled') {
+      proposalRunning = false;
+      $('propose-chunks').disabled = false;
+      $('cancel-proposal').hidden = true;
+      status('Chunking analysis cancelled.');
+    }
+    if (message?.kind === 'chunkProposal') {
+      proposalRunning = false;
+      $('propose-chunks').disabled = false;
+      $('cancel-proposal').hidden = true;
+      renderChunkProposal(message.proposals, message.relayWorker === true);
+      status('Review the Coding Agent proposal, then use it or dismiss it.');
+    }
+    if (message?.kind === 'chunkPreview') renderChunkPreview(message.preview);
     if (message?.kind === 'remoteRecords') {
       const key = remoteKeyFor(message);
       const previous = message.append ? remoteLists.get(key)?.records || [] : [];

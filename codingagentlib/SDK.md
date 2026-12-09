@@ -219,8 +219,8 @@ peer. `agent_card_v1()` builds the corresponding Agent Card. The local suite
 server keeps v0.3 at `/.well-known/agent.json` and `/api/a2a`, and serves v1.0
 at `/.well-known/agent-card.json` and `/api/a2a/v1`. The v1.0 server capability
 card reports `streaming: false`; task listing and push notifications are also
-unsupported. JavaScript and Rust A2A helpers remain v0.3. See the [independent
-protocol qualification](../qualification/protocols/README.md).
+unsupported. JavaScript and Rust A2A helpers remain v0.3. See I for SDK
+integration guidance.
 
 ## Coding adapters, packages and compatibility
 

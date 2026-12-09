@@ -1,5 +1,9 @@
 # Independent protocol SDK interoperability — 2026-12-08
 
+Historical record: the local protocol and app-format qualification harnesses
+and source-digest scripts were removed on 2026-12-09. Commands below document
+checks observed before removal and cannot be rerun from the current tree.
+
 Ran independent MCP, A2A and ACP peers against the checked-in SDK/server
 implementations, including the Agent Multiplexer board MCP adapter. MCP passed
 with `mcp==1.28.1` over stdio and Streamable HTTP at protocol `2025-11-25`,
@@ -29,7 +33,7 @@ Observed verification:
 - `python3 qualification/protocols/source_digest.py /tmp/protocol-source-report.json` recorded commit `de09e003479f047d3fbb32059a8b7aced45bfc1b` and SHA-256 `f2c6235c356eff09fafedeaa7c7a6ad301d6e2268a09909deac2491e65437486` over 655 Git-visible `codingagentlib/`, `server/`, and `qualification/protocols/` paths, including deleted markers and excluding ignored dependencies/build outputs.
 - `git diff --check` exited 0.
 
-A2A now also passes an official JavaScript v1.0 client against the production Python server. Streaming, task listing, push notifications, cross-platform behavior and remote CI remain open. The Multiplexer adapter passed independent MCP peers at `2025-11-25` and `2026-07-28`. These are local Linux results, not cross-platform editor evidence or remote CI reports. Reproduction instructions and scope are in [qualification/protocols/README.md](../qualification/protocols/README.md).
+A2A now also passes an official JavaScript v1.0 client against the production Python server. Streaming, task listing, push notifications, cross-platform behavior and remote CI remain open. The Multiplexer adapter passed independent MCP peers at `2025-11-25` and `2026-07-28`. These are local Linux results, not cross-platform editor evidence or remote CI reports. The local harness instructions were removed with the qualification folder.
 
 ## A2A v1.0 follow-up — 2026-12-09
 
@@ -49,6 +53,10 @@ A2A streaming, task listing and push notifications remain unsupported; JavaScrip
 and Rust SDK helpers retain their v0.3 contracts.
 
 # App format qualification progress — 2026-12-08
+
+Historical record: app-format test outcomes below remain as observed. The
+source-digest commands are retained as history; their scripts were removed on
+2026-12-09 and cannot be rerun from the current tree.
 
 Ran app-specific checks for CNCF landscape JSON/SVG/YAML/PNG formats, muxiX
 task-board JSON, codeiX, colabriX, formiX, graphiX, markiX, mindiX, photiX, projectiX, sheetiX, textiX, automatextiX and the shared native Project ZIP

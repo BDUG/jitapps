@@ -32,7 +32,7 @@ remains in [Rust](rust/README.md) and [VS Code](vscode/README.md).
 
 Start with [HOWTO: files and integration cases](README.md#howto) to choose the browser, Node, Python, Rust or editor entry point and understand every source file.
 
-Read the [Coding Agent How-to Book](../docs/coding-agent-book/README.md) for step-by-step usage, LLM request/response examples, result delivery and SDK integration.
+Read the [Coding Agent integration chapters](../docs/coding-agent-book/README.md) for step-by-step usage, LLM request/response examples, result delivery and SDK integration.
 
 The suite's headless coding-agent components, reusable without the desktop, chat UI, relay or HTTP server. The original JavaScript planning loop and Python workspace runtime now live here. Provider/model transports are injected; the library never selects a paid model or starts an AI request on its own.
 
@@ -64,7 +64,7 @@ The suite's headless coding-agent components, reusable without the desktop, chat
   - **Loop → Editor / UI (`streaming.py`)**: SSE Data Streams (`format_sse`, `SSEStreamBridge`), AG-UI lifecycle events (`ag_ui_events`, `POST /api/agent/stream`), and Zed ACP (`ACPServer` `initialize`, `session/new`, `session/prompt`, `session/update`, `session/request_permission`).
   - **Loop Observability (`otel_genai.py`)**: OpenTelemetry GenAI Semantic Conventions (`GenAITracer`, `ReactOtelObserver`, `TraceContext` W3C `traceparent`, OTLP JSON export via `export_otlp_json()` and `GET /api/agent/otel`).
 - **Hybrid Orchestration (`hybrid_agent.py`)**: `HybridPlanReflexionAgent` combines Plan-and-Execute (DAG task decomposition & adaptive `replanner`), Reflexion (mandatory post-failure self-critique + episodic memory capture), and ReAct execution.
-- **Handbook**: [Coding Agent & SDK Handbook](../docs/coding-agent-book/HANDBOOK.md)
+- **Reference**: [Coding Agent and SDK reference](../docs/coding-agent-book/HANDBOOK.md)
 
 ## Portable SDK v1
 
@@ -492,12 +492,12 @@ Ten web-chat providers are available without API keys. The VS Code extension use
 | Another language talking to Python | Root `__main__.py` worker | Subprocess transport and JSON frame handling | C# host sends `agent_next` and `agent_submit`. See F. |
 | Existing suite app/browser coding tab | `javascript/loop.js` and its script dependencies; suite host code outside this library | Runtime/project bridge, provider relay, context and UI | Apply reviewed changes to the open browser project. See G. |
 | Durable generic sessions | `node-store.js`, `python/sqlite_store.py`, or Rust host `SessionStore` | Private storage location and lifecycle handling | Resume after a process restart. See H. |
-| MCP / A2A / editor protocols | MCP transports; Python A2A `agent_card`/`agent_card_v1`, `A2AServer` and `A2AClient`; JS/Rust A2A v0.3 helpers | Explicit trust, authentication and real transport; Python A2A version `0.3` or `1.0` | Delegate a bounded read-only subtask or expose a reviewed tool through MCP. A2A v1.0 currently supports synchronous `SendMessage`, `GetTask` and `CancelTask` in Python; stream, task-list and push operations are not advertised. See I and [protocol qualification](../qualification/protocols/README.md). |
+| MCP / A2A / editor protocols | MCP transports; Python A2A `agent_card`/`agent_card_v1`, `A2AServer` and `A2AClient`; JS/Rust A2A v0.3 helpers | Explicit trust, authentication and real transport; Python A2A version `0.3` or `1.0` | Delegate a bounded read-only subtask or expose a reviewed tool through MCP. A2A v1.0 currently supports synchronous `SendMessage`, `GetTask` and `CancelTask` in Python; stream, task-list and push operations are not advertised. See I. |
 | Multiple model roles / complex planning | Mosaic, handoff, collaboration, state machines or other orchestrators | Explicit role callbacks, budgets and evidence policy | Ask a bounded reviewer to inspect a proposed change. See J. |
 | Governed durable Python jobs | `extension_pack`: `ExtensionPack.core_options` around `create_agent` | Git repository, private state, trusted check/model callbacks; POSIX locks | Checkpoints, verification, approval and budget controls. See L. |
 | SVG + rich text + chat UI | `examples/two-views/` and Rust `examples/two_views.rs` | Python UI host plus selected SDK runtime; optional model endpoint | Separate view tools and exportable communication trace. See M. |
 | VS Code user interface | `vscode/` extension | Supported native worker build and provider settings | Install a VSIX with chat, file review and saved sessions. See K. |
-| VS Code RAG integration management | `vscode/src/rag-integrations.cjs`, `vscode/src/rag-content-adapters.cjs` and `vscode/src/rag-integrations-view.cjs` | Ten provider profiles, separate SecretStorage keys, one active native `rag_search` integration, provider REST/gateway record CRUD and local source adaptation | Manage retrieval and content endpoints, edit remote records, upsert confirmed adapted chunks, or export provider-neutral JSONL. See the [RAG Integrations view](vscode/README.md#rag-integrations-view). |
+| VS Code RAG integration and ingestion | `vscode/src/rag-integrations.cjs`, `vscode/src/rag-ingestion.cjs`, `vscode/src/rag-content-adapters.cjs` and `vscode/src/rag-integrations-view.cjs` | Ten provider profiles, separate SecretStorage keys, one active native `rag_search` integration, file/folder staging, Coding Agent chunk proposals, optional read-only relay workers, multi-profile upserts and JSONL export | Manage retrieval endpoints, stage supported text files, review deterministic chunks, and index to one or more configured provider profiles after confirmation. See the [RAG Integrations view](vscode/README.md#rag-integrations-view). |
 | VS Code Agent Multiplexer task sync | `vscode/src/multiplexer-view.cjs`, `../mcp-server/tracker`, and the local suite server bridge | Optional workspace tracker settings and a token entered for each explicit action | Import external issues as drafts or publish a task title and goal. See [tracker MCP guide](../mcp-server/README.md) and [VS Code guide](vscode/README.md). |
 | VS Code shared workspace | `vscode/src/remote-workspace-store.cjs`, `workspace-sync.cjs`, `shared-file-tools.cjs`, `shared-workspace-filesystem.cjs` | Qdrant, Weaviate, OpenSearch or Elasticsearch endpoint, shared tenant/workspace IDs and SecretStorage key | Configure and migrate, then optionally open the `rabbithole-db` workspace so VS Code editor reads and writes go through shared revisions before the local mirror. Terminals and external processes remain local-first. See [shared database setup and limits](vscode/README.md#shared-database-for-rabbithole-and-the-agent-multiplexer). |
 
@@ -885,7 +885,7 @@ and output bounds, routing/cost controls warn and remain unavailable.
 supported_surfaces=...)` is only for hosts that document those SessionConfig-style
 surfaces; unsupported surfaces warn. It does not add a SessionConfig API to the
 JavaScript or Rust SDKs. See the [configuration and lifecycle reference](extension_pack/README.md)
-and [handbook walkthrough](../docs/coding-agent-book/HANDBOOK.md#6-extension-pack-durable-governed-python-jobs).
+and [reference walkthrough](../docs/coding-agent-book/HANDBOOK.md#6-extension-pack-durable-governed-python-jobs).
 
 <a id="howto-m-two-view-ui"></a>
 
@@ -911,7 +911,7 @@ The bottom panel shows model requests/responses, public steps and observations.
 JSON export retains page runs and document state. Events appear after each bounded
 run returns; the sample does not stream tokens. Reload clears in-page state.
 See [launch instructions and provider requirements](examples/two-views/README.md)
-and the [handbook message walkthrough](../docs/coding-agent-book/HANDBOOK.md#7-two-view-ui-and-message-trace).
+and the [reference message walkthrough](../docs/coding-agent-book/HANDBOOK.md#7-two-view-ui-and-message-trace).
 
 <a id="howto-request-protocols-and-returned-results"></a>
 
@@ -928,7 +928,7 @@ Always use the current `sessionId` and integer `step` from the actual request.
 Return one response object or JSON text with `act`, `ask` or `done` as required by
 that API. Provider adapters unwrap provider-specific envelopes; the LLM content
 is not the HTTP response envelope. File effects happen in tool execution, not when
-a final summary is returned. See the [book](../docs/coding-agent-book/README.md)
+a final summary is returned. See the [integration chapters](../docs/coding-agent-book/README.md)
 for payload-by-payload examples and completion limits.
 
 <a id="howto-javascript-module-reference"></a>
@@ -1633,8 +1633,9 @@ portable browser, JavaScript SDK, Python SDK or Rust SDK.
 | [vscode/src/problem-draft.cjs](vscode/src/problem-draft.cjs) | Extension host component: problem draft |
 | [vscode/src/project-memory.cjs](vscode/src/project-memory.cjs) | Extension host component: project memory |
 | [vscode/src/rag-content-adapters.cjs](vscode/src/rag-content-adapters.cjs) | Provider REST and HTTP gateway adapters for bounded RAG record listing, upsert and deletion |
+| [vscode/src/rag-ingestion.cjs](vscode/src/rag-ingestion.cjs) | Safe local file/folder discovery, bounded chunking proposals, deterministic structure-aware chunking and proposal validation |
 | [vscode/src/rag-integrations-view.cjs](vscode/src/rag-integrations-view.cjs) | CSP-restricted VS Code Activity Bar webview provider for RAG integration management |
-| [vscode/src/rag-integrations.cjs](vscode/src/rag-integrations.cjs) | Provider profiles and SecretStorage, active RAG tool configuration, workspace-local content staging, chunking, remote content workflow and JSONL export |
+| [vscode/src/rag-integrations.cjs](vscode/src/rag-integrations.cjs) | Provider profiles and SecretStorage, active RAG tool configuration, local source staging, proposal flow, multi-target indexing and JSONL export |
 | [vscode/src/prompt-workflows.cjs](vscode/src/prompt-workflows.cjs) | Extension host component: prompt workflows |
 | [vscode/src/provider-recovery.cjs](vscode/src/provider-recovery.cjs) | Extension host component: provider recovery |
 | [vscode/src/provider.cjs](vscode/src/provider.cjs) | Extension host component: provider request/response transport and secret-redaction boundary |

@@ -1,4 +1,4 @@
-# Coding Agent & SDK Handbook
+# Coding Agent and SDK reference
 
 A complete, practical reference for building, extending, and operating the TLAL OS Coding Agent across **Python**, **JavaScript/TypeScript**, **Rust**, the **CLI**, and the **Browser Suite UI**.
 

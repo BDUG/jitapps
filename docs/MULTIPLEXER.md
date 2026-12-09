@@ -2,7 +2,7 @@
 
 The Agent Multiplexer organizes work across projects, tasks, and agents. This page describes how its terms fit together; a project is a workspace folder that owns a task board and its prepared worktrees.
 
-![Agent Multiplexer relationships](../MULTIPLEXER.drawio.svg)
+![Agent Multiplexer relationships](../assets/MULTIPLEXER.drawio.svg)
 
 ## Concepts
 

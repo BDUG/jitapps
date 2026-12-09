@@ -5,8 +5,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const View = require('./rag-integrations-view.cjs');
 const ContentAdapters = require('./rag-content-adapters.cjs');
+const RagIngestion = require('./rag-ingestion.cjs');
 
 const PROFILES_KEY = 'rag-integrations:profiles:v1';
+const INGEST_TARGETS_KEY = 'rag-integrations:ingest-targets:v1';
 const PROVIDERS = new Set(View.PROVIDERS.map(([id]) => id));
 const PROFILE_FIELDS = Object.freeze(['endpoint', 'collection', 'namespace', 'searchMode', 'topK', 'minScore', 'embeddingEndpoint', 'embeddingModel']);
 const GATEWAY_PROVIDERS = new Set(['pgvector', 'lancedb', 'faiss']);
@@ -104,12 +106,15 @@ async function readLimitedResponse(response, limit, label) {
 }
 
 class RagIntegrations {
-  constructor({ context, vscode, view, setApiKey }) {
+  constructor({ context, vscode, view, setApiKey, advisor }) {
     this.context = context;
     this.vscode = vscode;
     this.view = view;
     this.setApiKey = setApiKey;
+    this.advisor = advisor;
     this.contentTail = Promise.resolve();
+    this.analysisAbort = null;
+    this.analysisCancelled = false;
   }
 
   queueContent(work) {
@@ -164,8 +169,15 @@ class RagIntegrations {
       researchEnabled: config.get('research.enabled', true) !== false,
       ragEnabled: config.get('research.rag.enabled', false) === true,
       profiles: profileMap,
+      ingestTargets: this.ingestTargets(profileMap, activeProvider),
       contents: await this.contentTail.catch(() => {}).then(() => this.readContents()),
     };
+  }
+
+  ingestTargets(profiles, activeProvider) {
+    const saved = this.context.workspaceState?.get(INGEST_TARGETS_KEY, undefined);
+    if (Array.isArray(saved)) return [...new Set(saved.filter(provider => PROVIDERS.has(provider) && profiles[provider]?.endpoint))];
+    return profiles[activeProvider]?.endpoint ? [activeProvider] : [];
   }
 
   contentWorkspace() {
@@ -221,11 +233,153 @@ class RagIntegrations {
       const title = String(item?.title || '').trim().slice(0, 200);
       const content = String(item?.content || '');
       if (!title || !content.trim() || content.length > MAX_CONTENT_CHARS || /\0/.test(content)) throw Error('Each source needs a name and plain text under 200,000 characters.');
-      if (next.length >= MAX_CONTENTS) throw Error('This library is full. Export or remove sources before adding more.');
-      const id = crypto.randomUUID();
-      next.push({ id, title, source: title, content, revision: 1, updatedAt: new Date().toISOString() });
+      const source = String(item?.source || title).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 2000) || title;
+      const originKey = typeof item?.originKey === 'string' && /^[a-f0-9]{64}$/.test(item.originKey) ? item.originKey : '';
+      const existing = originKey ? next.findIndex(document => document.originKey === originKey) : -1;
+      const now = new Date().toISOString();
+      if (existing >= 0) next[existing] = { ...next[existing], title, source, content, revision: next[existing].revision + 1, updatedAt: now };
+      else {
+        if (next.length >= MAX_CONTENTS) throw Error('This library is full. Export or remove sources before adding more.');
+        next.push({ id: crypto.randomUUID(), title, source, ...(originKey ? { originKey } : {}), content, revision: 1, updatedAt: now });
+      }
     }
     await this.writeContents(next);
+    this.view.post({ kind: 'notice', text: 'Added or refreshed ' + items.length + ' local source file(s). No RAG database has been changed.' });
+  }
+
+  async chooseSources() {
+    this.contentWorkspace();
+    const selected = await this.vscode.window.showOpenDialog({
+      title: 'Add files and folders to RAG source content',
+      canSelectFiles: true,
+      canSelectFolders: true,
+      canSelectMany: true,
+      openLabel: 'Choose source files or folders',
+    });
+    if (!selected?.length) return;
+    const scan = await RagIngestion.scanSources(selected);
+    if (!scan.files.length) throw Error('No supported UTF-8 text files were found. Binary files, symlinks, generated folders and files over 800 KB are skipped.');
+    const current = await this.readContents();
+    const remaining = Math.max(0, MAX_CONTENTS - current.length);
+    const picks = await this.vscode.window.showQuickPick(scan.files.map(file => ({
+      label: file.source,
+      description: Math.round(file.bytes / 1024) + ' KB · ' + file.extension,
+      file,
+    })), {
+      title: 'Choose source files to stage',
+      placeHolder: scan.skipped ? scan.files.length + ' text files found; ' + scan.skipped + ' entries skipped · select up to ' + remaining : 'Select up to ' + remaining + ' source files',
+      canPickMany: true,
+      ignoreFocusOut: true,
+    });
+    if (!picks?.length) return;
+    const knownOrigins = new Set(current.map(document => document.originKey).filter(Boolean));
+    const additions = picks.filter(item => !knownOrigins.has(item.file.originKey)).length;
+    if (additions > remaining) throw Error('The local RAG source library has room for ' + remaining + ' new files. Remove or export sources before adding more.');
+    const bytes = picks.reduce((sum, item) => sum + item.file.bytes, 0);
+    if (bytes > MAX_CONTENT_STORE_BYTES) throw Error('Selected files exceed the 8 MiB local source library limit. Choose a smaller set.');
+    const documents = [];
+    for (const item of picks) documents.push(await RagIngestion.readSourceFile(item.file));
+    await this.importContents(documents);
+  }
+
+  async setIngestTargets(raw) {
+    if (!Array.isArray(raw) || raw.length > PROVIDERS.size) throw Error('Choose one or more configured RAG databases.');
+    const selected = [...new Set(raw)];
+    if (selected.some(provider => !PROVIDERS.has(provider))) throw Error('Choose supported RAG databases.');
+    const state = await this.getState();
+    if (selected.some(provider => !state.profiles[provider]?.endpoint)) throw Error('Save each RAG database profile before selecting it as an ingestion target.');
+    await this.context.workspaceState?.update(INGEST_TARGETS_KEY, selected);
+    this.view.post({ kind: 'notice', text: selected.length ? 'Selected ' + selected.length + ' RAG ingestion target(s).' : 'No RAG ingestion targets selected.' });
+  }
+
+  async proposeChunking(message) {
+    if (this.analysisAbort) throw Error('A chunking proposal is already running.');
+    if (typeof this.advisor !== 'function') throw Error('Coding Agent chunking advice is unavailable. Configure a text model first.');
+    const documents = await this.readContents();
+    if (!documents.length) throw Error('Add files or folders before asking the Coding Agent for a chunking proposal.');
+    const chunks = RagIngestion.proposalBatches(documents);
+    const fileNames = documents.slice(0, 8).map(document => document.source || document.title).join(', ');
+    const remainingFiles = documents.length > 8 ? ' and ' + (documents.length - 8) + ' more' : '';
+    const detail = message.relayWorker === true
+      ? 'File names and relative paths (' + fileNames + remainingFiles + ') and bounded excerpts will be sent to the configured local Suite relay. It will save one read-only, no-tools Coding Agent session per worker batch in relay session history. No file, command or database tools are enabled.'
+      : 'File names and relative paths (' + fileNames + remainingFiles + ') and bounded excerpts will be sent to the configured Coding Agent model. The request has no file, command or database tools and will not index content.';
+    const confirmation = await this.vscode.window.showWarningMessage('Ask the Coding Agent to propose RAG chunking for ' + documents.length + ' source file(s)?', { modal: true, detail }, 'Analyze sources');
+    if (confirmation !== 'Analyze sources') { this.view.post({ kind: 'proposalCancelled' }); return; }
+    const abort = new AbortController();
+    this.analysisAbort = abort;
+    this.analysisCancelled = false;
+    const proposalsByBatch = Array(chunks.length);
+    const concurrency = Math.min(message.relayWorker === true ? RagIngestion.MAX_RELAY_WORKERS : 2, chunks.length);
+    try {
+      let next = 0;
+      let failure = null;
+      const runWorker = async () => {
+        while (!failure && !abort.signal.aborted) {
+          const index = next++;
+          if (index >= chunks.length) return;
+          const batch = chunks[index];
+          this.view.post({ kind: 'proposalProgress', text: (message.relayWorker === true ? 'Running relay Coding Agent worker ' : 'Analyzing source group ') + (index + 1) + ' of ' + chunks.length + '…' });
+          try {
+            const payload = batch.map(({ document, sample }) => ({ ...document, sample: sample.text, omittedCharacters: sample.omittedCharacters }));
+            const result = await this.advisor({ documents: payload, relayWorker: message.relayWorker === true, signal: abort.signal, batchIndex: index, batchCount: chunks.length });
+            proposalsByBatch[index] = RagIngestion.normalizeProposals(result, batch.map(item => item.document), message.options || {});
+          } catch (error) {
+            if (!failure) failure = error;
+            abort.abort();
+            return;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: concurrency }, runWorker));
+      if (failure) throw failure;
+      if (abort.signal.aborted) throw Error('Chunking analysis was cancelled.');
+      const proposals = proposalsByBatch.flat();
+      this.view.post({ kind: 'chunkProposal', proposals, relayWorker: message.relayWorker === true });
+    } catch (error) {
+      if (this.analysisCancelled) { this.view.post({ kind: 'proposalCancelled' }); return; }
+      throw error;
+    } finally {
+      if (this.analysisAbort === abort) { this.analysisAbort = null; this.analysisCancelled = false; }
+    }
+  }
+
+  cancelChunkingProposal() {
+    if (!this.analysisAbort) return false;
+    this.analysisCancelled = true;
+    this.analysisAbort.abort();
+    return true;
+  }
+
+  chunkPlans(raw, documents) {
+    const byId = new Map(documents.map(document => [document.id, document]));
+    const result = new Map();
+    if (!Array.isArray(raw)) return result;
+    for (const item of raw.slice(0, MAX_CONTENTS)) {
+      if (!item || typeof item !== 'object') continue;
+      const document = byId.get(String(item.sourceId || ''));
+      if (!document || item.revision !== document.revision || !['markdown', 'code', 'paragraph', 'fixed'].includes(item.strategy)) continue;
+      const chunkSize = Math.max(256, Math.min(8000, Math.round(Number(item.chunkSize) || 1500)));
+      const overlap = Math.max(0, Math.min(Math.floor(chunkSize / 2), Math.round(Number(item.overlap) || 0)));
+      result.set(document.id, { strategy: item.strategy, chunkSize, overlap, rationale: String(item.rationale || '').slice(0, 600) });
+    }
+    return result;
+  }
+
+  async previewChunks(message) {
+    const documents = await this.readContents();
+    if (!documents.length) throw Error('Add local source content to preview chunks.');
+    const options = message.options || {};
+    const chunkSize = Math.max(256, Math.min(8000, Math.round(Number(options.chunkSize) || 1500)));
+    const overlap = Math.max(0, Math.min(Math.floor(chunkSize / 2), Math.round(Number(options.overlap) || 0)));
+    const plans = this.chunkPlans(options.plans, documents);
+    const preview = [];
+    for (const document of documents) {
+      const plan = plans.get(document.id) || { strategy: 'fixed', chunkSize, overlap };
+      const adapted = RagIngestion.chunkDocument(document, plan, { chunkSize, overlap });
+      adapted.chunks.slice(0, 3).forEach((text, index) => preview.push({ title: document.title, index, count: adapted.chunks.length, strategy: adapted.strategy, text }));
+      if (preview.length >= 12) break;
+    }
+    this.view.post({ kind: 'chunkPreview', preview });
   }
 
   async saveContent(item) {
@@ -370,44 +524,67 @@ class RagIntegrations {
   }
 
   async writeStagedContents(message) {
-    const { profile, apiKey, embeddingApiKey, contentApiKey } = await this.contentProfile(String(message.provider || ''));
     const documents = await this.readContents();
-    if (!documents.length) throw Error('Add or import source content before writing records to the provider.');
+    if (!documents.length) throw Error('Add or import source content before indexing it.');
+    const rawTargets = Array.isArray(message.providers) ? message.providers : [message.provider];
+    const targets = [...new Set(rawTargets.filter(provider => typeof provider === 'string'))];
+    if (!targets.length || targets.length > PROVIDERS.size || targets.some(provider => !PROVIDERS.has(provider))) throw Error('Select one or more supported RAG database targets.');
+    const targetProfiles = [];
+    for (const provider of targets) targetProfiles.push(await this.contentProfile(provider));
     const options = message.options || {};
     const chunkSize = Math.max(256, Math.min(8000, Math.round(Number(options.chunkSize) || 1500)));
     const overlap = Math.max(0, Math.min(Math.floor(chunkSize / 2), Math.round(Number(options.overlap) || 0)));
-    const records = [];
+    const plans = this.chunkPlans(options.plans, documents);
+    const adaptedDocuments = [];
     for (const document of documents) {
-      const chunks = chunkText(document.content, chunkSize, overlap);
-      chunks.forEach((text, index) => {
-        const digest = crypto.createHash('sha256').update([profile.provider, profile.collection, document.id, index].join('\0')).digest('hex');
-        const id = profile.provider === 'milvus' ? String(parseInt(digest.slice(0, 13), 16)) : (profile.provider === 'weaviate'
-          ? digest.slice(0, 8) + '-' + digest.slice(8, 12) + '-5' + digest.slice(13, 16) + '-a' + digest.slice(17, 20) + '-' + digest.slice(20, 32)
-          : digest.slice(0, 8) + '-' + digest.slice(8, 12) + '-5' + digest.slice(13, 16) + '-a' + digest.slice(17, 20) + '-' + digest.slice(20, 32));
-        records.push({ id, title: document.title, source: document.source, text, metadata: { sourceId: document.id, chunkIndex: index, chunkCount: chunks.length } });
-      });
+      const adapted = RagIngestion.chunkDocument(document, plans.get(document.id) || { strategy: 'fixed', chunkSize, overlap }, { chunkSize, overlap });
+      adaptedDocuments.push({ document, ...adapted });
     }
-    if (!records.length) throw Error('The source library contains no nonempty chunks.');
-    if (records.length > 5000) throw Error('This export would create more than 5,000 remote chunks. Reduce the source library or increase chunk size.');
-    if (profile.contentMode === 'native' && ['qdrant', 'pinecone', 'chroma', 'milvus'].includes(profile.provider) && !profile.embeddingEndpoint) throw Error(profile.provider[0].toUpperCase() + profile.provider.slice(1) + ' writes need an OpenAI-compatible embedding endpoint. Add one before writing adapted sources.');
-    const confirm = await this.vscode.window.showWarningMessage('Write ' + records.length + ' adapted chunks to ' + profile.provider + ' / ' + profile.collection + '?', { modal: true, detail: 'Existing records with these stable chunk IDs will be replaced. Other provider records and obsolete chunk IDs will remain. The source library stays local.' }, 'Write remote chunks');
-    if (confirm !== 'Write remote chunks') { this.view.post({ kind: 'remoteCancelled' }); return; }
-    let completed = 0;
-    for (let offset = 0; offset < records.length; offset += 100) {
-      const batch = records.slice(offset, offset + 100);
-      if (profile.embeddingEndpoint) {
-        for (let index = 0; index < batch.length; index += 16) {
-          const vectorBatch = batch.slice(index, index + 16);
-          const vectors = await this.embeddingVectors(profile, embeddingApiKey || apiKey, vectorBatch.map(item => item.text));
-          if (vectors) vectorBatch.forEach((item, vectorIndex) => { item.vector = vectors[vectorIndex]; });
+    const chunkCount = adaptedDocuments.reduce((sum, item) => sum + item.chunks.length, 0);
+    if (!chunkCount) throw Error('The source library contains no nonempty chunks.');
+    if (chunkCount > 5000) throw Error('Indexing would create more than 5,000 remote chunks per database. Reduce the source library or increase chunk size.');
+    for (const { profile } of targetProfiles) {
+      if (profile.contentMode === 'native' && ['qdrant', 'pinecone', 'chroma', 'milvus'].includes(profile.provider) && !profile.embeddingEndpoint) throw Error(profile.provider[0].toUpperCase() + profile.provider.slice(1) + ' writes need an OpenAI-compatible embedding endpoint. Add one before indexing adapted sources.');
+    }
+    const destinations = targetProfiles.map(({ profile }) => profile.provider + ' / ' + profile.collection);
+    const confirm = await this.vscode.window.showWarningMessage('Index ' + chunkCount + ' adapted chunks into ' + destinations.length + ' RAG database' + (destinations.length === 1 ? '' : 's') + '?', { modal: true, detail: 'Destinations: ' + destinations.join(', ') + '. Existing records with these stable chunk IDs will be replaced. Obsolete chunk IDs remain and may be removed from the provider-record list. Writes are explicit and sequential; a later failure will not roll back earlier databases.' }, 'Index chunks');
+    if (confirm !== 'Index chunks') { this.view.post({ kind: 'remoteCancelled' }); return; }
+    const completedTargets = [];
+    try {
+      for (const target of targetProfiles) {
+        const { profile, apiKey, embeddingApiKey, contentApiKey } = target;
+        const records = [];
+        for (const item of adaptedDocuments) {
+          item.chunks.forEach((text, index) => {
+            const document = item.document;
+            const digest = crypto.createHash('sha256').update([profile.provider, profile.collection, document.id, index].join('\0')).digest('hex');
+            const id = profile.provider === 'milvus' ? String(parseInt(digest.slice(0, 13), 16)) : (profile.provider === 'weaviate'
+              ? digest.slice(0, 8) + '-' + digest.slice(8, 12) + '-5' + digest.slice(13, 16) + '-a' + digest.slice(17, 20) + '-' + digest.slice(20, 32)
+              : digest.slice(0, 8) + '-' + digest.slice(8, 12) + '-5' + digest.slice(13, 16) + '-a' + digest.slice(17, 20) + '-' + digest.slice(20, 32));
+            records.push({ id, title: document.title, source: document.source, text, metadata: { sourceId: document.id, chunkIndex: index, chunkCount: item.chunks.length, chunkStrategy: item.strategy, chunkSize: item.chunkSize, chunkOverlap: item.overlap } });
+          });
         }
+        let completed = 0;
+        for (let offset = 0; offset < records.length; offset += 100) {
+          const batch = records.slice(offset, offset + 100);
+          if (profile.embeddingEndpoint) {
+            for (let index = 0; index < batch.length; index += 16) {
+              const vectorBatch = batch.slice(index, index + 16);
+              const vectors = await this.embeddingVectors(profile, embeddingApiKey || apiKey, vectorBatch.map(item => item.text));
+              if (vectors) vectorBatch.forEach((item, vectorIndex) => { item.vector = vectors[vectorIndex]; });
+            }
+          }
+          await ContentAdapters.upsertRecords(profile, contentApiKey || apiKey, batch);
+          completed += batch.length;
+          this.view.post({ kind: 'contentProgress', text: 'Wrote ' + completed + ' of ' + records.length + ' chunks to ' + profile.provider + ' / ' + profile.collection + '…' });
+        }
+        completedTargets.push(profile.provider + ' / ' + profile.collection);
       }
-      await ContentAdapters.upsertRecords(profile, contentApiKey || apiKey, batch);
-      completed += batch.length;
-      this.view.post({ kind: 'contentProgress', text: 'Wrote ' + completed + ' of ' + records.length + ' remote chunks…' });
+    } catch (error) {
+      const completed = completedTargets.length ? ' Earlier destinations completed: ' + completedTargets.join(', ') + '.' : '';
+      throw Error(String(error?.message || error) + completed + ' No other destination was retried.');
     }
-    this.view.post({ kind: 'notice', text: 'Wrote ' + records.length + ' adapted chunks to ' + profile.provider + ' / ' + profile.collection + '.' });
-    await this.listRemoteContent(profile.provider, '', message.limit);
+    this.view.post({ kind: 'notice', text: 'Indexed ' + chunkCount + ' adapted chunks into ' + completedTargets.join(', ') + '.' });
   }
 
   async deleteContent(id) {
@@ -425,10 +602,11 @@ class RagIntegrations {
     if (!documents.length) throw Error('Add local source content before exporting an ingest bundle.');
     const chunkSize = Math.max(256, Math.min(8000, Math.round(Number(options.chunkSize) || 1500)));
     const overlap = Math.max(0, Math.min(Math.floor(chunkSize / 2), Math.round(Number(options.overlap) || 0)));
+    const plans = this.chunkPlans(options.plans, documents);
     const records = [];
     for (const document of documents) {
-      const chunks = chunkText(document.content, chunkSize, overlap);
-      chunks.forEach((content, index) => records.push({ id: document.id + ':' + index, text: content, metadata: { title: document.title, source: document.source, sourceId: document.id, chunkIndex: index, chunkCount: chunks.length } }));
+      const adapted = RagIngestion.chunkDocument(document, plans.get(document.id) || { strategy: 'fixed', chunkSize, overlap }, { chunkSize, overlap });
+      adapted.chunks.forEach((content, index) => records.push({ id: document.id + ':' + index, text: content, metadata: { title: document.title, source: document.source, sourceId: document.id, chunkIndex: index, chunkCount: adapted.chunks.length, chunkStrategy: adapted.strategy, chunkSize: adapted.chunkSize, chunkOverlap: adapted.overlap } }));
     }
     const config = this.configuration();
     const provider = PROVIDERS.has(options.provider) ? options.provider : config.get('research.rag.provider', 'qdrant');
@@ -543,6 +721,11 @@ class RagIntegrations {
     if (message?.kind === 'forgetEmbeddingApiKey') return this.forgetEmbeddingApiKey(message.provider);
     if (message?.kind === 'forgetContentApiKey') return this.forgetContentApiKey(message.provider);
     if (message?.kind === 'importContents') return this.queueContent(() => this.importContents(message.documents));
+    if (message?.kind === 'chooseSources') return this.queueContent(() => this.chooseSources());
+    if (message?.kind === 'setIngestTargets') return this.setIngestTargets(message.providers);
+    if (message?.kind === 'proposeChunking') return this.proposeChunking(message);
+    if (message?.kind === 'cancelChunkingProposal') return this.cancelChunkingProposal();
+    if (message?.kind === 'previewChunks') return this.previewChunks(message);
     if (message?.kind === 'saveContent') return this.queueContent(() => this.saveContent(message.document));
     if (message?.kind === 'deleteContent') return this.queueContent(() => this.deleteContent(String(message.id || '')));
     if (message?.kind === 'exportContents') return this.exportContents(message.options);

@@ -1,5 +1,7 @@
 # TLAL OS · Repository Agent Instructions
 
+This file gives coding agents repository-specific guidance for making consistent, safe changes. It is not read by the apps and is not required for them to run.
+
 This repository contains 20 local-first single-page apps, shared UI/AI/agent modules (`shared-suite/`, `shared-ai/`, `shared-agent/`), the local Python relay (`server/`), the multi-language Coding Agent SDK (`codingagentlib/` in Python, JavaScript/TypeScript, and Rust), and the optional Tauri 2 desktop shell (`desktop-tauri/`).
 
 ## Spec-Driven Development

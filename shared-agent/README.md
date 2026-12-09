@@ -1,6 +1,6 @@
 # Workspace coding agent
 
-Read the [Coding Agent How-to Book](../docs/coding-agent-book/README.md) for step-by-step usage, LLM request/response examples, result delivery and SDK integration.
+Read the [Coding Agent integration chapters](../docs/coding-agent-book/README.md) for step-by-step usage, LLM request/response examples, result delivery and SDK integration.
 
 The browser-independent loop/spec helpers and Python runtime are now maintained in [`codingagentlib/`](../codingagentlib/README.md), which offers standalone Python, Node.js and Rust adapters. This folder retains UI code and CommonJS compatibility imports.
 

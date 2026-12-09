@@ -30,8 +30,12 @@ gates; its current integration and qualification boundary is documented in
 that guide and the [multiplexer UX roadmap](../specs/AGENT-MULTIPLEXER-UX-ROADMAP.md).
 The sibling RAG Integrations view manages ten saved provider profiles, retrieval
 settings, the native `rag_search` activation switch, remote records, and a private
-workspace-keyed source library with chunk preview, upsert and JSONL export.
-Credentials stay in VS Code SecretStorage; the Coding Agent activates one
+workspace-keyed source library. It can stage supported text files from selected
+files or folders, ask the Coding Agent for a reviewable chunking proposal, preview
+deterministically adapted content, and index into one or more configured profiles.
+An optional local relay mode creates read-only Coding Agent worker sessions with
+no tools; source excerpts are retained in the relay session history. Credentials
+stay in VS Code SecretStorage; the Coding Agent still activates one retrieval
 provider at a time. `rag_search` remains query-only: remote content changes are
 explicit user actions in this view. Qdrant, Pinecone, Weaviate, Chroma, Milvus,
 Elasticsearch and OpenSearch use provider HTTP APIs; pgvector, LanceDB and FAISS

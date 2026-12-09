@@ -38,7 +38,7 @@ byte length, platform and tool versions.
 
 ## Evidence ledger
 
-`APPS-STATUS-REPORT.md` links current observed evidence. `.github/workflows/quality-gates.yml` defines pull-request/push unit gates, independent MCP/A2A/ACP interoperability with retained reports, a digest-pinned Docker sandbox boundary/host-crash job, a Linux/Windows/macOS VSIX packaging and lifecycle matrix, and a manually dispatched Linux browser qualification run; until GitHub Actions produces reports, these jobs are configured but not observed. Machine-readable reports must identify required checks and their individual status, commands, tool/platform versions, source/artifact digests and explicit limitations. Qualification is only complete when every required acceptance-matrix row is backed by adequate evidence.
+`APPS-STATUS-REPORT.md` links current observed evidence. `.github/workflows/quality-gates.yml` defines pull-request/push unit gates, a digest-pinned Docker sandbox boundary/host-crash job, a Linux/Windows/macOS VSIX packaging and lifecycle matrix, and a manually dispatched Linux browser qualification run; until GitHub Actions produces reports, these jobs are configured but not observed. Independent MCP/A2A/ACP interoperability is not currently run by CI. Machine-readable reports must identify required checks and their individual status, commands, tool/platform versions, source/artifact digests and explicit limitations. Qualification is only complete when every required acceptance-matrix row is backed by adequate evidence.
 
 For RQ-3, the app-by-app starting inventory and current open status are in
 `APP-FORMAT-MATRIX.md`. Selected app browser workflows do not close a format

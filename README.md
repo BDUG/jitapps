@@ -39,7 +39,7 @@ Fleet is a dedicated cross-project view. **Attention needed** is an unfiltered i
 
 The diagram is an SVG conceptual model that can be opened in diagrams.net:
 
-![Agent Multiplexer conceptual draw.io diagram](MULTIPLEXER.drawio.svg)
+![Agent Multiplexer conceptual draw.io diagram](assets/MULTIPLEXER.drawio.svg)
 
 Read the detailed [Agent Multiplexer concepts](docs/MULTIPLEXER.md).
 
@@ -51,7 +51,7 @@ This repository brings together:
 2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Related **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents. Capabilities and host integrations differ by language and runtime.
 3. **[20 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-20-local-first-apps)** — Twenty local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
 
-[Coding Agent](#vscode-extension--rabbithole) · [Agent Multiplexer](webapps/muxiX/README.md) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-20-local-first-apps) · [Build & Verify](#build-and-verification) · [Documentation index](docs/README.md) · [Specs](specs/README.md)
+[Coding Agent](#vscode-extension--rabbithole) · [Agent Multiplexer](webapps/muxiX/README.md) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-20-local-first-apps) · [Build & Verify](#build-and-verification) · [Documentation book](docs/BOOK.md) · [Specs](specs/README.md)
 
 ## Repository map
 
@@ -63,7 +63,7 @@ This repository brings together:
 | `mcp-server/` | Rust stdio MCP servers for Jira and other task trackers plus read-only GitHub/GitLab code-host tools; [vendor MCP connection guide](mcp-server/integrations/README.md). |
 | `webapps/*iX/` | The 20 standalone suite applications. Each app has its own README. |
 | `desktop-tauri/` | Optional Tauri 2 shell and packaged server sidecar. |
-| `docs/`, `specs/` | [Documentation index](docs/README.md), build/configuration guides, SDK handbook, specifications and observed status reports. |
+| `docs/`, `specs/` | [Documentation book](docs/BOOK.md), build/configuration chapters, SDK references, specifications and observed status reports. |
 
 The browser apps can run from the local server without installing the desktop shell. RabbitHole is also distributed as a separate VS Code extension with its own native worker.
 
@@ -317,7 +317,7 @@ For the repository's focused verification gates and complete commands, see
 themselves establish live provider compatibility, desktop rendering or
 installed-extension behavior.
 
-For task-based links to the maintained guides, see the [documentation index](docs/README.md).
+For the guided route through maintained chapters and references, see the [documentation book](docs/BOOK.md).
 
 ## Configuration backup and restore
 
