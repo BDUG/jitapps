@@ -336,7 +336,9 @@ class ProtocolAndSandboxTests(RepositoryCase):
         from codingagentlib import A2AServer, agent_card
         from codingagentlib.extension_pack.protocols import TrustedA2A
         seen = []
-        server_impl = A2AServer(handler=lambda goal, params: dict(status='complete', summary=goal))
+        # Keep the task in input-required state so cancellation is valid; a
+        # completed task is terminal and must reject a later cancel request.
+        server_impl = A2AServer(handler=lambda goal, params: dict(status='ask', question='Continue?', summary=goal))
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
@@ -363,7 +365,7 @@ class ProtocolAndSandboxTests(RepositoryCase):
                 verify_identity=lambda n, card, token: token == 'Bearer trusted-token' and card['name'] == 'VerifiedAgent',
                 audit=self.pack.audit.emit)
             task = bridge.delegate('peer', 'Inspect the specification', session_id='parent')
-            self.assertEqual(task['status']['state'], 'completed')
+            self.assertEqual(task['status']['state'], 'input-required')
             self.assertEqual(bridge.task('peer', task['id'])['id'], task['id'])
             self.assertEqual(bridge.cancel('peer', task['id'])['status']['state'], 'canceled')
             self.assertTrue(all(header == 'Bearer trusted-token' for header in seen))

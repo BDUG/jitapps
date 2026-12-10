@@ -58,10 +58,14 @@ impl From<&str> for ProviderError {
 /// and non-empty model ID.
 pub fn validate_config(endpoint: &str, model_id: &str) -> Result<(), ProviderError> {
     if model_id.trim().is_empty() {
-        return Err(ProviderError::permanent("Invalid provider configuration: empty model_id"));
+        return Err(ProviderError::permanent(
+            "Invalid provider configuration: empty model_id",
+        ));
     }
     if endpoint.contains('#') {
-        return Err(ProviderError::permanent("Invalid provider configuration: fragment not allowed"));
+        return Err(ProviderError::permanent(
+            "Invalid provider configuration: fragment not allowed",
+        ));
     }
     let (scheme, rest) = endpoint
         .split_once("://")
@@ -84,7 +88,9 @@ pub fn validate_config(endpoint: &str, model_id: &str) -> Result<(), ProviderErr
     }
     let is_local = scheme == "http" && matches!(host, "localhost" | "127.0.0.1" | "::1");
     if scheme != "https" && !is_local {
-        return Err(ProviderError::permanent("Invalid provider configuration: HTTPS or loopback required"));
+        return Err(ProviderError::permanent(
+            "Invalid provider configuration: HTTPS or loopback required",
+        ));
     }
     Ok(())
 }
@@ -138,7 +144,10 @@ pub fn tool_schemas(tools: &[Value], provider: &str) -> Result<Vec<Value>, Provi
             .get("name")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ProviderError::permanent("Tool definition missing name"))?;
-        let desc = tool.get("description").and_then(|v| v.as_str()).unwrap_or("");
+        let desc = tool
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let params = tool
             .get("parameters")
             .filter(|v| !v.is_null())
@@ -244,7 +253,10 @@ pub fn parse_provider_response(provider: &str, result: &Value) -> Result<Value, 
             }
             if let Some(u) = result.get("usage") {
                 input_tokens = u.get("prompt_tokens").and_then(|v| v.as_i64()).unwrap_or(0);
-                output_tokens = u.get("completion_tokens").and_then(|v| v.as_i64()).unwrap_or(0);
+                output_tokens = u
+                    .get("completion_tokens")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
             }
         }
         "anthropic" => {
@@ -308,7 +320,10 @@ pub fn parse_provider_response(provider: &str, result: &Value) -> Result<Value, 
                 .and_then(|p| p.as_array())
             {
                 for part in parts {
-                    let is_thought = part.get("thought").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let is_thought = part
+                        .get("thought")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                     if is_thought {
                         if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
                             if !t.is_empty() {
@@ -336,7 +351,10 @@ pub fn parse_provider_response(provider: &str, result: &Value) -> Result<Value, 
                 raw_stop = Some("tool_use".to_string());
             }
             if let Some(u) = result.get("usageMetadata") {
-                input_tokens = u.get("promptTokenCount").and_then(|v| v.as_i64()).unwrap_or(0);
+                input_tokens = u
+                    .get("promptTokenCount")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
                 output_tokens = u
                     .get("candidatesTokenCount")
                     .and_then(|v| v.as_i64())
@@ -385,9 +403,15 @@ where
             "response_format": { "type": "json_object" }
         });
         let mut headers = Map::new();
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+        headers.insert(
+            "Content-Type".into(),
+            Value::String("application/json".into()),
+        );
         if !api_key.is_empty() {
-            headers.insert("Authorization".into(), Value::String(format!("Bearer {api_key}")));
+            headers.insert(
+                "Authorization".into(),
+                Value::String(format!("Bearer {api_key}")),
+            );
         }
         let result = request(&endpoint, &body, &headers)?;
         result
@@ -398,7 +422,9 @@ where
             .and_then(|m| m.get("content"))
             .and_then(|v| v.as_str())
             .map(ToString::to_string)
-            .ok_or_else(|| ProviderError::permanent("Provider did not return structured response text"))
+            .ok_or_else(|| {
+                ProviderError::permanent("Provider did not return structured response text")
+            })
     })
 }
 
@@ -416,7 +442,9 @@ where
     let endpoint = endpoint.unwrap_or(DEFAULT_ANTHROPIC_ENDPOINT).to_string();
     let model_id = model_id.into();
     let api_key = api_key.into();
-    let version = anthropic_version.unwrap_or(DEFAULT_ANTHROPIC_VERSION).to_string();
+    let version = anthropic_version
+        .unwrap_or(DEFAULT_ANTHROPIC_VERSION)
+        .to_string();
     validate_config(&endpoint, &model_id)?;
     Ok(move |payload: &Value| {
         let body = json!({
@@ -426,7 +454,10 @@ where
             "messages": [{ "role": "user", "content": payload.to_string() }]
         });
         let mut headers = Map::new();
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+        headers.insert(
+            "Content-Type".into(),
+            Value::String("application/json".into()),
+        );
         headers.insert("anthropic-version".into(), Value::String(version.clone()));
         if !api_key.is_empty() {
             headers.insert("x-api-key".into(), Value::String(api_key.clone()));
@@ -444,7 +475,9 @@ where
             })
             .unwrap_or_default();
         if text.is_empty() {
-            return Err(ProviderError::permanent("Provider did not return structured response text"));
+            return Err(ProviderError::permanent(
+                "Provider did not return structured response text",
+            ));
         }
         Ok(text)
     })
@@ -460,9 +493,11 @@ where
     F: FnMut(&str, &Value, &Map<String, Value>) -> Result<Value, ProviderError>,
 {
     let model_id = model_id.into();
-    let endpoint = endpoint
-        .map(ToString::to_string)
-        .unwrap_or_else(|| format!("https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"));
+    let endpoint = endpoint.map(ToString::to_string).unwrap_or_else(|| {
+        format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+        )
+    });
     let api_key = api_key.into();
     validate_config(&endpoint, &model_id)?;
     Ok(move |payload: &Value| {
@@ -472,7 +507,10 @@ where
             "generationConfig": { "responseMimeType": "application/json" }
         });
         let mut headers = Map::new();
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+        headers.insert(
+            "Content-Type".into(),
+            Value::String("application/json".into()),
+        );
         if !api_key.is_empty() {
             headers.insert("x-goog-api-key".into(), Value::String(api_key.clone()));
         }
@@ -492,7 +530,9 @@ where
             })
             .unwrap_or_default();
         if text.is_empty() {
-            return Err(ProviderError::permanent("Provider did not return structured response text"));
+            return Err(ProviderError::permanent(
+                "Provider did not return structured response text",
+            ));
         }
         Ok(text)
     })
@@ -520,14 +560,19 @@ where
             ]
         });
         let mut headers = Map::new();
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+        headers.insert(
+            "Content-Type".into(),
+            Value::String("application/json".into()),
+        );
         let result = request(&endpoint, &body, &headers)?;
         result
             .get("message")
             .and_then(|m| m.get("content"))
             .and_then(|v| v.as_str())
             .map(ToString::to_string)
-            .ok_or_else(|| ProviderError::permanent("Provider did not return structured response text"))
+            .ok_or_else(|| {
+                ProviderError::permanent("Provider did not return structured response text")
+            })
     })
 }
 
@@ -547,30 +592,38 @@ where
     let api_key = api_key.into();
     validate_config(&endpoint, &model_id)?;
     let schemas = tool_schemas(&tools, "openai")?;
-    Ok(move |messages: &[Value], system: Option<&str>, tool_choice: &str| {
-        let mut all_messages = Vec::new();
-        let sys = system.unwrap_or(SYSTEM_PROMPT);
-        if !sys.is_empty() {
-            all_messages.push(json!({ "role": "system", "content": sys }));
-        }
-        all_messages.extend_from_slice(messages);
-        let mut body = json!({ "model": model_id, "messages": all_messages });
-        if !schemas.is_empty() {
-            body.as_object_mut()
-                .unwrap()
-                .insert("tools".into(), Value::Array(schemas.clone()));
-            body.as_object_mut()
-                .unwrap()
-                .insert("tool_choice".into(), Value::String(tool_choice.to_string()));
-        }
-        let mut headers = Map::new();
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
-        if !api_key.is_empty() {
-            headers.insert("Authorization".into(), Value::String(format!("Bearer {api_key}")));
-        }
-        let raw = request(&endpoint, &body, &headers)?;
-        parse_provider_response("openai", &raw)
-    })
+    Ok(
+        move |messages: &[Value], system: Option<&str>, tool_choice: &str| {
+            let mut all_messages = Vec::new();
+            let sys = system.unwrap_or(SYSTEM_PROMPT);
+            if !sys.is_empty() {
+                all_messages.push(json!({ "role": "system", "content": sys }));
+            }
+            all_messages.extend_from_slice(messages);
+            let mut body = json!({ "model": model_id, "messages": all_messages });
+            if !schemas.is_empty() {
+                body.as_object_mut()
+                    .unwrap()
+                    .insert("tools".into(), Value::Array(schemas.clone()));
+                body.as_object_mut()
+                    .unwrap()
+                    .insert("tool_choice".into(), Value::String(tool_choice.to_string()));
+            }
+            let mut headers = Map::new();
+            headers.insert(
+                "Content-Type".into(),
+                Value::String("application/json".into()),
+            );
+            if !api_key.is_empty() {
+                headers.insert(
+                    "Authorization".into(),
+                    Value::String(format!("Bearer {api_key}")),
+                );
+            }
+            let raw = request(&endpoint, &body, &headers)?;
+            parse_provider_response("openai", &raw)
+        },
+    )
 }
 
 #[allow(clippy::type_complexity)]
@@ -589,7 +642,9 @@ where
     let endpoint = endpoint.unwrap_or(DEFAULT_ANTHROPIC_ENDPOINT).to_string();
     let model_id = model_id.into();
     let api_key = api_key.into();
-    let version = anthropic_version.unwrap_or(DEFAULT_ANTHROPIC_VERSION).to_string();
+    let version = anthropic_version
+        .unwrap_or(DEFAULT_ANTHROPIC_VERSION)
+        .to_string();
     validate_config(&endpoint, &model_id)?;
     let schemas = tool_schemas(&tools, "anthropic")?;
     Ok(move |messages: &[Value], system: Option<&str>| {
@@ -605,7 +660,10 @@ where
                 .insert("tools".into(), Value::Array(schemas.clone()));
         }
         let mut headers = Map::new();
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+        headers.insert(
+            "Content-Type".into(),
+            Value::String("application/json".into()),
+        );
         headers.insert("anthropic-version".into(), Value::String(version.clone()));
         if !api_key.is_empty() {
             headers.insert("x-api-key".into(), Value::String(api_key.clone()));
@@ -627,9 +685,11 @@ where
     F: FnMut(&str, &Value, &Map<String, Value>) -> Result<Value, ProviderError>,
 {
     let model_id = model_id.into();
-    let endpoint = endpoint
-        .map(ToString::to_string)
-        .unwrap_or_else(|| format!("https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"));
+    let endpoint = endpoint.map(ToString::to_string).unwrap_or_else(|| {
+        format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+        )
+    });
     let api_key = api_key.into();
     validate_config(&endpoint, &model_id)?;
     let schemas = tool_schemas(&tools, "gemini")?;
@@ -644,7 +704,10 @@ where
                 .insert("tools".into(), Value::Array(schemas.clone()));
         }
         let mut headers = Map::new();
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+        headers.insert(
+            "Content-Type".into(),
+            Value::String("application/json".into()),
+        );
         if !api_key.is_empty() {
             headers.insert("x-goog-api-key".into(), Value::String(api_key.clone()));
         }
@@ -668,7 +731,11 @@ where
             .get("reasoning")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-            .or_else(|| turn.get("text").and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
+            .or_else(|| {
+                turn.get("text")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or("Execute next tool step");
         let plan: String = plan_raw.chars().take(500).collect();
         let calls = turn

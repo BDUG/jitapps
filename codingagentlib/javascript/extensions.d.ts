@@ -3,8 +3,10 @@ import type { McpTransport } from './mcp-transports';
 
 export function mcpTools(options: {
   transport: McpTransport;
-  trust?: (tool: { name: string; description?: string; inputSchema?: Record<string, unknown> }) => boolean;
+  trust: (tool: { name: string; description?: string; inputSchema?: Record<string, unknown> }, context?: unknown) => boolean | Promise<boolean>;
+  names?: string[];
   prefix?: string;
+  maxTools?: number;
 }): Promise<Tool[]>;
 
 export function exposeMcp(options: {

@@ -81,7 +81,7 @@ function applySkills(skills, overrides) {
   return (skills || [])
     .filter((s) => !disabled.has(s.name))
     .map((s) => {
-      const ed = ov.edited.skills[s.name];
+      const ed = s.source === 'global' ? null : ov.edited.skills[s.name];
       return ed ? { ...s, description: ed.description ?? s.description, body: ed.body ?? s.body, edited: true } : s;
     });
 }
@@ -92,7 +92,7 @@ function applyAgents(agents, overrides) {
   const filtered = (agents || [])
     .filter((a) => !disabled.has(a.name))
     .map((a) => {
-      const ed = ov.edited.agents[a.name];
+      const ed = a.source === 'global' ? null : ov.edited.agents[a.name];
       return ed ? { ...a, description: ed.description ?? a.description, instructions: ed.instructions ?? a.instructions, edited: true } : a;
     });
   return filtered.length ? filtered : agents || [];
@@ -116,8 +116,15 @@ function applyMemory(notes, overrides) {
     });
 }
 
-function buildCatalog({ memoryNotes = [], sessionMemory = [], skills = [], nativeSkills = [], agents = [], tools = [], workflows = [], overrides = null } = {}) {
+function buildCatalog({ memoryNotes = [], sessionMemory = [], skills = [], nativeSkills = [], agents = [], tools = [], workflows = [], overrides = null, sessionOverrides = null, globalDisabled = null } = {}) {
   const ov = normalizeOverrides(overrides);
+  const sessionOv = normalizeOverrides(sessionOverrides || overrides);
+  const globalDis = {
+    skills: new Set((globalDisabled?.skills || []).map(id => String(id).toLowerCase())),
+    agents: new Set((globalDisabled?.agents || []).map(id => String(id).toLowerCase())),
+    tools: new Set((globalDisabled?.tools || []).map(id => String(id).toLowerCase())),
+    workflows: new Set((globalDisabled?.workflows || []).map(id => String(id).toLowerCase())),
+  };
   const dis = {
     memory: new Set(ov.disabled.memory),
     skills: new Set(ov.disabled.skills),
@@ -164,11 +171,11 @@ function buildCatalog({ memoryNotes = [], sessionMemory = [], skills = [], nativ
     const id = String(s.name || s.id || '');
     if (!id || seenSkills.has(id)) continue;
     seenSkills.add(id);
-    const ed = ov.edited.skills[id];
+    const ed = s.source === 'global' ? null : ov.edited.skills[id];
     skillItems.push({
       id,
       category: 'skills',
-      source: s.path ? 'workspace' : 'native',
+      source: s.source || (s.path ? 'workspace' : 'native'),
       path: s.path || null,
       expectedHash: s.sha256 || null,
       revision: Number.isInteger(s.revision) ? s.revision : null,
@@ -176,21 +183,26 @@ function buildCatalog({ memoryNotes = [], sessionMemory = [], skills = [], nativ
       description: ed?.description ?? s.description ?? '',
       content: ed?.body ?? s.body ?? s.content ?? '',
       disabled: dis.skills.has(id),
+      sessionDisabled: sessionOv.disabled.skills.includes(id),
+      globallyDisabled: globalDis.skills.has(id.toLowerCase()),
       edited: Boolean(ed),
       editable: true,
     });
   }
 
   const agentItems = (agents || []).map((a) => {
-    const ed = ov.edited.agents[a.name];
+    const ed = a.source === 'global' ? null : ov.edited.agents[a.name];
     return {
       id: a.name,
       category: 'agents',
       source: a.source || 'builtin',
+      expectedHash: a.sha256 || null,
       title: a.name,
       description: ed?.description ?? a.description ?? '',
       content: ed?.instructions ?? a.instructions ?? '',
       disabled: dis.agents.has(a.name),
+      sessionDisabled: sessionOv.disabled.agents.includes(a.name),
+      globallyDisabled: globalDis.agents.has(String(a.name).toLowerCase()),
       edited: Boolean(ed),
       active: ov.activeAgent === a.name,
       editable: true,
@@ -202,11 +214,13 @@ function buildCatalog({ memoryNotes = [], sessionMemory = [], skills = [], nativ
     return {
       id,
       category: 'tools',
-      source: 'native',
-      title: id,
+      source: typeof t === 'string' ? 'native' : (t.source || 'native'),
+      title: typeof t === 'string' ? id : (t.title || id),
       description: typeof t === 'string' ? '' : (t.description || ''),
       content: typeof t === 'string' ? '' : JSON.stringify(t.parameters || t.arguments || {}, null, 2),
       disabled: dis.tools.has(id),
+      sessionDisabled: sessionOv.disabled.tools.includes(id),
+      globallyDisabled: globalDis.tools.has(String(id).toLowerCase()),
       edited: false,
       editable: false,
     };
@@ -214,19 +228,21 @@ function buildCatalog({ memoryNotes = [], sessionMemory = [], skills = [], nativ
 
   const workflowItems = (workflows || []).map((w) => {
     const id = String(w.id || w.name || '');
-    const ed = ov.edited.workflows[id];
+    const ed = w.source === 'global' ? null : ov.edited.workflows[id];
     return {
       id,
       category: 'workflows',
-      source: w.path ? 'workspace' : 'native',
+      source: w.source || (w.path ? 'workspace' : 'native'),
       path: w.path || null,
       expectedHash: w.sha256 || null,
       revision: Number.isInteger(w.revision) ? w.revision : null,
       visual: Array.isArray(w.nodes) || Array.isArray(w.steps),
       title: w.name || id,
       description: ed?.description ?? w.description ?? '',
-      content: ed?.content ?? JSON.stringify(w, null, 2),
+      content: ed?.content ?? (typeof w.content === 'string' ? w.content : JSON.stringify(w, null, 2)),
       disabled: dis.workflows.has(id),
+      sessionDisabled: sessionOv.disabled.workflows.includes(id),
+      globallyDisabled: globalDis.workflows.has(id.toLowerCase()),
       edited: Boolean(ed),
       editable: true,
     };

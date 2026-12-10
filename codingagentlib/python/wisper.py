@@ -55,6 +55,32 @@ def _only(value, allowed, label):
         raise ValueError(f'Unknown Wisper {label} field: {sorted(unknown)[0]}')
 
 
+def _completion_data(value):
+    data = {}
+    if value.get('outcome') in ('complete', 'partial', 'blocked'):
+        data['outcome'] = value['outcome']
+    if _string(value.get('summary')):
+        data['summary'] = value['summary']
+    if isinstance(value.get('verification'), list):
+        data['verification'] = [item for item in value['verification'] if isinstance(item, str)]
+    for key in ('evidence', 'acceptance'):
+        if _record(value.get(key)):
+            data[key] = value[key]
+    return data
+
+
+def _attach_interaction(message, kind, data):
+    if not data:
+        return
+    interactions = message.setdefault('interactions', [])
+    identity = f"{message['id']}-{kind.replace('.', '-').replace('/', '-')}"
+    for entry in interactions:
+        if entry.get('type') == kind:
+            entry['data'].update(data)
+            return
+    interactions.append({'id': identity, 'type': kind, 'data': data})
+
+
 def _validate_media(item):
     if not _record(item) or not _string(item.get('id')) or not _string(item.get('name')) or not _string(item.get('mimeType')) or item.get('kind') not in ('image', 'audio', 'video', 'file'):
         raise ValueError('Invalid Wisper attachment')
@@ -320,7 +346,7 @@ def from_session(session, app=None):
     if not _string(session_id):
         raise ValueError('Session snapshot needs an ID')
     app = app or session.get('tool') or 'codingagentlib'
-    messages, sequence, turn = [], 0, 0
+    messages, sequence, turn, latest_assistant = [], 0, 0, None
     if isinstance(session.get('goal'), str) and session['goal']:
         turn += 1
         messages.append({'id': 'goal', 'turnId': f'turn-{turn}', 'sequence': sequence, 'role': 'user', 'text': session['goal'], 'status': 'complete'})
@@ -342,6 +368,7 @@ def from_session(session, app=None):
         if event.get('kind') == 'user' and isinstance(value.get('text'), str):
             turn += 1
             messages.append({'id': f'follow-up-{turn}', 'turnId': f'turn-{turn}', 'sequence': sequence, 'role': 'user', 'text': value['text'], 'status': 'complete'})
+            latest_assistant = None
             sequence += 1
         elif event.get('kind') == 'session_status' and isinstance(value.get('question'), str):
             messages.append({'id': f"question-{event.get('index', sequence)}", 'turnId': f"turn-{event.get('index', sequence)}", 'sequence': sequence, 'role': 'assistant', 'text': value['question'], 'status': 'complete'})
@@ -349,6 +376,25 @@ def from_session(session, app=None):
         elif event.get('kind') == 'assistant':
             text = value.get('summary') or value.get('question') or value.get('plan')
             if isinstance(text, str) and text:
-                messages.append({'id': f"assistant-{event.get('index', sequence)}", 'turnId': f"turn-{value.get('step', sequence)}", 'sequence': sequence, 'role': 'assistant', 'text': text, 'status': 'complete'})
+                message = {'id': f"assistant-{event.get('index', sequence)}", 'turnId': f"turn-{value.get('step', sequence)}", 'sequence': sequence, 'role': 'assistant', 'text': text, 'status': 'complete'}
+                if value.get('status') == 'done':
+                    _attach_interaction(message, 'agent.completion/v1', _completion_data(value))
+                reflection = value.get('reflection')
+                if _record(reflection) and all(_string(reflection.get(key)) for key in ('observation', 'adjustment')):
+                    data = {'observation': reflection['observation'], 'adjustment': reflection['adjustment']}
+                    if isinstance(reflection.get('evidenceIds'), list) and all(isinstance(item, str) for item in reflection['evidenceIds']):
+                        data['evidenceIds'] = reflection['evidenceIds']
+                    _attach_interaction(message, 'agent.reflection/v1', data)
+                messages.append(message)
+                latest_assistant = message
                 sequence += 1
+        elif event.get('kind') == 'completion':
+            if latest_assistant is None:
+                summary = value.get('summary')
+                if not _string(summary):
+                    continue
+                latest_assistant = {'id': f"completion-{event.get('index', sequence)}", 'turnId': f"turn-{event.get('index', sequence)}", 'sequence': sequence, 'role': 'assistant', 'text': summary, 'status': 'complete'}
+                messages.append(latest_assistant)
+                sequence += 1
+            _attach_interaction(latest_assistant, 'agent.completion/v1', _completion_data(value))
     return archive_from_messages(conversation_id=session_id, app=app, messages=messages, agent_events=events)

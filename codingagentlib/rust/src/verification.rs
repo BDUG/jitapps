@@ -53,7 +53,11 @@ fn targets(runtime: &Runtime, id: &str, extra: &Value) -> BTreeSet<(String, Stri
             }
         }
     }
-    for rows in [&session["verificationBinding"]["files"], &session["delegationFiles"], extra] {
+    for rows in [
+        &session["verificationBinding"]["files"],
+        &session["delegationFiles"],
+        extra,
+    ] {
         if let Some(rows) = rows.as_array() {
             for row in rows {
                 if let (Some(kind), Some(path)) = (row["kind"].as_str(), row["path"].as_str()) {

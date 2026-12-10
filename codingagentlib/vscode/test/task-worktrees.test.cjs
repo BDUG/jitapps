@@ -37,6 +37,24 @@ test('worktree lifecycle prepares, inspects, diffs, merges, and safely closes', 
   assert.equal(git(repo, 'branch', '--list', task.branch), task.branch);
 });
 
+test('task runtime state keeps a worktree open so its saved sessions are not deleted', async (t) => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'task-worktrees-runtime-'));
+  const repo = path.join(parent, 'repo'); await fs.mkdir(repo);
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  git(repo, 'init', '-b', 'main'); git(repo, 'config', 'user.email', 'test@example.invalid'); git(repo, 'config', 'user.name', 'Test');
+  await fs.writeFile(path.join(repo, 'README.md'), 'base\n'); git(repo, 'add', '.'); git(repo, 'commit', '-m', 'base');
+
+  const task = await Worktrees.prepare(repo, 'mux_runtime_state');
+  await Worktrees.ignorePrivateRuntimeState(task.path);
+  const runtimeFile = path.join(task.path, '.codingagentlib-rust', 'sessions', 'session.json');
+  await fs.mkdir(path.dirname(runtimeFile), { recursive: true });
+  await fs.writeFile(runtimeFile, '{"private":"runtime state"}');
+  const inspected = await Worktrees.inspect(repo, 'mux_runtime_state', task);
+  assert.equal(inspected.dirty, false, 'private runtime data stays out of the task source diff');
+  await assert.rejects(Worktrees.close(repo, 'mux_runtime_state', task), /private RabbitHole runtime data/);
+  assert.equal(await fs.readFile(runtimeFile, 'utf8'), '{"private":"runtime state"}');
+});
+
 test('worktree preparation refuses dirty bases and path traversal identifiers', async (t) => {
   const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'task-worktrees-guard-'));
   const repo = path.join(parent, 'repo'); await fs.mkdir(repo); t.after(() => fs.rm(parent, { recursive: true, force: true }));

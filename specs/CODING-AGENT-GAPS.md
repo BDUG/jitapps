@@ -43,6 +43,49 @@ This is a source-backed functional assessment, separate from release qualificati
 
 | CG-13 | Native SuiteDB HTTP response cap rejects a valid 100-hit maximum-size vector search | Accept documented maximum results under a bounded response cap; reproduce through actual service/worker and reject oversized peer responses | Verified by real-worker and Rust boundary checks |
 
+## Pydantic AI Harness parity review
+
+Assessment date: 2026-12-09. Reference: [Pydantic AI Harness capabilities](https://pydantic.dev/docs/ai/harness/) and its [integrations catalog](https://pydantic.dev/docs/ai/harness/integrations/). This is a package-level comparison: several functions exist in the Suite or VS Code host but are not portable, composable capabilities in CodingAgentLib. It does not claim that every Pydantic implementation detail is a unique user-facing feature.
+
+### Existing overlap
+
+Source inspection confirms that the repository already provides guarded files and
+commands, a Docker sandbox adapter, model-driven planning and verification,
+multi-agent orchestration, persisted/resumable sessions, memory and project
+context, MCP client/server support, web/browser research in hosts, multimodal model
+routes, result/decision judges, context compaction, and OpenTelemetry GenAI
+tracing. Do not report these capability groups as wholly absent when comparing
+against Harness. Existing evidence and qualification limits remain in the earlier
+ledger and release qualification spec.
+
+### Remaining first-party gaps
+
+| Area | Current repository coverage | Remaining gap to close | Status |
+| --- | --- | --- | --- |
+| Service integrations | Local tracker MCP supports Linear; provider MCPs are cataloged in the integration guide, and SDK transports import, namespace and boundedly paginate tool catalogs. | Add a first-party VS Code connection/authentication flow if these should be managed inside RabbitHole; retain host-provided OAuth, permissions and token refresh. LocalStack has an official stdio MCP. Macroscope is a local CLI integration in Harness, not a hosted MCP. | Catalog and transport adapters updated; providers not live-qualified; in-app connection flow open. |
+| Reasoning and orchestration | Model-driven planning, workflows, delegation, model mosaics, collaboration and scheduled editor tasks exist in different host modules. | Add composable SDK support for Plan Mode approval state, cross-session peer messaging, model Advisor calls, concurrent background tools and timer-triggered wakeups. Preserve explicit host ownership, cancellation and permission ceilings. | Host features overlap; portable SDK parity open |
+| Workspace backends | Local workspace, Docker sandbox, isolated Python environments, and host command wrappers exist. | No first-party adapters for Smol, BoxLite, OpenSandbox, Kubernetes, Modal, E2B, Daytona, Render, Sprites, boxd, or SSH workspaces. Define lifecycle, persistence, cancellation, mounts, network and isolation contracts before selecting providers. | Open |
+| Browser and desktop | Browser and Playwright tools exist in suite/editor hosts. | No portable SDK capability adapters matching Browser Use, CDP Browser, Playwright Browser, or Computer Use. Desktop screenshots/input and browser session ownership need explicit host interfaces. | Open |
+| Search and large tool catalogs | Host web research, code search, dynamic tool discovery, retrieval and local embedding options exist. The catalog documents Exa Search/Agent, Keenable Search, and You.com Search/Research/Finance MCP endpoints; You.com research tools are opt-in. | Live-qualify the search servers; add a portable Tool Bridge / on-demand tool-search contract and usage guidance where the host cannot use its current dynamic registry. | Endpoint catalog updated; providers not live-qualified; tool bridge open |
+| Context and diagnostics | Session history, compaction, project memory, skills, structured context and OTel traces exist. | Add searchable full tool work logs, BM25 conversation search across compacted history, stale-file notifications for previously read files, provider documentation lookup, cache-safe cross-model history labels, tool-output truncation/spill controls and prompt-cache-collapse reporting as composable SDK extensions. Add a Code Mode contract that keeps intermediate tool results out of model context; current script runners are host execution tools, not that loop abstraction. | Open |
+| Controls and budgets | Permissions, action/decision gates, output judging, acceptance checks, run budgets and verification controls exist. The Python ReAct host has action-cycle `loopWarning`; portable Python/JavaScript/Rust core now accepts soft per-tool/total call limits and opt-in exact-repeat refusal, returning a refusal receipt while continuing the run. | Add opt-in guardrail hooks for input/tool/result/output redaction, prompt-injection classification and artifact scanning; add portable repeated-call/result, alternating-call, repeated-response and streamed-content loop detection; add per-tenant cross-window spend reporting. Preserve current fail-closed gates. Qualify per-tool budget behavior in all runtimes. | Tool budgets implemented in source but unverified; portable loop detection, hooks and spend remain open |
+| Runtime and extension APIs | Durable session snapshots, resumable runs, model mosaic, delegation, workflows, MCP/A2A/ACP/AG-UI and tracing exist. | Add engine-specific checkpoint adapters (Temporal/DBOS/Prefect/Restate/Airflow/Hatchet/Lambda/Absurd/pgtask/Azure Durable Task/Render), managed-prompt adapters, dynamic structured output and a validated capability creation lifecycle. Keep persistence and retry semantics host-owned. | Open |
+| Adjacent Pydantic packages | Test suites and result judges exist; image/media routes and realtime-related app paths are separate host features. | Pydantic Evals, Realtime voice and image/file understanding are separate Pydantic AI packages or core APIs, not ordinary Harness integrations. Compare them separately before claiming parity or adding them to the SDK scope. | Needs separate design |
+
+### Integration implementation contract
+
+1. Prefer provider-owned hosted MCP servers and local official MCP servers; do not
+   proxy provider APIs or store their credentials in shared configuration.
+2. Keep OAuth, tenant consent and token refresh in the host. SDK HTTP transports
+   may receive host-owned headers but do not perform browser OAuth.
+3. Give tools from each connected server a stable prefix and keep the original
+   remote tool name for `tools/call`; trust and permissions are still checked per
+   call.
+4. Document non-MCP local integrations honestly. Do not claim Macroscope has a
+   hosted MCP endpoint because Pydantic Harness currently invokes its CLI.
+5. A catalog entry is not live interoperability evidence. Qualify each provider
+   with an authenticated list/call path before claiming operational support.
+
 ## Invariants
 
 No imported workspace config, document, skill or workflow is executed or implicitly

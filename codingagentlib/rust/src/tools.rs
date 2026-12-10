@@ -13,6 +13,26 @@ use std::{
     time::{Duration, Instant},
 };
 const LIMIT: usize = 2_000_000;
+const RAG_PROFILE_TOOL_PROVIDERS: &[&str] = &[
+    "qdrant",
+    "pinecone",
+    "weaviate",
+    "chroma",
+    "milvus",
+    "pgvector",
+    "elasticsearch",
+    "opensearch",
+    "lancedb",
+    "faiss",
+];
+
+fn rag_profile_tool_provider(name: &str) -> Option<&str> {
+    let provider = name.strip_prefix("rag_search_")?;
+    RAG_PROFILE_TOOL_PROVIDERS
+        .contains(&provider)
+        .then_some(provider)
+}
+
 pub fn names() -> &'static [&'static str] {
     &[
         "database_query",
@@ -41,6 +61,16 @@ pub fn names() -> &'static [&'static str] {
         "web_fetch",
         "web_search",
         "rag_search",
+        "rag_search_qdrant",
+        "rag_search_pinecone",
+        "rag_search_weaviate",
+        "rag_search_chroma",
+        "rag_search_milvus",
+        "rag_search_pgvector",
+        "rag_search_elasticsearch",
+        "rag_search_opensearch",
+        "rag_search_lancedb",
+        "rag_search_faiss",
         "summarize_research",
         "git_status",
         "git_diff",
@@ -102,7 +132,7 @@ pub fn description(name: &str) -> &str {
 "write_script"=>"Create/update session-local script. args: path, content, expectedHash. Requires edits.",
 "read_script"=>"Read session-local script. args: path, offset?, limit?.",
 "list_scripts"=>"List this session's managed scripts. args: offset?, limit?.",
-"delete_script"=>"Delete a session-local managed script. args: path, expectedHash?. Requires edits.",
+"delete_script"=>"Delete a session-local managed script. args: path, expectedHash (current SHA-256 from read_script). Requires edits.",
 "run_script"=>"Execute managed script with allowlisted interpreter; missing interpreter paths fall back to PATH by approved basename. args: path, command, args? (literal string array), timeout? (milliseconds max 120000).",
 "run_command"=>"Execute allowlisted program with literal args. args: command, args? (string array), cwd? (relative workspace directory), timeout? (milliseconds max 120000). Missing executable paths fall back to PATH by approved basename; receipts include resolvedExecutable. Requires command permission; OS access is not sandboxed.",
 "nodejs"=>"Execute inline JavaScript or a workspace script with Node.js (requires command permission and node/nodejs allowlisted). args: code or path, args?, cwd?, timeout?.",
@@ -138,6 +168,16 @@ pub fn description(name: &str) -> &str {
 "web_fetch"=>"Fetch a public HTTPS URL (SSRF-guarded) with clean Markdown/code/text extraction, focus-aware truncation, and untrusted_web_content delimiters.",
 "web_search"=>"Search the web via HTTPS returning metadata only (title, url, snippet <= 300 chars, published_date), optionally anchored by target_stack.",
 "rag_search"=>"Query a configured state-of-the-art RAG database (qdrant, pinecone, weaviate, chroma, milvus, pgvector, elasticsearch, opensearch, lancedb, faiss, custom) with hybrid/dense/sparse/rerank search and untrusted_rag_content delimiters.",
+"rag_search_qdrant"=>"Read-only search of the saved Qdrant database profile. Results are untrusted reference data.",
+"rag_search_pinecone"=>"Read-only search of the saved Pinecone database profile. Results are untrusted reference data.",
+"rag_search_weaviate"=>"Read-only search of the saved Weaviate database profile. Results are untrusted reference data.",
+"rag_search_chroma"=>"Read-only search of the saved Chroma database profile. Results are untrusted reference data.",
+"rag_search_milvus"=>"Read-only search of the saved Milvus database profile. Results are untrusted reference data.",
+"rag_search_pgvector"=>"Read-only search of the saved pgvector database profile. Results are untrusted reference data.",
+"rag_search_elasticsearch"=>"Read-only search of the saved Elasticsearch database profile. Results are untrusted reference data.",
+"rag_search_opensearch"=>"Read-only search of the saved OpenSearch database profile. Results are untrusted reference data.",
+"rag_search_lancedb"=>"Read-only search of the saved LanceDB database profile. Results are untrusted reference data.",
+"rag_search_faiss"=>"Read-only search of the saved FAISS database profile. Results are untrusted reference data.",
 "summarize_research"=>"Distill 1-5 fetched sources into a structured ResearchBrief (summary, version_constraints, code_examples, gotchas, citations) and discard raw pages.",
 "restore_file"=>"Restore a file modified or deleted in the current session from its session backup (requires expectedHash).",
 "apply_patch"=>"Apply a unified multi-file Codex-style patch (*** Begin Patch / Add File / Update File / Delete File / *** End Patch) atomically.",
@@ -236,7 +276,11 @@ pub(crate) struct RevisionConflict {
 }
 impl std::fmt::Display for RevisionConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Stale file hash; read again. Current hash: {}", self.actual)
+        write!(
+            f,
+            "Stale file hash; read again. Current hash: {}",
+            self.actual
+        )
     }
 }
 impl std::error::Error for RevisionConflict {}
@@ -248,7 +292,11 @@ fn expected(path: &Path, args: &Value) -> Result<()> {
     };
     let expected = text(args, "expectedHash")?;
     if expected != current {
-        return Err(RevisionConflict { expected: expected.into(), actual: current }.into());
+        return Err(RevisionConflict {
+            expected: expected.into(),
+            actual: current,
+        }
+        .into());
     }
     Ok(())
 }
@@ -316,16 +364,48 @@ pub(crate) fn execute(
     }
     match name {
         "database_query" | "database_write" => {
-            let op=args["op"].as_str().ok_or("Database op required")?;
-            let allowed = if name=="database_query" { vec!["get","search","traverse","edges","health"] } else { vec!["put","delete","link","unlink"] };
-            if !allowed.contains(&op) { return Err("Unsupported database operation for this tool".into()); }
-            if name=="database_write" { permission(runtime,id,"allowEdits")?; }
+            let op = args["op"].as_str().ok_or("Database op required")?;
+            let allowed = if name == "database_query" {
+                vec!["get", "search", "traverse", "edges", "health"]
+            } else {
+                vec!["put", "delete", "link", "unlink"]
+            };
+            if !allowed.contains(&op) {
+                return Err("Unsupported database operation for this tool".into());
+            }
+            if name == "database_write" {
+                permission(runtime, id, "allowEdits")?;
+            }
             let address=std::env::var("SUITEDB_ADDRESS").map_err(|_| "Configure SUITEDB_ADDRESS with the local suite IP:port before launching the editor/worker")?;
-            let namespace=format!("workspace-{}", &hash(runtime.root.to_string_lossy().as_bytes())[..32]);
-            let mut data=args.clone();data["namespace"]=json!(namespace);
-            Ok(crate::database::local_http(&address,data)?)
-        },
-        "project_knowledge" => { let action=args["action"].as_str().unwrap_or("query");if !["query","refresh"].contains(&action){return Err("Agent knowledge tools are read-only".into());}let project=runtime.sessions[id]["knowledgeProject"].as_str().unwrap_or_else(||runtime.root.file_name().and_then(|v|v.to_str()).unwrap_or("workspace"));{let mut data=args.clone();data["action"]=json!(action);data["project"]=json!(project);crate::knowledge::dispatch(runtime,&data)} },
+            let namespace = format!(
+                "workspace-{}",
+                &hash(runtime.root.to_string_lossy().as_bytes())[..32]
+            );
+            let mut data = args.clone();
+            data["namespace"] = json!(namespace);
+            Ok(crate::database::local_http(&address, data)?)
+        }
+        "project_knowledge" => {
+            let action = args["action"].as_str().unwrap_or("query");
+            if !["query", "refresh"].contains(&action) {
+                return Err("Agent knowledge tools are read-only".into());
+            }
+            let project = runtime.sessions[id]["knowledgeProject"]
+                .as_str()
+                .unwrap_or_else(|| {
+                    runtime
+                        .root
+                        .file_name()
+                        .and_then(|v| v.to_str())
+                        .unwrap_or("workspace")
+                });
+            {
+                let mut data = args.clone();
+                data["action"] = json!(action);
+                data["project"] = json!(project);
+                crate::knowledge::dispatch(runtime, &data)
+            }
+        }
         "read_project_instructions" => crate::instructions::read(
             runtime,
             args.get("path")
@@ -361,7 +441,8 @@ pub(crate) fn execute(
             Ok(result)
         }
         "read_files" => {
-            let specs: Vec<Value> = if let Some(arr) = args.get("files").and_then(|v| v.as_array()) {
+            let specs: Vec<Value> = if let Some(arr) = args.get("files").and_then(|v| v.as_array())
+            {
                 arr.clone()
             } else if let Some(arr) = args.get("paths").and_then(|v| v.as_array()) {
                 arr.iter().map(|p| json!({ "path": p })).collect()
@@ -372,7 +453,11 @@ pub(crate) fn execute(
                 return Err("Provide 1–16 files to read_files".into());
             }
             let default_offset = args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
-            let default_limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(12000).clamp(1, 32000);
+            let default_limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(12000)
+                .clamp(1, 32000);
             let budget = 64000usize;
             let mut used = 0usize;
             let mut out = Vec::new();
@@ -384,12 +469,22 @@ pub(crate) fn execute(
                     .ok_or("Each read_files entry requires a path")?;
                 if used >= budget {
                     truncated = true;
-                    out.push(json!({ "path": path_str, "skipped": true, "reason": "batch_budget" }));
+                    out.push(
+                        json!({ "path": path_str, "skipped": true, "reason": "batch_budget" }),
+                    );
                     continue;
                 }
                 let rem = budget - used;
-                let off = spec.get("offset").and_then(|v| v.as_u64()).unwrap_or(default_offset);
-                let lim = spec.get("limit").and_then(|v| v.as_u64()).unwrap_or(default_limit).min(rem as u64).max(1);
+                let off = spec
+                    .get("offset")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(default_offset);
+                let lim = spec
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(default_limit)
+                    .min(rem as u64)
+                    .max(1);
                 let resolved = resolve(&runtime.root, path_str)?;
                 let body = contents(&resolved)?;
                 let mut res = page(&body, &json!({ "offset": off, "limit": lim }))?;
@@ -661,7 +756,8 @@ pub(crate) fn execute(
             }
             let refs: Vec<&str> = cmd_args.iter().map(String::as_str).collect();
             let out = git_cmd(&runtime.root, &refs)?;
-            let page_args = json!({"offset": args.get("offset").cloned().unwrap_or_else(|| json!(0))});
+            let page_args =
+                json!({"offset": args.get("offset").cloned().unwrap_or_else(|| json!(0))});
             page(&out, &page_args)
         }
         "code_symbols" => {
@@ -803,7 +899,20 @@ pub(crate) fn execute(
             }
             Ok(res)
         }
-        "web_fetch" | "web_search" | "rag_search" | "summarize_research"
+        "web_fetch"
+        | "web_search"
+        | "rag_search"
+        | "rag_search_qdrant"
+        | "rag_search_pinecone"
+        | "rag_search_weaviate"
+        | "rag_search_chroma"
+        | "rag_search_milvus"
+        | "rag_search_pgvector"
+        | "rag_search_elasticsearch"
+        | "rag_search_opensearch"
+        | "rag_search_lancedb"
+        | "rag_search_faiss"
+        | "summarize_research"
             if runtime.research_config["enabled"] == false =>
         {
             return Err("Research module is disabled by configuration".into());
@@ -813,13 +922,16 @@ pub(crate) fn execute(
             let url = text(args, "url")?;
             crate::research::validate_public_url(url, false)?;
             let raw = curl_https(url)?;
-            let fmt = args.get("format").and_then(Value::as_str).unwrap_or("markdown");
+            let fmt = args
+                .get("format")
+                .and_then(Value::as_str)
+                .unwrap_or("markdown");
             let focus = args.get("focus_query").and_then(Value::as_str);
-            let max_chars = args
-                .get("max_chars")
-                .or_else(|| args.get("limit"))
-                .and_then(Value::as_u64)
-                .unwrap_or(crate::research::DEFAULT_MAX_CHARS as u64) as usize;
+            let max_chars =
+                args.get("max_chars")
+                    .or_else(|| args.get("limit"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(crate::research::DEFAULT_MAX_CHARS as u64) as usize;
             let cleaned = crate::research::html_to_clean(&raw, fmt)?;
             let (bounded, truncated) = crate::research::focus_truncate(&cleaned, focus, max_chars);
             let wrapped = crate::research::wrap_untrusted(url, &bounded);
@@ -903,7 +1015,17 @@ pub(crate) fn execute(
                 .unwrap_or(false);
             crate::research::summarize_research(sources, objective, target_stack, budget_exhausted)
         }
-        "rag_search" => {
+        "rag_search"
+        | "rag_search_qdrant"
+        | "rag_search_pinecone"
+        | "rag_search_weaviate"
+        | "rag_search_chroma"
+        | "rag_search_milvus"
+        | "rag_search_pgvector"
+        | "rag_search_elasticsearch"
+        | "rag_search_opensearch"
+        | "rag_search_lancedb"
+        | "rag_search_faiss" => {
             let started = Instant::now();
             let query = text(args, "query")?;
             if query.trim().is_empty() {
@@ -911,56 +1033,94 @@ pub(crate) fn execute(
             }
             let cfg = crate::research::normalize_research_config(&runtime.research_config)?;
             let rag = &cfg["rag"];
-            let provider = args
-                .get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| rag["provider"].as_str().unwrap_or("qdrant"))
-                .trim()
-                .to_ascii_lowercase();
+            let profile_provider = rag_profile_tool_provider(name);
+            let selected_rag = if let Some(profile_provider) = profile_provider {
+                rag["profiles"]
+                    .get(profile_provider)
+                    .filter(|profile| profile.is_object())
+                    .ok_or_else(|| {
+                        format!(
+                            "ERR_RAG_UNCONFIGURED: No saved {profile_provider} database profile is available"
+                        )
+                    })?
+            } else {
+                rag
+            };
+            let provider = if let Some(profile_provider) = profile_provider {
+                profile_provider.to_string()
+            } else {
+                args.get("provider")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| rag["provider"].as_str().unwrap_or("qdrant"))
+                    .trim()
+                    .to_ascii_lowercase()
+            };
             if !crate::research::RAG_PROVIDERS.contains(&provider.as_str()) {
                 return Err(format!("Unsupported RAG provider {provider}").into());
             }
-            let endpoint = args
-                .get("endpoint")
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| rag["endpoint"].as_str().unwrap_or(""))
-                .trim();
+            let endpoint = if profile_provider.is_some() {
+                selected_rag["endpoint"].as_str().unwrap_or("").trim()
+            } else {
+                args.get("endpoint")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| rag["endpoint"].as_str().unwrap_or(""))
+                    .trim()
+            };
             if endpoint.is_empty() {
                 return Err("ERR_RAG_UNCONFIGURED: RAG endpoint is not configured".into());
             }
-            let allow_localhost = rag["allowLocalhost"].as_bool().unwrap_or(true);
+            let allow_localhost = selected_rag["allowLocalhost"].as_bool().unwrap_or(true);
             crate::research::validate_rag_url(endpoint, allow_localhost)?;
-            let collection = args
-                .get("collection")
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| rag["collection"].as_str().unwrap_or("default"));
-            let namespace = args
-                .get("namespace")
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| rag["namespace"].as_str().unwrap_or(""));
-            let search_mode = args
-                .get("search_mode")
-                .or_else(|| args.get("searchMode"))
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| rag["searchMode"].as_str().unwrap_or("hybrid"));
-            let top_k = args
-                .get("top_k")
-                .or_else(|| args.get("topK"))
-                .and_then(Value::as_u64)
-                .unwrap_or_else(|| rag["topK"].as_u64().unwrap_or(5))
-                .clamp(1, 50) as usize;
-            let min_score = args
-                .get("min_score")
-                .or_else(|| args.get("minScore"))
-                .and_then(Value::as_f64)
-                .unwrap_or_else(|| rag["minScore"].as_f64().unwrap_or(0.0))
-                .clamp(0.0, 1.0);
-            let max_chars = args
-                .get("max_chars")
-                .or_else(|| args.get("limit"))
-                .and_then(Value::as_u64)
-                .unwrap_or_else(|| cfg["maxChars"].as_u64().unwrap_or(crate::research::DEFAULT_MAX_CHARS as u64))
-                .clamp(100, crate::research::HARD_MAX_CHARS as u64) as usize;
+            let collection = if profile_provider.is_some() {
+                selected_rag["collection"].as_str().unwrap_or("default")
+            } else {
+                args.get("collection")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| rag["collection"].as_str().unwrap_or("default"))
+            };
+            let namespace = if profile_provider.is_some() {
+                selected_rag["namespace"].as_str().unwrap_or("")
+            } else {
+                args.get("namespace")
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| rag["namespace"].as_str().unwrap_or(""))
+            };
+            let search_mode = if profile_provider.is_some() {
+                selected_rag["searchMode"].as_str().unwrap_or("hybrid")
+            } else {
+                args.get("search_mode")
+                    .or_else(|| args.get("searchMode"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| rag["searchMode"].as_str().unwrap_or("hybrid"))
+            };
+            let top_k = if profile_provider.is_some() {
+                selected_rag["topK"].as_u64().unwrap_or(5)
+            } else {
+                args.get("top_k")
+                    .or_else(|| args.get("topK"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or_else(|| rag["topK"].as_u64().unwrap_or(5))
+            }
+            .clamp(1, 50) as usize;
+            let min_score = if profile_provider.is_some() {
+                selected_rag["minScore"].as_f64().unwrap_or(0.0)
+            } else {
+                args.get("min_score")
+                    .or_else(|| args.get("minScore"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or_else(|| rag["minScore"].as_f64().unwrap_or(0.0))
+            }
+            .clamp(0.0, 1.0);
+            let max_chars =
+                args.get("max_chars")
+                    .or_else(|| args.get("limit"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or_else(|| {
+                        cfg["maxChars"]
+                            .as_u64()
+                            .unwrap_or(crate::research::DEFAULT_MAX_CHARS as u64)
+                    })
+                    .clamp(100, crate::research::HARD_MAX_CHARS as u64) as usize;
             let stack = args
                 .get("target_stack")
                 .and_then(Value::as_str)
@@ -970,23 +1130,34 @@ pub(crate) fn execute(
             } else {
                 format!("{} {}", query.trim(), stack.trim())
             };
-            let api_key = rag["apiKey"].as_str().unwrap_or("");
-            let timeout_ms = rag["timeoutMs"].as_u64().unwrap_or(5000);
-            let emb_endpoint = rag["embeddingEndpoint"].as_str().unwrap_or("");
+            let api_key = selected_rag["apiKey"].as_str().unwrap_or("");
+            let embedding_api_key = selected_rag["embeddingApiKey"]
+                .as_str()
+                .filter(|key| !key.is_empty())
+                .unwrap_or(api_key);
+            let timeout_ms = selected_rag["timeoutMs"].as_u64().unwrap_or(5000);
+            let emb_endpoint = selected_rag["embeddingEndpoint"].as_str().unwrap_or("");
             let mut vector_val: Option<Value> = None;
             if !emb_endpoint.is_empty() {
                 crate::research::validate_rag_url(emb_endpoint, allow_localhost)?;
                 let mut emb_headers = serde_json::Map::new();
-                if !api_key.is_empty() {
-                    emb_headers.insert("Authorization".into(), json!(format!("Bearer {api_key}")));
+                if !embedding_api_key.is_empty() {
+                    emb_headers.insert(
+                        "Authorization".into(),
+                        json!(format!("Bearer {embedding_api_key}")),
+                    );
                 }
-                let emb_model = rag["embeddingModel"].as_str().unwrap_or("");
+                let emb_model = selected_rag["embeddingModel"].as_str().unwrap_or("");
                 let mut emb_payload = json!({"input": anchored});
                 if !emb_model.is_empty() {
                     emb_payload["model"] = json!(emb_model);
                 }
-                let emb_resp = curl_post_json(emb_endpoint, &emb_payload, &emb_headers, timeout_ms)?;
-                if let Some(v) = emb_resp["data"][0]["embedding"].as_array().or_else(|| emb_resp["embedding"].as_array()) {
+                let emb_resp =
+                    curl_post_json(emb_endpoint, &emb_payload, &emb_headers, timeout_ms)?;
+                if let Some(v) = emb_resp["data"][0]["embedding"]
+                    .as_array()
+                    .or_else(|| emb_resp["embedding"].as_array())
+                {
                     vector_val = Some(Value::Array(v.clone()));
                 }
             }
@@ -1002,17 +1173,20 @@ pub(crate) fn execute(
                 api_key,
                 vector_val.as_ref(),
                 args.get("filter"),
-                rag.get("headers"),
+                selected_rag.get("headers"),
             );
             let raw_data = curl_post_json(&req_url, &req_payload, &req_headers, timeout_ms)?;
-            let hits = crate::research::parse_rag_response(&provider, &raw_data, collection, top_k, min_score);
+            let hits = crate::research::parse_rag_response(
+                &provider, &raw_data, collection, top_k, min_score,
+            );
             let per_hit_cap = (max_chars / hits.len().max(1)).max(200);
             let mut any_truncated = false;
             let mut total_chars = 0usize;
             let mut results = vec![];
             for hit in hits {
                 let raw_content = hit["content"].as_str().unwrap_or("");
-                let (bounded, trunc) = crate::research::focus_truncate(raw_content, Some(query), per_hit_cap);
+                let (bounded, trunc) =
+                    crate::research::focus_truncate(raw_content, Some(query), per_hit_cap);
                 any_truncated |= trunc;
                 let source = hit["source"].as_str().unwrap_or("");
                 let wrapped = crate::research::wrap_untrusted_rag(&provider, source, &bounded);
@@ -1038,7 +1212,7 @@ pub(crate) fn execute(
                 "total": results.len(),
                 "trace": {
                     "trace_id": ident(),
-                    "tool_name": "rag_search",
+                    "tool_name": name,
                     "provider": provider,
                     "collection": collection,
                     "search_mode": search_mode,
@@ -1062,7 +1236,11 @@ pub(crate) fn execute(
                 "jpg" | "jpeg" => "image/jpeg",
                 "webp" => "image/webp",
                 "gif" => "image/gif",
-                _ => return Err("Unsupported image extension; use png, jpg, jpeg, webp, or gif".into()),
+                _ => {
+                    return Err(
+                        "Unsupported image extension; use png, jpg, jpeg, webp, or gif".into(),
+                    )
+                }
             };
             let meta = fs::metadata(&target)?;
             if meta.len() > 8 * 1024 * 1024 {
@@ -1172,11 +1350,17 @@ pub(crate) fn execute(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_lowercase();
-            let exact: Option<Vec<&str>> = args.get("names").and_then(Value::as_array).map(|arr| {
-                arr.iter().filter_map(Value::as_str).collect()
-            });
+            let exact: Option<Vec<&str>> = args
+                .get("names")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect());
             let mut found = vec![];
             for &tool_name in names() {
+                if let Some(provider) = rag_profile_tool_provider(tool_name) {
+                    if !runtime.research_config["rag"]["profiles"][provider].is_object() {
+                        continue;
+                    }
+                }
                 if let Some(ref list) = exact {
                     if !list.contains(&tool_name) {
                         continue;
@@ -1201,9 +1385,7 @@ pub(crate) fn execute(
             let root = private(runtime, id, "scripts")?;
             let relative = text(args, "path")?;
             let target = resolve(&root, relative)?;
-            if args.get("expectedHash").is_some() {
-                expected(&target, args)?;
-            }
+            expected(&target, args)?;
             fs::remove_file(&target)?;
             Ok(json!({"deleted": relative}))
         }
@@ -1266,16 +1448,35 @@ pub(crate) fn execute(
             rows(changes, args, "changes")
         }
         "read_project_memory" => {
-            let snapshot=&runtime.sessions[id]["projectMemorySnapshot"];
-            let notes=snapshot["notes"].as_array().ok_or("Run has no approved project-memory snapshot")?;
-            let note_id=text(args,"id")?;
-            let note=notes.iter().find(|n|n["id"].as_str()==Some(note_id)).ok_or("Note is not in this run's approved project snapshot")?;
-            let offset=args["offset"].as_u64().unwrap_or(0) as usize;
-            let limit=args["limit"].as_u64().unwrap_or(2000) as usize;
-            if limit==0||limit>8000{return Err("Memory read limit must be 1..8000".into());}
-            let chars:Vec<char>=note["text"].as_str().ok_or("Invalid note text")?.chars().collect();
-            let start=offset.min(chars.len());let end=(start+limit).min(chars.len());
-            let mut value=note.clone();value["text"]=json!(chars[start..end].iter().collect::<String>());value["offset"]=json!(start);value["nextOffset"]=json!(end);value["totalCharacters"]=json!(chars.len());value["done"]=json!(end==chars.len());value["project"]=snapshot["project"].clone();Ok(value)
+            let snapshot = &runtime.sessions[id]["projectMemorySnapshot"];
+            let notes = snapshot["notes"]
+                .as_array()
+                .ok_or("Run has no approved project-memory snapshot")?;
+            let note_id = text(args, "id")?;
+            let note = notes
+                .iter()
+                .find(|n| n["id"].as_str() == Some(note_id))
+                .ok_or("Note is not in this run's approved project snapshot")?;
+            let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+            let limit = args["limit"].as_u64().unwrap_or(2000) as usize;
+            if limit == 0 || limit > 8000 {
+                return Err("Memory read limit must be 1..8000".into());
+            }
+            let chars: Vec<char> = note["text"]
+                .as_str()
+                .ok_or("Invalid note text")?
+                .chars()
+                .collect();
+            let start = offset.min(chars.len());
+            let end = (start + limit).min(chars.len());
+            let mut value = note.clone();
+            value["text"] = json!(chars[start..end].iter().collect::<String>());
+            value["offset"] = json!(start);
+            value["nextOffset"] = json!(end);
+            value["totalCharacters"] = json!(chars.len());
+            value["done"] = json!(end == chars.len());
+            value["project"] = snapshot["project"].clone();
+            Ok(value)
         }
         "read_history" => rows(
             runtime.sessions[id]["events"].as_array().unwrap().clone(),
@@ -1331,10 +1532,7 @@ pub(crate) fn execute(
             valid_id(key)?;
             let path = runtime.state.join(kind).join(format!("{key}.json"));
             let value: Value = serde_json::from_slice(&fs::read(path)?)?;
-            let hist = value["history"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
+            let hist = value["history"].as_array().cloned().unwrap_or_default();
             rows(hist, args, "revisions")
         }
         "workflow_preflight" => {
@@ -1349,7 +1547,9 @@ pub(crate) fn execute(
             for step in steps {
                 let tool_name = text(step, "tool")?;
                 if !is_workflow_step_tool(tool_name) || !step["args"].is_object() {
-                    return Err("Unsupported workflow step; use literal file/script/program tools".into());
+                    return Err(
+                        "Unsupported workflow step; use literal file/script/program tools".into(),
+                    );
                 }
                 perms.insert(tool_permission(tool_name));
                 if tool_name == "run_command" {
@@ -1374,11 +1574,13 @@ pub(crate) fn execute(
                 let session = runtime.sessions.get(id).ok_or("Unknown session")?;
                 return session["events"]
                     .as_array()
-                    .and_then(|events| events.iter().rev().find(|event| {
-                        event["kind"] == "observation"
-                            && event["value"]["tool"] == "workflow_run"
-                            && event["value"]["result"]["runId"] == run_id
-                    }))
+                    .and_then(|events| {
+                        events.iter().rev().find(|event| {
+                            event["kind"] == "observation"
+                                && event["value"]["tool"] == "workflow_run"
+                                && event["value"]["result"]["runId"] == run_id
+                        })
+                    })
                     .map(|event| event["value"]["result"].clone())
                     .ok_or_else(|| "Unknown workflow run in this shared session".into());
             }
@@ -1403,7 +1605,9 @@ pub(crate) fn execute(
             } else {
                 json!({"revision":0,"history":[]})
             };
-            let revision = previous["revision"].as_u64().ok_or("Invalid revision record")?;
+            let revision = previous["revision"]
+                .as_u64()
+                .ok_or("Invalid revision record")?;
             if args["expectedRevision"].as_u64() != Some(revision) {
                 return Err("Stale revision; read the current tool record".into());
             }
@@ -1427,7 +1631,11 @@ pub(crate) fn execute(
             if !dir.exists() {
                 return rows(vec![], args, "tools");
             }
-            let query = args.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
+            let query = args
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase();
             let mut items = vec![];
             for entry in fs::read_dir(&dir)? {
                 let path = entry?.path();
@@ -1479,7 +1687,10 @@ pub(crate) fn execute(
             };
             let interpreter = text(&rec, "interpreter")?;
             let source = text(&rec, "source")?;
-            let script_name = format!("tool-{key}-r{}.script", rec["revision"].as_u64().unwrap_or(1));
+            let script_name = format!(
+                "tool-{key}-r{}.script",
+                rec["revision"].as_u64().unwrap_or(1)
+            );
             let script_path = resolve(&private(runtime, id, "scripts")?, &script_name)?;
             write(&script_path, source)?;
             let mut run_args = json!({
@@ -1639,14 +1850,20 @@ pub(crate) fn execute(
                 if failed {
                     let state = json!({"runId":run,"status":"failed","results":results});
                     if !runtime.volatile_session_writes {
-                        let _ = atomic(&private(runtime, id, "workflows")?.join(format!("{run}.json")), &state);
+                        let _ = atomic(
+                            &private(runtime, id, "workflows")?.join(format!("{run}.json")),
+                            &state,
+                        );
                     }
                     return Ok(state);
                 }
             }
             let state = json!({"runId":run,"status":"complete","results":results});
             if !runtime.volatile_session_writes {
-                let _ = atomic(&private(runtime, id, "workflows")?.join(format!("{run}.json")), &state);
+                let _ = atomic(
+                    &private(runtime, id, "workflows")?.join(format!("{run}.json")),
+                    &state,
+                );
             }
             Ok(state)
         }
@@ -1666,7 +1883,9 @@ pub(crate) fn execute(
                 "list" => Ok(json!({"items": pad})),
                 "get" => {
                     let key = text(args, "key")?;
-                    Ok(json!({"key": key, "value": pad.get(key).cloned().unwrap_or(Value::Null), "exists": pad.contains_key(key)}))
+                    Ok(
+                        json!({"key": key, "value": pad.get(key).cloned().unwrap_or(Value::Null), "exists": pad.contains_key(key)}),
+                    )
                 }
                 "set" => {
                     let key = text(args, "key")?;
@@ -1826,7 +2045,11 @@ fn run_interpreter_tool(
     if let Some(extra) = args.get("args") {
         let arr = extra.as_array().ok_or("args must be an array of strings")?;
         for item in arr {
-            argv.push(item.as_str().ok_or("args must be an array of strings")?.to_owned());
+            argv.push(
+                item.as_str()
+                    .ok_or("args must be an array of strings")?
+                    .to_owned(),
+            );
         }
     }
     let candidates: &[&str] = if name == "nodejs" {
@@ -2022,77 +2245,179 @@ pub const SCRIPT_TOOL_NAMES: &[&str] = &[
     "run_script",
 ];
 
-pub const PROGRAM_TOOL_NAMES: &[&str] = &[
-    "run_command",
-    "read_command_output",
-    "run_script",
-];
+pub const PROGRAM_TOOL_NAMES: &[&str] = &["run_command", "read_command_output", "run_script"];
 
 pub fn schema(name: &str) -> Value {
     match name {
-        "database_query" | "database_write" => json!({"type":"object","required":["op"],"additionalProperties":false,"properties":{
+        "database_query" | "database_write" => {
+            json!({"type":"object","required":["op"],"additionalProperties":false,"properties":{
             "op":{"enum":if name=="database_query" {vec!["get","search","traverse","edges","health"]}else{vec!["put","delete","link","unlink"]}},
             "id":{"type":"string","minLength":1,"maxLength":256},
             "vector":{"type":"array","items":{"type":"number"},"minItems":1,"maxItems":4096},
             "properties":{"type":"object"},"expectedRevision":{"type":"integer","minimum":0},
             "source":{"type":"string"},"target":{"type":"string"},"label":{"type":"string"},
             "after":{"type":"array","items":{"type":"string"},"minItems":3,"maxItems":3},
-            "depth":{"type":"integer","minimum":0,"maximum":8},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "write_script" => json!({"type":"object","required":["path","content","expectedHash"],"properties":{"path":{"type":"string"},"content":{"type":"string"},"expectedHash":{"type":"string"}}}),
-        "read_script" => json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}}),
-        "list_scripts" | "list_files" => json!({"type":"object","properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "delete_script" => json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"}}}),
-        "run_script" => json!({"type":"object","required":["path","command"],"properties":{"path":{"type":"string"},"command":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"timeout":{"type":"integer","minimum":100,"maximum":120000}}}),
-        "run_command" => json!({"type":"object","required":["command"],"properties":{"command":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":100,"maximum":120000}}}),
-        "nodejs" => json!({"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":100,"maximum":120000}}}),
-        "python3" => json!({"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":100,"maximum":120000}}}),
-        "read_command_output" => json!({"type":"object","required":["jobId"],"properties":{"jobId":{"type":"string"},"stream":{"type":"string","enum":["stdout","stderr"]},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}}),
-        "read_file" => json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}}),
-        "read_files" => json!({"type":"object","properties":{"files":{"type":"array","items":{"type":"object"}},"paths":{"type":"array","items":{"type":"string"}},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}}),
-        "write_file" => json!({"type":"object","required":["path","content","expectedHash"],"properties":{"path":{"type":"string"},"content":{"type":"string"},"expectedHash":{"type":"string"}}}),
-        "replace_text" => json!({"type":"object","required":["path","find","replacement","expectedHash"],"properties":{"path":{"type":"string"},"find":{"type":"string"},"replacement":{"type":"string"},"expectedHash":{"type":"string"}}}),
-        "apply_edits" => json!({"type":"object","required":["path","expectedHash","edits"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"},"edits":{"type":"array","items":{"type":"object"}}}}),
-        "delete_file" => json!({"type":"object","required":["path","expectedHash"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"}}}),
-        "restore_file" => json!({"type":"object","required":["path","expectedHash"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"}}}),
-        "apply_patch" => json!({"type":"object","required":["patch"],"properties":{"patch":{"type":"string"}}}),
-        "start_process" => json!({"type":"object","required":["command"],"properties":{"command":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"}}}),
-        "write_stdin" => json!({"type":"object","required":["processId"],"properties":{"processId":{"type":"string"},"input":{"type":"string"},"eof":{"type":"boolean"},"waitMs":{"type":"integer","minimum":0,"maximum":5000}}}),
-        "stop_process" => json!({"type":"object","required":["processId"],"properties":{"processId":{"type":"string"}}}),
-        "discover_tools" => json!({"type":"object","properties":{"query":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}}}),
-        "scratchpad" => json!({"type":"object","properties":{"action":{"type":"string","enum":["set","get","delete","list"]},"key":{"type":"string"},"value":{},"append":{"type":"boolean"}}}),
-        "memory_delete" => json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}),
-        "skill_history" => json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "workflow_history" => json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "workflow_preflight" => json!({"type":"object","required":["definition"],"properties":{"definition":{"type":"object"}}}),
-        "workflow_status" => json!({"type":"object","required":["runId"],"properties":{"runId":{"type":"string"}}}),
-        "tool_save" => json!({"type":"object","required":["id","interpreter","source","expectedRevision"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"interpreter":{"type":"string"},"source":{"type":"string"},"parameters":{"type":"object"},"expectedRevision":{"type":"integer","minimum":0}}}),
-        "tool_list" => json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "tool_read" => json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1}}}),
-        "tool_run" => json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1},"input":{"type":"object"},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":1,"maximum":120000}}}),
-        "search_text" => json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "find_files" => json!({"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "grep_search" => json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"},"include":{"type":"string"},"caseSensitive":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "parallel_read" => json!({"type":"object","required":["requests"],"properties":{"requests":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["tool"],"properties":{"tool":{"type":"string","enum":["read_file","list_files","find_files","search_text","grep_search"]},"args":{"type":"object"}}}}}}),
+            "depth":{"type":"integer","minimum":0,"maximum":8},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "write_script" => {
+            json!({"type":"object","required":["path","content","expectedHash"],"properties":{"path":{"type":"string"},"content":{"type":"string"},"expectedHash":{"type":"string"}}})
+        }
+        "read_script" => {
+            json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}})
+        }
+        "list_scripts" | "list_files" => {
+            json!({"type":"object","properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "delete_script" => {
+            json!({"type":"object","required":["path","expectedHash"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"}}})
+        }
+        "run_script" => {
+            json!({"type":"object","required":["path","command"],"properties":{"path":{"type":"string"},"command":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"timeout":{"type":"integer","minimum":100,"maximum":120000}}})
+        }
+        "run_command" => {
+            json!({"type":"object","required":["command"],"properties":{"command":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":100,"maximum":120000}}})
+        }
+        "nodejs" => {
+            json!({"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":100,"maximum":120000}}})
+        }
+        "python3" => {
+            json!({"type":"object","properties":{"code":{"type":"string"},"path":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":100,"maximum":120000}}})
+        }
+        "read_command_output" => {
+            json!({"type":"object","required":["jobId"],"properties":{"jobId":{"type":"string"},"stream":{"type":"string","enum":["stdout","stderr"]},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}})
+        }
+        "read_file" => {
+            json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}})
+        }
+        "read_files" => {
+            json!({"type":"object","properties":{"files":{"type":"array","items":{"type":"object"}},"paths":{"type":"array","items":{"type":"string"}},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":32000}}})
+        }
+        "write_file" => {
+            json!({"type":"object","required":["path","content","expectedHash"],"properties":{"path":{"type":"string"},"content":{"type":"string"},"expectedHash":{"type":"string"}}})
+        }
+        "replace_text" => {
+            json!({"type":"object","required":["path","find","replacement","expectedHash"],"properties":{"path":{"type":"string"},"find":{"type":"string"},"replacement":{"type":"string"},"expectedHash":{"type":"string"}}})
+        }
+        "apply_edits" => {
+            json!({"type":"object","required":["path","expectedHash","edits"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"},"edits":{"type":"array","items":{"type":"object"}}}})
+        }
+        "delete_file" => {
+            json!({"type":"object","required":["path","expectedHash"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"}}})
+        }
+        "restore_file" => {
+            json!({"type":"object","required":["path","expectedHash"],"properties":{"path":{"type":"string"},"expectedHash":{"type":"string"}}})
+        }
+        "apply_patch" => {
+            json!({"type":"object","required":["patch"],"properties":{"patch":{"type":"string"}}})
+        }
+        "start_process" => {
+            json!({"type":"object","required":["command"],"properties":{"command":{"type":"string"},"args":{"type":"array","items":{"type":"string"}},"cwd":{"type":"string"}}})
+        }
+        "write_stdin" => {
+            json!({"type":"object","required":["processId"],"properties":{"processId":{"type":"string"},"input":{"type":"string"},"eof":{"type":"boolean"},"waitMs":{"type":"integer","minimum":0,"maximum":5000}}})
+        }
+        "stop_process" => {
+            json!({"type":"object","required":["processId"],"properties":{"processId":{"type":"string"}}})
+        }
+        "discover_tools" => {
+            json!({"type":"object","properties":{"query":{"type":"string"},"names":{"type":"array","items":{"type":"string"}},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}}})
+        }
+        "scratchpad" => {
+            json!({"type":"object","properties":{"action":{"type":"string","enum":["set","get","delete","list"]},"key":{"type":"string"},"value":{},"append":{"type":"boolean"}}})
+        }
+        "memory_delete" => {
+            json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"}}})
+        }
+        "skill_history" => {
+            json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "workflow_history" => {
+            json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "workflow_preflight" => {
+            json!({"type":"object","required":["definition"],"properties":{"definition":{"type":"object"}}})
+        }
+        "workflow_status" => {
+            json!({"type":"object","required":["runId"],"properties":{"runId":{"type":"string"}}})
+        }
+        "tool_save" => {
+            json!({"type":"object","required":["id","interpreter","source","expectedRevision"],"properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"interpreter":{"type":"string"},"source":{"type":"string"},"parameters":{"type":"object"},"expectedRevision":{"type":"integer","minimum":0}}})
+        }
+        "tool_list" => {
+            json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "tool_read" => {
+            json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1}}})
+        }
+        "tool_run" => {
+            json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1},"input":{"type":"object"},"cwd":{"type":"string"},"timeout":{"type":"integer","minimum":1,"maximum":120000}}})
+        }
+        "search_text" => {
+            json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "find_files" => {
+            json!({"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "grep_search" => {
+            json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"},"include":{"type":"string"},"caseSensitive":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "parallel_read" => {
+            json!({"type":"object","required":["requests"],"properties":{"requests":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","required":["tool"],"properties":{"tool":{"type":"string","enum":["read_file","list_files","find_files","search_text","grep_search"]},"args":{"type":"object"}}}}}})
+        }
         "git_status" => json!({"type":"object","properties":{}}),
-        "git_diff" => json!({"type":"object","properties":{"staged":{"type":"boolean"},"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200000}}}),
-        "git_log" => json!({"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":200},"path":{"type":"string"},"offset":{"type":"integer","minimum":0}}}),
-        "code_symbols" => json!({"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "code_definition" => json!({"type":"object","required":["path","line","column"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"column":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "code_references" => json!({"type":"object","required":["path","line","column"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"column":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "code_diagnostics" => json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}}),
-        "read_image" => json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}),
-        "web_fetch" => json!({"type":"object","required":["url"],"properties":{"url":{"type":"string"},"focus_query":{"type":"string"},"format":{"type":"string","enum":["markdown","code_only","text"]},"max_chars":{"type":"integer","minimum":100,"maximum":25000}}}),
-        "web_search" => json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"target_stack":{"type":"string"},"max_results":{"type":"integer","minimum":1,"maximum":10}}}),
-        "rag_search" => json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"provider":{"type":"string","enum":["qdrant","pinecone","weaviate","chroma","milvus","pgvector","elasticsearch","opensearch","lancedb","faiss","custom"]},"collection":{"type":"string"},"namespace":{"type":"string"},"search_mode":{"type":"string","enum":["hybrid","dense","sparse","rerank"]},"top_k":{"type":"integer","minimum":1,"maximum":50},"min_score":{"type":"number","minimum":0,"maximum":1},"filter":{"type":"object"},"target_stack":{"type":"string"},"max_chars":{"type":"integer","minimum":100,"maximum":25000}}}),
-        "summarize_research" => json!({"type":"object","required":["sources"],"properties":{"sources":{"type":"array","minItems":1,"maxItems":5},"objective":{"type":"string"},"target_stack":{"type":"string"},"output_format":{"type":"string","enum":["api_reference","bug_workaround","migration_guide","comparison"]},"budget_exhausted":{"type":"boolean"}}}),
+        "git_diff" => {
+            json!({"type":"object","properties":{"staged":{"type":"boolean"},"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200000}}})
+        }
+        "git_log" => {
+            json!({"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":200},"path":{"type":"string"},"offset":{"type":"integer","minimum":0}}})
+        }
+        "code_symbols" => {
+            json!({"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "code_definition" => {
+            json!({"type":"object","required":["path","line","column"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"column":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "code_references" => {
+            json!({"type":"object","required":["path","line","column"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"column":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "code_diagnostics" => {
+            json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":1000}}})
+        }
+        "read_image" => {
+            json!({"type":"object","required":["path"],"properties":{"path":{"type":"string"}}})
+        }
+        "web_fetch" => {
+            json!({"type":"object","required":["url"],"properties":{"url":{"type":"string"},"focus_query":{"type":"string"},"format":{"type":"string","enum":["markdown","code_only","text"]},"max_chars":{"type":"integer","minimum":100,"maximum":25000}}})
+        }
+        "web_search" => {
+            json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"target_stack":{"type":"string"},"max_results":{"type":"integer","minimum":1,"maximum":10}}})
+        }
+        "rag_search" => {
+            json!({"type":"object","required":["query"],"properties":{"query":{"type":"string"},"provider":{"type":"string","enum":["qdrant","pinecone","weaviate","chroma","milvus","pgvector","elasticsearch","opensearch","lancedb","faiss","custom"]},"collection":{"type":"string"},"namespace":{"type":"string"},"search_mode":{"type":"string","enum":["hybrid","dense","sparse","rerank"]},"top_k":{"type":"integer","minimum":1,"maximum":50},"min_score":{"type":"number","minimum":0,"maximum":1},"filter":{"type":"object"},"target_stack":{"type":"string"},"max_chars":{"type":"integer","minimum":100,"maximum":25000}}})
+        }
+        "rag_search_qdrant"
+        | "rag_search_pinecone"
+        | "rag_search_weaviate"
+        | "rag_search_chroma"
+        | "rag_search_milvus"
+        | "rag_search_pgvector"
+        | "rag_search_elasticsearch"
+        | "rag_search_opensearch"
+        | "rag_search_lancedb"
+        | "rag_search_faiss" => {
+            json!({"type":"object","required":["query"],"additionalProperties":false,"properties":{"query":{"type":"string"},"filter":{"type":"object"},"target_stack":{"type":"string"},"max_chars":{"type":"integer","minimum":100,"maximum":25000}}})
+        }
+        "summarize_research" => {
+            json!({"type":"object","required":["sources"],"properties":{"sources":{"type":"array","minItems":1,"maxItems":5},"objective":{"type":"string"},"target_stack":{"type":"string"},"output_format":{"type":"string","enum":["api_reference","bug_workaround","migration_guide","comparison"]},"budget_exhausted":{"type":"boolean"}}})
+        }
         _ => json!({"type": "object", "properties": {}}),
     }
 }
 
 fn tool_permission(name: &str) -> &'static str {
     match name {
-        "run_command" | "run_script" | "nodejs" | "python3" | "workflow_run" | "tool_run" | "start_process"
-        | "write_stdin" | "stop_process" => "commands",
+        "run_command" | "run_script" | "nodejs" | "python3" | "workflow_run" | "tool_run"
+        | "start_process" | "write_stdin" | "stop_process" => "commands",
         "write_file" | "apply_edits" | "apply_patch" | "replace_text" | "delete_file"
         | "restore_file" | "write_script" | "delete_script" | "memory_store" | "skill_save"
         | "workflow_save" | "tool_save" | "database_write" => "edits",
@@ -2243,7 +2568,9 @@ fn curl_post_json(
         }
     }
     cmd.arg("-d").arg(&body).arg(url);
-    let out = cmd.output().map_err(|e| format!("Failed to invoke curl: {e}"))?;
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to invoke curl: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if err.is_empty() {
@@ -2253,7 +2580,8 @@ fn curl_post_json(
         }
         .into());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("Invalid RAG JSON response: {e}").into())
+    serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("Invalid RAG JSON response: {e}").into())
 }
 
 fn extract_symbols(ext: &str, body: &str) -> Vec<(&'static str, String, usize)> {
@@ -2273,15 +2601,8 @@ fn extract_symbols(ext: &str, body: &str) -> Vec<(&'static str, String, usize)> 
             ("pub mod ", "mod"),
             ("mod ", "mod"),
         ],
-        "py" => &[
-            ("async def ", "fn"),
-            ("def ", "fn"),
-            ("class ", "class"),
-        ],
-        "go" => &[
-            ("func ", "fn"),
-            ("type ", "type"),
-        ],
+        "py" => &[("async def ", "fn"), ("def ", "fn"), ("class ", "class")],
+        "go" => &[("func ", "fn"), ("type ", "type")],
         "java" => &[
             ("public class ", "class"),
             ("class ", "class"),
@@ -2408,7 +2729,10 @@ fn start_process(runtime: &mut Runtime, id: &str, args: &Value) -> Result<Value>
         program.arg(item.as_str().unwrap());
     }
     #[cfg(unix)]
-    {use std::os::unix::process::CommandExt;program.process_group(0);}
+    {
+        use std::os::unix::process::CommandExt;
+        program.process_group(0);
+    }
     let mut child = program.spawn()?;
     let stdin = child.stdin.take();
     let stdout = spawn_pipe_reader(child.stdout.take().ok_or("Missing stdout pipe")?);
@@ -2449,7 +2773,9 @@ fn write_stdin(
         .processes
         .get_mut(pid)
         .ok_or_else(|| format!("Unknown interactive process: {pid}"))?;
-    if proc.owner!=id{return Err("Interactive process belongs to another session".into());}
+    if proc.owner != id {
+        return Err("Interactive process belongs to another session".into());
+    }
     if let Some(input) = args.get("input").and_then(Value::as_str) {
         if let Some(ref mut stdin) = proc.stdin {
             stdin.write_all(input.as_bytes())?;
@@ -2509,7 +2835,13 @@ fn write_stdin(
 fn stop_process(runtime: &mut Runtime, id: &str, args: &Value) -> Result<Value> {
     permission(runtime, id, "allowCommands")?;
     let pid = text(args, "processId")?;
-    if runtime.processes.get(pid).is_some_and(|process|process.owner!=id){return Err("Interactive process belongs to another session".into());}
+    if runtime
+        .processes
+        .get(pid)
+        .is_some_and(|process| process.owner != id)
+    {
+        return Err("Interactive process belongs to another session".into());
+    }
     let mut proc = runtime
         .processes
         .remove(pid)
@@ -2590,10 +2922,7 @@ fn whole_word_columns(line: &str, sym: &str) -> Vec<usize> {
 }
 
 fn run_diagnostics(target: &Path, relative: &str, body: &str) -> (&'static str, Vec<Value>) {
-    let ext = target
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let ext = target.extension().and_then(|e| e.to_str()).unwrap_or("");
     if matches!(ext, "js" | "cjs" | "mjs") {
         if let Ok(out) = Command::new("node").arg("--check").arg(target).output() {
             if !out.status.success() {

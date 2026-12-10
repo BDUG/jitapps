@@ -42,7 +42,11 @@ impl StateGraph {
         self
     }
 
-    pub fn add_conditional_edges(&mut self, src: &str, router: impl FnMut(&Value) -> String + 'static) -> &mut Self {
+    pub fn add_conditional_edges(
+        &mut self,
+        src: &str,
+        router: impl FnMut(&Value) -> String + 'static,
+    ) -> &mut Self {
         self.conditional.insert(src.to_string(), Box::new(router));
         self
     }
@@ -53,9 +57,14 @@ impl StateGraph {
         let mut trace = Vec::new();
         for step in 1..=self.max_transitions {
             if current == END {
-                return Ok(json!({ "status": "complete", "steps": step - 1, "state": state, "trace": trace }));
+                return Ok(
+                    json!({ "status": "complete", "steps": step - 1, "state": state, "trace": trace }),
+                );
             }
-            let node = self.nodes.get_mut(&current).ok_or_else(|| format!("Unknown node: {current}"))?;
+            let node = self
+                .nodes
+                .get_mut(&current)
+                .ok_or_else(|| format!("Unknown node: {current}"))?;
             let patch = node(&state);
             if let (Some(dst), Some(src)) = (state.as_object_mut(), patch.as_object()) {
                 for (k, v) in src {
@@ -65,12 +74,17 @@ impl StateGraph {
             let next = if let Some(router) = self.conditional.get_mut(&current) {
                 router(&state)
             } else {
-                self.edges.get(&current).cloned().unwrap_or_else(|| END.to_string())
+                self.edges
+                    .get(&current)
+                    .cloned()
+                    .unwrap_or_else(|| END.to_string())
             };
             trace.push(json!({ "step": step, "node": current, "next": next }));
             current = next;
         }
-        Ok(json!({ "status": "paused", "reason": "max_transitions", "steps": self.max_transitions, "state": state, "trace": trace }))
+        Ok(
+            json!({ "status": "paused", "reason": "max_transitions", "steps": self.max_transitions, "state": state, "trace": trace }),
+        )
     }
 }
 
@@ -93,7 +107,8 @@ fn ucb1<S>(n: &TsNode<S>, parent_visits: usize, c: f64) -> f64 {
     if n.visits == 0 {
         f64::INFINITY
     } else {
-        (n.value_sum / n.visits as f64) + c * (((parent_visits.max(1) as f64).ln()) / n.visits as f64).sqrt()
+        (n.value_sum / n.visits as f64)
+            + c * (((parent_visits.max(1) as f64).ln()) / n.visits as f64).sqrt()
     }
 }
 
@@ -134,7 +149,11 @@ pub fn tree_search<S: Clone>(
                 .iter()
                 .copied()
                 .filter(|&i| !nodes[i].pruned)
-                .max_by(|&a, &b| ucb1(&nodes[a], p_visits, 1.414).partial_cmp(&ucb1(&nodes[b], p_visits, 1.414)).unwrap_or(std::cmp::Ordering::Equal));
+                .max_by(|&a, &b| {
+                    ucb1(&nodes[a], p_visits, 1.414)
+                        .partial_cmp(&ucb1(&nodes[b], p_visits, 1.414))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
             match next {
                 Some(i) => cur = i,
                 None => break,
@@ -248,8 +267,12 @@ pub fn reflexion_run(
         if let Some(ref fail) = pending_failure {
             if reply["status"] == "act" {
                 let refl = &reply["reflection"];
-                if refl["observation"].as_str().unwrap_or("").is_empty() || refl["adjustment"].as_str().unwrap_or("").is_empty() {
-                    return Err("Reflexion requires observation and adjustment after a failure".into());
+                if refl["observation"].as_str().unwrap_or("").is_empty()
+                    || refl["adjustment"].as_str().unwrap_or("").is_empty()
+                {
+                    return Err(
+                        "Reflexion requires observation and adjustment after a failure".into(),
+                    );
                 }
                 let lesson = json!({ "failure": fail, "reflection": refl });
                 on_lesson(&lesson);
@@ -257,7 +280,9 @@ pub fn reflexion_run(
             }
         }
         if reply["status"] == "done" {
-            return Ok(json!({ "status": "complete", "steps": step, "summary": reply["summary"], "reflections": reflections }));
+            return Ok(
+                json!({ "status": "complete", "steps": step, "summary": reply["summary"], "reflections": reflections }),
+            );
         }
         pending_failure = if reply["ok"].as_bool() == Some(false) {
             Some(json!({ "step": step, "error": reply["error"] }))
@@ -265,7 +290,9 @@ pub fn reflexion_run(
             None
         };
     }
-    Ok(json!({ "status": "paused", "reason": "step_budget", "steps": max_steps, "reflections": reflections }))
+    Ok(
+        json!({ "status": "paused", "reason": "step_budget", "steps": max_steps, "reflections": reflections }),
+    )
 }
 
 pub fn multi_agent_orchestrate(

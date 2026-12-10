@@ -1,4 +1,6 @@
-use codingagentlib::beyond_react::{agentless_pipeline, multi_agent_orchestrate, reflexion_run, tree_search, StateGraph, END};
+use codingagentlib::beyond_react::{
+    agentless_pipeline, multi_agent_orchestrate, reflexion_run, tree_search, StateGraph, END,
+};
 use serde_json::json;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,7 +15,13 @@ fn state_graph_and_tree_search_and_agentless_work() {
     g.add_node("test", |_| json!({ "tested": true }));
     g.set_entry("code")
         .add_edge("code", "test")
-        .add_conditional_edges("test", |st| if st["passed"].as_bool() == Some(true) { END.into() } else { "code".into() });
+        .add_conditional_edges("test", |st| {
+            if st["passed"].as_bool() == Some(true) {
+                END.into()
+            } else {
+                "code".into()
+            }
+        });
     let res = g.run(json!({ "attempt": 0, "passed": false })).unwrap();
     assert_eq!(res["status"], "complete");
     assert_eq!(res["state"]["attempt"], 2);
@@ -27,7 +35,13 @@ fn state_graph_and_tree_search_and_agentless_work() {
         3,
         move || c1.borrow().clone(),
         move |s| *c2.borrow_mut() = s.clone(),
-        |_, d| if d == 0 { Some(vec![json!("bad"), json!("good")]) } else { None },
+        |_, d| {
+            if d == 0 {
+                Some(vec![json!("bad"), json!("good")])
+            } else {
+                None
+            }
+        },
         move |cand| {
             *c3.borrow_mut() = cand.as_str().unwrap().to_string();
             json!({ "val": c3.borrow().clone() })

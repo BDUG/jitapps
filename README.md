@@ -4,13 +4,23 @@
 
 # Coding Agent Platform · RabbitHole, Agent Multiplexer, SDKs & Apps
 
-A local-first coding-agent platform centered on the **RabbitHole Coding Agent** and its **Agent Multiplexer**, alongside multi-language SDKs and 20 exemplary apps.
+TLAL OS is a local-first coding-agent platform built around **RabbitHole**, the
+**Agent Multiplexer**, multi-language SDKs, and 20 example apps.
 
-## Featured: Coding Agent & Agent Multiplexer
+## Start here
 
-Start with the native [RabbitHole VS Code Coding Agent](codingagentlib/vscode/README.md), or use the browser-based [codeiX Coding Agent](webapps/codeiX/README.md). For task planning and durable queues, open the [Agent Multiplexer in muxiX](webapps/muxiX/README.md) or the separate VS Code Agent Multiplexer bundled with RabbitHole.
+| To... | Start with... |
+| --- | --- |
+| Use the coding agent in VS Code | [Setup guide](docs/VSCODEGETSTARTED.md) · [extension guide](codingagentlib/vscode/README.md) |
+| Run the headless coding-agent CLI | [CLI quick start](#headless-cli) |
+| Try the browser coding agent | [codeiX guide](webapps/codeiX/README.md) |
+| Plan and track agent tasks | [muxiX guide](webapps/muxiX/README.md) or the VS Code Agent Multiplexer |
+| Build an agent with an SDK | [SDK overview](#coding-agent-sdks--python-javascripttypescript-rust) |
+| Launch the 20 browser apps | [Suite quick start](#get-started-with-the-exemplary-suite) |
 
-**RabbitHole for VS Code** runs on a bundled native Rust worker with no Python runtime required. Model requests default to the local suite relay; a direct OpenAI-compatible provider is also available. Start in plan mode, review approvals before edits or commands, inspect the live trace, and resume saved sessions. The bundled Agent Multiplexer provides a task Board, cross-project Fleet, and Attention needed inbox. The screenshots in this section are captured from the VS Code extension and its webviews; browser app screenshots are shown separately in the app catalog below.
+## RabbitHole & Agent Multiplexer
+
+RabbitHole for VS Code uses a bundled native Rust worker and does not require Python. It connects to the local suite relay by default, with direct OpenAI-compatible providers also supported. Review run approvals, inspect the trace, and resume saved sessions in VS Code. The bundled Agent Multiplexer provides a project Board, a cross-project Fleet, and an Attention needed inbox.
 
 RabbitHole also has an opt-in shared database mode for session storage and
 collaboration across VS Code installs. It supports **Qdrant, Weaviate,
@@ -35,21 +45,11 @@ This local demonstration session shows the RabbitHole extension reviewing a sour
 
 ### Agent Multiplexer views and concept diagram
 
-Fleet is a dedicated cross-project view. **Attention needed** is an unfiltered inbox of tasks awaiting your answer, review, or decision. The project **Board** is separate and uses Kanban, Queue, or Flow to show the same project's tasks. Kanban lanes now expand with the page, so tasks are not hidden in nested lane scroll areas; active filters show their result count and can be cleared. Run approval can be set at global, workspace, and task scope: workspace and task controls show inherited values and let you clear an override to resume inheriting from the next scope. The Multiplexer and RabbitHole webviews also support keyboard navigation across their tabs, menus, dialogs, and drawers.
+**Fleet** shows tasks across projects. **Attention needed** collects tasks waiting for an answer, review, or decision. A project's **Board** shows its tasks in Kanban, Queue, or Flow views. See [Agent Multiplexer concepts](docs/MULTIPLEXER.md) for details.
 
 The diagram is an SVG conceptual model that can be opened in diagrams.net:
 
 ![Agent Multiplexer conceptual draw.io diagram](assets/MULTIPLEXER.drawio.svg)
-
-Read the detailed [Agent Multiplexer concepts](docs/MULTIPLEXER.md).
-
-**Get started:** [RabbitHole quick start](docs/VSCODEGETSTARTED.md) · [Coding Agent extension guide](codingagentlib/vscode/README.md) · [muxiX task multiplexer](webapps/muxiX/README.md) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [20 apps](#exemplary-implementations--the-20-local-first-apps)
-
-This repository brings together:
-
-1. **[RabbitHole VS Code Extension (`codingagentlib/vscode/`)](#vscode-extension--rabbithole)** — A standalone native coding agent for VS Code powered by a bundled Rust worker (`codingagent-worker`), requiring neither Python nor an external server.
-2. **[Multi-Language Coding Agent SDKs (`codingagentlib/`)](#coding-agent-sdks--python-javascripttypescript-rust)** — Related **Python**, **JavaScript/TypeScript**, and **Native Rust** SDKs for building ReAct, beyond-ReAct, and embedded coding agents. Capabilities and host integrations differ by language and runtime.
-3. **[20 Exemplary Single-Page Apps (`TLAL OS`)](#exemplary-implementations--the-20-local-first-apps)** — Twenty local-first browser/Tauri applications demonstrating the coding agent, shared AI chat, virtual disk, and reviewed native editing across code, diagrams, documents, media, workflows, and research.
 
 [Coding Agent](#vscode-extension--rabbithole) · [Agent Multiplexer](webapps/muxiX/README.md) · [SDKs](#coding-agent-sdks--python-javascripttypescript-rust) · [Research & RAG](#internet-research--rag-module) · [Apps](#exemplary-implementations--the-20-local-first-apps) · [Build & Verify](#build-and-verification) · [Documentation book](docs/BOOK.md) · [Specs](specs/README.md)
 
@@ -92,6 +92,51 @@ for installation and provider setup. Use the graphical configuration wizard
 for relay files, model profiles, connection checks, optional local inference,
 and configuration backup/restore. The wizard can also be launched without a
 graphical session with `./configrabbithole.sh --cli`.
+
+### Headless CLI
+
+Build the native worker once, then start a run from the project directory:
+
+```sh
+cd codingagentlib/vscode
+npm run build:native
+node src/cli.cjs --workspace /path/to/project run --goal "Explain the current test failures"
+```
+
+The CLI uses the local suite relay by default. Runs start with edits and
+commands disabled; use `--allow-edits` to permit edits, and add
+`--allow-commands --allow-command git` to allow a specific command. For a
+read-only plan, use `--mode plan` or start the goal with `/plan`. List saved
+runs with `sessions` and continue one with `resume SESSION_ID --follow-up TEXT`.
+Run `npm run cli -- --help` for all commands and options. See the [headless CLI
+guide](codingagentlib/vscode/README.md#headless-cli) for provider setup and
+details.
+
+#### Example: Caribbean pirate game
+
+This example asks the agent to create a playable Node.js browser game with
+sailing and ship-to-ship combat. It allows workspace edits and the `node`
+executable for syntax checks; review the run and command permissions when
+prompted. After building the worker, run this from `codingagentlib/vscode`:
+
+```sh
+node src/cli.cjs \
+  --workspace /path/to/project \
+  --allow-edits \
+  --allow-commands --allow-command node \
+  run --goal "Build a playable Node.js web game about Caribbean pirates.
+Use Node.js built-in http, Canvas, and plain HTML, CSS, and JavaScript. Add no
+external dependencies or remote assets. Create package.json with a start
+script, server.js, and public/index.html, public/style.css, and public/game.js.
+Make a polished, responsive, top-down sailing game across a Caribbean map with
+islands, waves, and wind that affects sailing speed. Let the player steer with
+WASD or arrow keys; Q fires the port cannons and E fires the starboard cannons.
+Battle enemy ships that maneuver and shoot back. Add health, cannon cooldown,
+collision and damage, treasure pickups, repair points, win and loss states, a
+restart button, and an on-screen controls guide. Draw the ships and world in
+Canvas or CSS. Check JavaScript syntax with node --check and explain how to
+launch the game."
+```
 
 ### Highlights
 

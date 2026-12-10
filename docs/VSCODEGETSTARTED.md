@@ -91,9 +91,9 @@ Start with **Plan** to inspect and propose work, or **Build** to implement it. D
 | Setting | What to choose |
 | --- | --- |
 | `codingagent.executionMode` | `plan` for inspection; `build` for implementation. Default: `build`. |
-| `codingagent.allowEdits` | Enable if the agent may change project files. Default: `false`. |
-| `codingagent.allowCommands` | Enable if it may execute approved programs. Default: `false`. |
-| `codingagent.allowedCommands` | Trusted executable names or absolute paths. Default: `npm`, `bash`, `sh`, `python`, `python3`. Add other tools such as `git` or `cargo` only as needed. |
+| `codingagent.allowEdits` | Allow file edits in new Build runs. Default: `true`; the run still requires confirmation. |
+| `codingagent.allowCommands` | Allow command execution in new Build runs. Default: `true`; the run still requires confirmation and an executable allowlist match. |
+| `codingagent.allowedCommands` | Trusted executable names or absolute paths. Default: `node`, `npm`, `bash`, `sh`, `python`, `python3`. Add other tools such as `git` or `cargo` only as needed. |
 | `codingagent.commandReview` | `run` for run-level approval; `per-action` for additional command/script review. |
 | `codingagent.verificationCommands` | Optional exact project checks required before successful completion. Configure these for your project; they still need command permission. |
 

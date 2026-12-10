@@ -26,7 +26,7 @@ export function shellMcp(options: {
 
 export function httpMcpTransport(options: {
   endpoint: string;
-  headers?: Record<string, string>;
+  headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
   protocolVersion?: string;
   fetch?: typeof globalThis.fetch;
 }): McpTransport & {

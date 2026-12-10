@@ -55,12 +55,7 @@ class MultiplexerMcpBridge {
   }
 
   async activate() {
-    await fs.mkdir(this.clientsDirectory, { recursive: true, mode: 0o700 });
-    if (process.platform !== 'win32') {
-      const directoryStat = await fs.lstat(this.directory), clientsStat = await fs.lstat(this.clientsDirectory);
-      if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory() || clientsStat.isSymbolicLink() || !clientsStat.isDirectory()) throw Error('RabbitHole MCP credentials must be stored in real directories.');
-      await fs.chmod(this.directory, 0o700); await fs.chmod(this.clientsDirectory, 0o700);
-    }
+    await this.ensurePrivateStorage();
     const entries = await fs.readdir(this.clientsDirectory, { withFileTypes: true });
     for (const entry of entries) {
       const match = /^([a-f0-9-]{36})\.audit\.json$/.exec(entry.name);
@@ -99,9 +94,72 @@ class MultiplexerMcpBridge {
     return this.clients.size;
   }
 
+  async ensurePrivateStorage() {
+    await fs.mkdir(this.clientsDirectory, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      const directoryStat = await fs.lstat(this.directory), clientsStat = await fs.lstat(this.clientsDirectory);
+      if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory() || clientsStat.isSymbolicLink() || !clientsStat.isDirectory()) throw Error('RabbitHole MCP credentials must be stored in real directories.');
+      await fs.chmod(this.directory, 0o700); await fs.chmod(this.clientsDirectory, 0o700);
+    }
+  }
+
+  async readStoredData() {
+    let directoryStat;
+    try { directoryStat = await fs.lstat(this.directory); }
+    catch (error) { if (error.code === 'ENOENT') return { clients: 0, receiptClients: 0 }; throw error; }
+    const privateDirectory = stat => process.platform === 'win32'
+      || (stat.uid === process.getuid() && (stat.mode & 0o077) === 0);
+    if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory() || !privateDirectory(directoryStat)) throw Error('RabbitHole MCP storage must be a private regular directory.');
+    let clientsStat;
+    try { clientsStat = await fs.lstat(this.clientsDirectory); }
+    catch (error) { if (error.code === 'ENOENT') return { clients: 0, receiptClients: 0 }; throw error; }
+    if (clientsStat.isSymbolicLink() || !clientsStat.isDirectory() || !privateDirectory(clientsStat)) throw Error('RabbitHole MCP client storage must be a private regular directory.');
+    const entries = await fs.readdir(this.clientsDirectory, { withFileTypes: true });
+    for (const entry of entries) {
+      const match = /^([a-f0-9-]{36})\.audit\.json$/.exec(entry.name);
+      if (!match) continue;
+      const file = path.join(this.clientsDirectory, entry.name), stat = await fs.lstat(file);
+      if (entry.isSymbolicLink() || !entry.isFile() || stat.isSymbolicLink() || !stat.isFile() || stat.size > 8192 || !privateDirectory(stat)) throw Error('RabbitHole MCP audit profile is not a private bounded regular file.');
+      const profile = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (profile.version !== 1 || profile.id !== match[1] || !/^external-mcp:[a-f0-9]{24}$/.test(profile.actorKey)
+        || typeof profile.actorName !== 'string' || !profile.actorName.trim() || profile.actorName.length > 120
+        || typeof profile.workspaceRoot !== 'string' || !path.isAbsolute(profile.workspaceRoot)) throw Error('RabbitHole MCP audit profile is invalid.');
+      this.auditProfiles.set(profile.id, profile);
+      this.clientReceipts.set(profile.id, await this.loadReceipts(profile));
+    }
+    for (const entry of entries) {
+      const match = /^([a-f0-9-]{36})\.json$/.exec(entry.name);
+      if (!match) continue;
+      const file = path.join(this.clientsDirectory, entry.name), stat = await fs.lstat(file);
+      if (entry.isSymbolicLink() || !entry.isFile() || stat.isSymbolicLink() || !stat.isFile() || stat.size > 8192 || !privateDirectory(stat)) throw Error('RabbitHole MCP client credential is not a private bounded regular file.');
+      const record = safeClientRecord(JSON.parse(await fs.readFile(file, 'utf8')), this.socketPath);
+      if (record.id !== match[1]) throw Error('RabbitHole MCP client identity does not match its filename.');
+      const profile = { version: 1, id: record.id, actorKey: record.actorKey, actorName: record.actorName, workspaceRoot: record.workspaceRoot };
+      const existing = this.auditProfiles.get(record.id);
+      if (existing && (existing.actorKey !== profile.actorKey || existing.actorName !== profile.actorName || existing.workspaceRoot !== profile.workspaceRoot)) throw Error('RabbitHole MCP audit profile does not match its active client identity.');
+      if (!existing) {
+        this.auditProfiles.set(record.id, profile);
+        this.clientReceipts.set(record.id, await this.loadReceipts(record));
+      }
+      this.clients.set(record.id, { id: record.id, actorName: record.actorName, workspaceRoot: record.workspaceRoot });
+    }
+    return { clients: this.clients.size, receiptClients: this.auditProfiles.size };
+  }
+
   clientFile(id) { return path.join(this.clientsDirectory, `${id}.json`); }
   auditProfileFile(id) { return path.join(this.clientsDirectory, `${id}.audit.json`); }
   receiptFile(id) { return path.join(this.clientsDirectory, `${id}.receipts.jsonl`); }
+
+  async readClientRecord(id) {
+    let stat;
+    try { stat = await fs.lstat(this.clientFile(id)); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 8192
+      || (process.platform !== 'win32' && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) throw Error('RabbitHole MCP client credential is not a private bounded regular file.');
+    const record = safeClientRecord(JSON.parse(await fs.readFile(this.clientFile(id), 'utf8')), this.socketPath);
+    if (record.id !== id) throw Error('RabbitHole MCP client identity does not match its filename.');
+    return record;
+  }
 
   async loadReceipts(record) {
     const file = this.receiptFile(record.id);
@@ -195,6 +253,7 @@ class MultiplexerMcpBridge {
 
   async addClient({ workspaceRoot, actorName }) {
     if (this.closed) throw Error('The RabbitHole MCP bridge is shutting down.');
+    await this.ensurePrivateStorage();
     if (typeof workspaceRoot !== 'string' || !path.isAbsolute(workspaceRoot)) throw Error('Choose an open filesystem workspace.');
     if (typeof actorName !== 'string' || !actorName.trim() || actorName.trim().length > 120) throw Error('Agent display name must contain 1–120 characters.');
     const record = safeClientRecord({
@@ -281,6 +340,12 @@ class MultiplexerMcpBridge {
       return token.length === expected.length && crypto.timingSafeEqual(token, expected);
     });
     if (!client) throw Error('Invalid bearer token.');
+    const persisted = await this.readClientRecord(client.id);
+    if (!persisted || persisted.actorKey !== client.actorKey || persisted.actorName !== client.actorName
+      || persisted.workspaceRoot !== client.workspaceRoot || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(persisted.token))) {
+      this.clients.delete(client.id);
+      throw Error('Invalid bearer token.');
+    }
     if (this.revokingClients.has(client.id)) throw Error('This RabbitHole MCP identity is being revoked.');
     if (request.method === 'tools/list') return { tools: BoardTools.TOOL_DEFINITIONS.map((tool) => {
       const inputSchema = structuredClone(tool.parameters);
@@ -377,12 +442,31 @@ async function bridgeCall(config, method, params = {}, signal) {
   });
 }
 
-async function runStdioServer(configPath) {
+async function runStdioServer(configPath, directMode = false) {
   const stat = await fs.lstat(configPath);
   if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 8192) throw Error('RabbitHole MCP client config is not a regular file.');
   if (process.platform !== 'win32' && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)) throw Error('RabbitHole MCP client config must be owned by this user with private permissions.');
   const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
   if (config?.version !== 1 || typeof config.socketPath !== 'string' || typeof config.token !== 'string' || !/^[a-f0-9]{64}$/.test(config.token)) throw Error('RabbitHole MCP client config is invalid.');
+  let directBridge = null;
+  let dispatchBridge = bridgeCall;
+  if (directMode) {
+    if (!/^[a-f0-9-]{36}$/.test(config.id || '') || path.basename(path.dirname(configPath)) !== 'clients'
+      || path.basename(path.dirname(path.dirname(configPath))) !== 'multiplexer-mcp' || path.basename(configPath) !== `${config.id}.json`) throw Error('Direct RabbitHole MCP client config path is invalid.');
+    const storageRoot = path.resolve(path.dirname(path.dirname(path.dirname(configPath))));
+    const { CliMultiplexerMcpProvider } = require('./cli-multiplexer-mcp-provider.cjs');
+    directBridge = new MultiplexerMcpBridge({ storageRoot, provider: new CliMultiplexerMcpProvider() });
+    await directBridge.readStoredData();
+    const stored = await directBridge.readClientRecord(config.id);
+    if (!stored || stored.actorKey !== config.actorKey || stored.actorName !== config.actorName
+      || stored.workspaceRoot !== config.workspaceRoot || !crypto.timingSafeEqual(Buffer.from(stored.token), Buffer.from(config.token))) throw Error('Direct RabbitHole MCP client identity is unavailable or revoked.');
+    directBridge.clients.set(config.id, stored);
+    dispatchBridge = async (_ignored, method, params, signal) => {
+      const result = await directBridge.handleBridgeRequest(JSON.stringify({ token: config.token, method, params }), signal);
+      if (result?.error) throw Error(result.error);
+      return result?.result ?? result;
+    };
+  }
   const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
   const sendModernResult = (id, result) => send({ jsonrpc: '2.0', id, result: { ...result, resultType: 'complete', _meta: { ...(result?._meta || {}), [SERVER_INFO_META_KEY]: { name: 'RabbitHole Agent Multiplexer', version: '0.2.0' } } } });
   const sendUnsupportedModernVersion = (id, requested) => send({ jsonrpc: '2.0', id, error: { code: -32022, message: 'Unsupported protocol version', data: { supported: MODERN_PROTOCOL_VERSIONS, requested } } });
@@ -460,10 +544,10 @@ async function runStdioServer(configPath) {
     const task = (async () => {
       try {
         if (message.method === 'tools/list') {
-          const result = await bridgeCall(config, 'tools/list', {}, controller.signal);
+          const result = await dispatchBridge(config, 'tools/list', {}, controller.signal);
           if (modern) sendModernResult(id, { ...result, ttlMs: 300_000, cacheScope: 'public' }); else send({ jsonrpc: '2.0', id, result });
         } else if (message.method === 'tools/call') {
-          const response = await bridgeCall(config, 'tools/call', toolParams, controller.signal);
+          const response = await dispatchBridge(config, 'tools/call', toolParams, controller.signal);
           const result = { content: [{ type: 'text', text: JSON.stringify(response) }], isError: false };
           if (modern || legacyProtocolVersion === '2025-06-18' || legacyProtocolVersion === PROTOCOL_VERSION) result.structuredContent = response;
           if (modern) sendModernResult(id, result); else send({ jsonrpc: '2.0', id, result });
@@ -508,8 +592,9 @@ async function runStdioServer(configPath) {
     else process.stdin.once('end', resolve);
   });
   await Promise.allSettled([...pending]);
+  await directBridge?.dispose();
 }
 
-if (require.main === module && process.argv[2] === '--stdio') runStdioServer(process.argv[3]).catch((error) => { process.stderr.write(String(error.message || error) + '\n'); process.exitCode = 1; });
+if (require.main === module && process.argv[2] === '--stdio') runStdioServer(process.argv[3], process.argv[4] === '--direct').catch((error) => { process.stderr.write(String(error.message || error) + '\n'); process.exitCode = 1; });
 
 module.exports = { MultiplexerMcpBridge, runStdioServer, MAX_FRAME_BYTES, PROTOCOL_VERSION, MODERN_PROTOCOL_VERSION };

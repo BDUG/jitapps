@@ -75,8 +75,13 @@ The `wisper` module validates the shared `wisper-conversation/v1` archive,
 migrates legacy `suite-conversation/v1` chat exports with `from_legacy`, and
 projects a session snapshot with `from_session`. `to_transcript` returns visible
 messages and linked reference interactions. Agent events retain their original
-kind/value payloads, call IDs, order and available timestamps. Archives never
-restore a runtime session, permissions, pending calls or executable proposals.
+kind/value payloads, call IDs, order and available timestamps. Assistant completion
+and public reflection are also projected as `agent.completion/v1` and
+`agent.reflection/v1` interactions; reported verification remains separate from
+runtime command evidence. A native `Agent::submit` completion also returns an
+additive `completion` object with the summary, outcome, reported verification and
+runtime evidence. Archives never restore a runtime session, permissions, pending
+calls or executable proposals.
 See [WISPER-SPEC.md](../../specs/WISPER-SPEC.md).
 
 Commands run with the host account's OS permissions. The allowlist and workspace file-tool checks are not an OS sandbox: an allowed interpreter can read/write outside the workspace. Use a container or OS isolation when required. On Unix, timed-out/cancelled command process groups are killed, including children that remain in that group. Windows currently terminates the direct child only; hosts requiring descendant isolation should use a Windows Job Object/container. Processes that deliberately detach require host-level isolation on every platform.
@@ -95,6 +100,38 @@ Native tests cover operation without any valid interpreter, session restart, exc
 ## Embed in a UI or another Rust program
 
 `EmbeddedAgent`, `ToolPermission` and `ToolContext` provide a small optional host-tool integration API alongside the guarded workspace `Agent`. Register callbacks, add an event sink or approval hook, pass JSON application context and supply your own model transport. See the [language-neutral integration guide](../README.md#integration) for semantics and limitations.
+
+## Interactive Ratatui workbench
+
+The optional `rabbithole-tui` binary is a terminal frontend for the six VS Code
+webview areas: RabbitHole chat, Agent Resources, Workflow Designer, Agent
+Profile, Agent Multiplexer and RAG Integrations. It uses Ratatui with the
+Crossterm backend. The menus provide common actions, and the command entry
+accepts any argument list supported by the existing RabbitHole CLI.
+
+The workbench delegates each action to `codingagentlib/vscode/src/cli.cjs`.
+That keeps provider calls, session state, confirmation prompts and workspace
+operations in their existing host. Before launching the CLI, the TUI restores
+the terminal so interactive approvals and Ctrl-C work normally. Arguments are
+passed directly to Node.js; the TUI does not invoke a shell.
+
+From a source checkout, use Rust/Cargo, Node.js 18+, and an existing workspace:
+
+```sh
+cargo run --manifest-path codingagentlib/rust/Cargo.toml \
+  --features tui --bin rabbithole-tui -- --workspace /path/to/project
+```
+
+The VS Code CLI build also compiles and packages the same executable. After
+`npm run build:native` in `codingagentlib/vscode`, run
+`node codingagentlib/vscode/src/cli.cjs --workspace /path/to/project tui`.
+
+Set `RABBITHOLE_CLI` or pass `--cli PATH` when the CLI is outside its source
+checkout location. Set `RABBITHOLE_NODE` or pass `--node EXECUTABLE` to select
+Node.js. The `tui` feature is optional and does not add Ratatui to default Rust
+SDK builds. The terminal workbench covers the CLI operations currently
+available for each view; it does not supply VS Code's unsaved editor buffers,
+live diagnostics, SecretStorage, or webview-only interactions.
 
 `cargo run --manifest-path codingagentlib/rust/Cargo.toml --example ui -- /absolute/workspace` starts a small local browser UI with real read-only workspace listing and a deterministic demonstration model. No Python or GUI toolkit is needed. Replace `demo_model` with your provider callback for real AI requests.
 

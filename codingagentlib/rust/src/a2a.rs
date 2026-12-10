@@ -10,7 +10,13 @@ fn next_seq() -> u64 {
     SEQ.fetch_add(1, Ordering::Relaxed)
 }
 
-pub fn agent_card(name: &str, description: &str, url: &str, version: &str, streaming: bool) -> Value {
+pub fn agent_card(
+    name: &str,
+    description: &str,
+    url: &str,
+    version: &str,
+    streaming: bool,
+) -> Value {
     json!({
         "name": name,
         "description": description,
@@ -116,7 +122,9 @@ impl A2AServer {
                     return json!({"jsonrpc":"2.0","id":req_id,"error":{"code":-32602,"message":"Invalid A2A message"}});
                 }
                 msg["kind"] = json!("message");
-                if msg.get("messageId").is_none() {msg["messageId"] = json!(format!("message-{}", next_seq()));}
+                if msg.get("messageId").is_none() {
+                    msg["messageId"] = json!(format!("message-{}", next_seq()));
+                }
                 let goal = extract_text(&msg);
                 if goal.is_empty() {
                     return json!({
@@ -162,20 +170,26 @@ impl A2AServer {
                 let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
                 match self.tasks.get(id) {
                     Some(task) => json!({ "jsonrpc": "2.0", "id": req_id, "result": task }),
-                    None => json!({ "jsonrpc": "2.0", "id": req_id, "error": { "code": -32001, "message": "Task not found" } }),
+                    None => {
+                        json!({ "jsonrpc": "2.0", "id": req_id, "error": { "code": -32001, "message": "Task not found" } })
+                    }
                 }
             }
             "tasks/cancel" => {
                 let id = params.get("id").and_then(|v| v.as_str()).unwrap_or("");
                 match self.tasks.get_mut(id) {
                     Some(task) => {
-                        if ["completed", "failed", "rejected", "canceled"].contains(&task["status"]["state"].as_str().unwrap_or("")) {
+                        if ["completed", "failed", "rejected", "canceled"]
+                            .contains(&task["status"]["state"].as_str().unwrap_or(""))
+                        {
                             return json!({"jsonrpc":"2.0","id":req_id,"error":{"code":-32002,"message":"Task is already terminal and cannot be canceled"}});
                         }
                         task["status"] = json!({ "state": "canceled" });
                         json!({ "jsonrpc": "2.0", "id": req_id, "result": task })
                     }
-                    None => json!({ "jsonrpc": "2.0", "id": req_id, "error": { "code": -32001, "message": "Task not found" } }),
+                    None => {
+                        json!({ "jsonrpc": "2.0", "id": req_id, "error": { "code": -32001, "message": "Task not found" } })
+                    }
                 }
             }
             "agent/authenticatedExtendedCard" => {
@@ -199,7 +213,10 @@ impl A2AServer {
         };
         match handler(goal, params) {
             Ok(res) => {
-                let status = res.get("status").and_then(|v| v.as_str()).unwrap_or("complete");
+                let status = res
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("complete");
                 let state = match status {
                     "ask" | "waiting" | "paused" => "input-required",
                     "complete" | "done" => "completed",
@@ -228,7 +245,8 @@ impl A2AServer {
                 task["status"] = json!({ "state": state, "message": agent_msg });
             }
             Err(err) => {
-                let err_msg = json!({ "role": "agent", "parts": [{ "kind": "text", "text": err }] });
+                let err_msg =
+                    json!({ "role": "agent", "parts": [{ "kind": "text", "text": err }] });
                 if let Some(h) = task.get_mut("history").and_then(|v| v.as_array_mut()) {
                     h.push(err_msg.clone());
                 }
@@ -277,7 +295,12 @@ where
         Ok(reply.get("result").cloned().unwrap_or(Value::Null))
     }
 
-    pub fn send_task(&mut self, goal: &str, task_id: Option<&str>, session_id: Option<&str>) -> Result<Value, String> {
+    pub fn send_task(
+        &mut self,
+        goal: &str,
+        task_id: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<Value, String> {
         let mut params = json!({
             "message": { "role": "user", "kind":"message", "messageId":format!("message-{}",next_seq()), "parts": [{ "kind": "text", "text": goal }] }
         });

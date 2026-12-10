@@ -80,11 +80,32 @@ function toTranscript(doc){
   return result;
  });
 }
+function completionData(value){
+ const data={};if(['complete','partial','blocked'].includes(value.outcome))data.outcome=value.outcome;if(string(value.summary))data.summary=value.summary;
+ if(Array.isArray(value.verification))data.verification=value.verification.filter(item=>typeof item==='string');for(const key of ['evidence','acceptance'])if(record(value[key]))data[key]=value[key];return data;
+}
+function attachInteraction(message,type,data){
+ if(!Object.keys(data).length)return;const interactions=message.interactions||(message.interactions=[]),existing=interactions.find(item=>item.type===type);
+ if(existing)Object.assign(existing.data,data);else interactions.push({id:message.id+'-'+type.replace(/[./]/g,'-'),type,data});
+}
 function fromSession(session,{app}={}){
- if(!record(session))throw Error('Expected a Coding Agent session snapshot.');const sessionId=session.id||session.sessionId;if(!string(sessionId))throw Error('Session snapshot needs an ID.');app=app||session.tool||'codingagentlib';const messages=[];let sequence=0,turn=0;
+ if(!record(session))throw Error('Expected a Coding Agent session snapshot.');const sessionId=session.id||session.sessionId;if(!string(sessionId))throw Error('Session snapshot needs an ID.');app=app||session.tool||'codingagentlib';const messages=[];let sequence=0,turn=0,latestAssistant=null;
  if(typeof session.goal==='string'&&session.goal){turn++;messages.push({id:'goal',turnId:'turn-'+turn,sequence:sequence++,role:'user',text:session.goal,status:'complete'});}
- const sourceEvents=Array.isArray(session.events)?session.events:[],events=sourceEvents.map((event,index)=>{const kind=event?.kind||event?.type||'unknown',value=record(event?.value)?event.value:record(event?.payload)?event.payload:{value:event?.value??event?.payload??null},result={id:string(event?.id)?event.id:'event-'+index,sequence:Number.isSafeInteger(event?.index)?event.index:Number.isSafeInteger(event?.sequence)?event.sequence:index,type:string(event?.type)?event.type:'agent.'+String(kind).replace(/[^A-Za-z0-9._-]/g,'_'),payload:{legacyKind:String(kind),legacyValue:value},...(string(event?.time)?{occurredAt:event.time}:string(event?.occurredAt)?{occurredAt:event.occurredAt}:{})};const step=value.step;if(Number.isSafeInteger(step)&&step>=0)result.turnId='turn-'+step;return result;});
- for(const event of sourceEvents){const value=event?.value;if(event?.kind==='user'&&record(value)&&typeof value.text==='string'){turn++;messages.push({id:'follow-up-'+turn,turnId:'turn-'+turn,sequence:sequence++,role:'user',text:value.text,status:'complete'});}else if(event?.kind==='session_status'&&record(value)&&typeof value.question==='string'){messages.push({id:'question-'+(event.index??sequence),turnId:'turn-'+(event.index??sequence),sequence:sequence++,role:'assistant',text:value.question,status:'complete'});}else if(event?.kind==='assistant'&&record(value)){const text=value.summary||value.question||value.plan;if(typeof text==='string'&&text){messages.push({id:'assistant-'+(event.index??sequence),turnId:'turn-'+(value.step??sequence),sequence:sequence++,role:'assistant',text,status:'complete'});}}}
+ const sourceEvents=Array.isArray(session.events)?session.events:[],normalized=sourceEvents.map((event,index)=>{const kind=event?.kind||event?.type||'unknown',value=record(event?.value)?event.value:record(event?.payload)?event.payload:{value:event?.value??event?.payload??null},result={id:string(event?.id)?event.id:'event-'+index,sequence:Number.isSafeInteger(event?.index)?event.index:Number.isSafeInteger(event?.sequence)?event.sequence:index,type:string(event?.type)?event.type:'agent.'+String(kind).replace(/[^A-Za-z0-9._-]/g,'_'),payload:{legacyKind:String(kind),legacyValue:value},...(string(event?.time)?{occurredAt:event.time}:string(event?.occurredAt)?{occurredAt:event.occurredAt}:{})};if(Number.isSafeInteger(value.step)&&value.step>=0)result.turnId='turn-'+value.step;return {event,kind,value,result};}),events=normalized.map(item=>item.result);
+ for(const {event,kind,value} of normalized){
+  if(kind==='user'&&typeof value.text==='string'){turn++;messages.push({id:'follow-up-'+turn,turnId:'turn-'+turn,sequence:sequence++,role:'user',text:value.text,status:'complete'});latestAssistant=null;}
+  else if(kind==='session_status'&&typeof value.question==='string'){messages.push({id:'question-'+(event.index??sequence),turnId:'turn-'+(event.index??sequence),sequence:sequence++,role:'assistant',text:value.question,status:'complete'});latestAssistant=null;}
+  else if(kind==='assistant'){
+   const text=value.summary||value.question||value.plan;if(typeof text!=='string'||!text)continue;
+   const message={id:'assistant-'+(event.index??sequence),turnId:'turn-'+(value.step??sequence),sequence:sequence++,role:'assistant',text,status:'complete'};
+   if(value.status==='done')attachInteraction(message,'agent.completion/v1',completionData(value));
+   if(record(value.reflection)&&string(value.reflection.observation)&&string(value.reflection.adjustment)){const data={observation:value.reflection.observation,adjustment:value.reflection.adjustment};if(Array.isArray(value.reflection.evidenceIds)&&value.reflection.evidenceIds.every(id=>typeof id==='string'))data.evidenceIds=value.reflection.evidenceIds;attachInteraction(message,'agent.reflection/v1',data);}
+   messages.push(message);latestAssistant=message;
+  }else if(kind==='completion'){
+   if(!latestAssistant){if(!string(value.summary))continue;latestAssistant={id:'completion-'+(event.index??sequence),turnId:'turn-'+(event.index??sequence),sequence:sequence++,role:'assistant',text:value.summary,status:'complete'};messages.push(latestAssistant);}
+   attachInteraction(latestAssistant,'agent.completion/v1',completionData(value));
+  }
+ }
  return archiveFromMessages({conversationId:sessionId,app,messages,agentEvents:events});
 }
 const api={format:FORMAT,legacyFormat:LEGACY,validate,archiveFromMessages,fromLegacy,toTranscript,fromSession};root.SuiteWisper=api;if(typeof module==='object'&&module.exports)module.exports=api;

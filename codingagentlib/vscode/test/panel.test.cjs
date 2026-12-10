@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
  function panel(initial={}){
  const ids=new Map(),posted=[],prompts=[{dataset:{prompt:'Fix this bug.\n\nBug: '},onclick:null}];let saved=initial,receive;
- class Element{constructor(tagName='div'){this.tagName=tagName.toUpperCase();this.children=[];this.value='';this.textContent='';this.dataset={};this.attributes={};this.hidden=false;this.focused=false;this.selectionStart=0;this.classList={add(){},remove(){},contains(){return false},toggle(){}};}append(...items){this.children.push(...items);}prepend(...items){this.children.unshift(...items);}replaceChildren(...items){this.children=items;}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k];}removeAttribute(k){delete this.attributes[k];}querySelectorAll(selector){const tags=selector.split(',').map(s=>s.trim().toUpperCase()),found=[];const visit=node=>{for(const child of node.children||[]){if(tags.includes(child.tagName))found.push(child);visit(child);}};visit(this);return found;}scrollIntoView(){}focus(){this.focused=true;}setSelectionRange(start){this.selectionStart=start;}remove(){}}
+ class Element{constructor(tagName='div'){this.tagName=tagName.toUpperCase();this.children=[];this.value='';this.textContent='';this.dataset={};this.attributes={};this.hidden=false;this.focused=false;this.selectionStart=0;this.classList={add(){},remove(){},contains(){return false},toggle(){}};}append(...items){this.children.push(...items);}prepend(...items){this.children.unshift(...items);}replaceChildren(...items){this.children=items;}setAttribute(k,v){this.attributes[k]=String(v);}getAttribute(k){return this.attributes[k];}removeAttribute(k){delete this.attributes[k];}querySelectorAll(selector){const tags=selector.split(',').map(s=>s.trim().toUpperCase()),found=[];const visit=node=>{for(const child of node.children||[]){if(tags.includes(child.tagName))found.push(child);visit(child);}};visit(this);return found;}scrollIntoView(){}focus(){this.focused=true;}click(){this.onclick?.();}setSelectionRange(start){this.selectionStart=start;}remove(){}}
  const document={getElementById(id){if(!ids.has(id))ids.set(id,new Element());return ids.get(id);},createElement:tag=>new Element(tag),createTextNode:text=>({textContent:String(text)}),querySelectorAll:selector=>selector==='[data-prompt]'?prompts:selector.startsWith('.quick-reply')?(ids.get('chat')?.querySelectorAll('button')||[]).filter(button=>button.className==='quick-reply'):[],addEventListener(){}};
  let confirmResult=true;vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../media/panel.js'),'utf8'),{JSON,setTimeout,TextEncoder:require('node:util').TextEncoder,document,confirm:()=>confirmResult,window:{confirm:()=>confirmResult,addEventListener:(_name,fn)=>receive=fn},acquireVsCodeApi:()=>({getState:()=>saved,setState:value=>saved=JSON.parse(JSON.stringify(value)),postMessage:value=>posted.push(value)})});
  return {q:id=>document.getElementById(id),posted,saved:()=>saved,prompts,windowConfirm:value=>{confirmResult=value;},state:extra=>receive({data:{kind:'state',workspaceKey:'rootA',workspace:'A',session:'s',running:false,...extra}}),event:data=>receive({data})};
@@ -74,6 +74,8 @@ test('new sessions enable edits and commands by default while saved sessions ret
  fresh.q('edits').checked=false;fresh.q('commands').checked=false;
  fresh.event({kind:'reset',newSession:true});
  assert.equal(fresh.q('edits').checked,true);assert.equal(fresh.q('commands').checked,true);
+ const configuredOff=panel();configuredOff.state({session:'',allowEdits:false,allowCommands:false,newSessionPermissions:{allowEdits:false,allowCommands:false}});
+ assert.equal(configuredOff.q('edits').checked,false);assert.equal(configuredOff.q('commands').checked,false);
  const resumed=panel();resumed.state({session:'saved',allowEdits:false,allowCommands:false});
  assert.equal(resumed.q('edits').checked,false);assert.equal(resumed.q('commands').checked,false);
  assert.equal(resumed.q('edits').disabled,true);assert.equal(resumed.q('commands').disabled,true);
@@ -100,6 +102,23 @@ test('top bar plus button is wired to start a fresh session',()=>{
  const host=fs.readFileSync(path.resolve(__dirname,'../src/extension.cjs'),'utf8'),panelSource=fs.readFileSync(path.resolve(__dirname,'../media/panel.js'),'utf8');
  assert.match(host,/id="new-session-top"[^>]*data-command="newSession"/);
  assert.match(panelSource,/querySelectorAll\('\[data-command\]'\)/);
+});
+
+test('saved sessions expose independent branch and snapshot restore actions',()=>{
+ const p=panel();p.state({session:'parent',sessionStatus:'complete'});
+ p.event({kind:'sessionsList',sessions:[{id:'branch',label:'Implement a feature',status:'paused',branchOf:{sessionId:'parent',goal:'Original task'},snapshotId:'snapshot-1',snapshotLabel:'Branch workspace snapshot',snapshotFileCount:3}]});
+ const row=p.q('sessions-list').children[0],actions=row.children[1];
+ assert.equal(row.children[0].className,'session-item');
+ assert.match(row.children[0].children[0].children[1].textContent,/Branch/);
+ assert.match(row.children[0].children[2].textContent,/Workspace snapshot: Branch workspace snapshot · 3 files/);
+ assert.equal(actions.children.length,2);
+ actions.children[0].onclick({stopPropagation(){}});
+ assert.deepEqual({...p.posted.at(-1)},{command:'branchSession',id:'branch'});
+ actions.children[1].onclick({stopPropagation(){}});
+ assert.deepEqual({...p.posted.at(-1)},{command:'restoreSessionSnapshot',id:'branch',snapshotId:'snapshot-1'});
+ p.state({running:true,sessionLoading:false});
+ p.event({kind:'sessionsList'});
+ assert.equal(p.q('sessions-list').children[0].children[1].children[0].disabled,true);
 });
 
 test('chat panel omits the linked Multiplexer task configuration button',()=>{
@@ -188,7 +207,7 @@ test('tool receipts show a concise outcome and preserve inert data behind inspec
  const text='<script>raw-receipt-marker</script>\n'+'large payload '.repeat(200);
  p.event({kind:'result',result:{observation:{id:'call-1',tool:'read_file',ok:true,result:{text}}}});
  const card=p.q('chat').children.at(-1);
- assert.equal(card.children[2].textContent,'read_file · observed');
+ assert.equal(card.children[2].children[0].children[0].textContent,'read_file · observed');
  const details=card.children[3];
  assert.equal(details.children[0].textContent,'Inspect result');
  assert.equal(details.children[1].textContent,'');
@@ -267,7 +286,7 @@ test('sessions drawer lists and switches between saved sessions',()=>{
  assert.equal(p.posted.at(-1).command,'listSessions');
  p.event({kind:'sessionsList',sessions:[{id:'s1',label:'First goal',description:'paused · 2 steps'},{id:'s2',label:'Second goal',description:'complete · 1 steps'}]});
  assert.equal(p.q('sessions-list').children.length,2);
- p.q('sessions-list').children[1].onclick();
+ p.q('sessions-list').children[1].children[0].onclick();
  assert.equal(p.q('sessions-drawer').hidden,false);
  assert.equal(p.posted.at(-1).command,'selectSession');
  assert.equal(p.posted.at(-1).id,'s2');
@@ -277,7 +296,7 @@ test('loading a saved session keeps the picker visible and prevents overlapping 
  const p=panel();p.state({session:'s1'});p.q('sessions-drawer').hidden=true;p.q('sessions-btn').onclick();
  p.event({kind:'sessionsList',sessions:[{id:'s1',label:'Current',description:'paused',status:'paused'},{id:'s2',label:'Target',description:'complete',status:'complete'}]});
  p.state({session:'s1',sessionLoading:true});
- assert.equal(p.q('sessions-list').children[0].disabled,true);assert.match(p.q('sessions-count').textContent,/Loading selected session/);
+ assert.equal(p.q('sessions-list').children[0].children[0].disabled,true);assert.match(p.q('sessions-count').textContent,/Loading selected session/);
  assert.equal(p.q('start').disabled,true);assert.equal(p.q('resume').disabled,true);assert.equal(p.q('sessions-new').disabled,true);
 });
 
@@ -285,8 +304,8 @@ test('session drawer filters saved runs and its actions refresh or start fresh',
  const p=panel();p.state({session:'s1'});p.q('sessions-btn').onclick();
  p.event({kind:'sessionsList',sessions:[{id:'s1',label:'Fix parser',description:'paused · 2 steps',status:'paused',current:true,pendingQuestion:'Which syntax?'},{id:'s2',label:'Review docs',description:'complete · 1 steps',status:'complete',lastSavedCompletion:'Review complete'}]});
  assert.equal(p.q('sessions-count').textContent,'2 of 2 saved sessions');
- assert.match(p.q('sessions-list').children[0].children[0].children[1].textContent,/Current · Paused/);
- assert.match(p.q('sessions-list').children[0].children[2].textContent,/Which syntax/);
+ assert.match(p.q('sessions-list').children[0].children[0].children[0].children[1].textContent,/Current · Paused/);
+ assert.match(p.q('sessions-list').children[0].children[0].children[2].textContent,/Which syntax/);
  p.q('sessions-filter').value='docs';p.q('sessions-filter').oninput();
  assert.equal(p.q('sessions-list').children.length,1);assert.equal(p.q('sessions-count').textContent,'1 of 2 saved sessions');
  p.q('sessions-filter').value='missing';p.q('sessions-filter').oninput();assert.match(p.q('sessions-list').children[0].textContent,/No saved sessions match/);
@@ -417,31 +436,8 @@ test('parallel reviewer drawer and status strip pills update from state and trig
  assert.equal(p.posted.at(-1).command,'runParallelReview');
 });
 
-test('visual workflow editor adds steps, saves workflow JSON, and drafts run prompt',()=>{
- const p=panel();p.state();
- p.q('workflow-drawer').hidden=true;
- p.q('workflow-btn').onclick();
- assert.equal(p.q('workflow-drawer').hidden,false);
- assert.equal(p.posted.at(-1).command,'listResources');
- p.q('wf-kind').value='agent';
- p.q('wf-ref').value='implementer';
- p.q('wf-add-btn').onclick();
- assert.equal(p.q('wf-canvas').children.length,1);
- p.q('wf-save-btn').onclick();
- assert.equal(p.posted.at(-1).command,'saveVisualWorkflow');
- assert.equal(p.posted.at(-1).workflow.nodes.length,1);
- p.q('wf-draft-btn').onclick();
- assert.equal(p.q('workflow-drawer').hidden,true);
- assert.equal(p.posted.at(-1).command,'draftVisualWorkflow');
-});
-
-test('visual workflow renders dependency edges and retained output controls stay inert and routable',()=>{
+test('retained output controls stay inert and routable',()=>{
  const p=panel();p.state({session:'',workspaceKey:'rootA'});
- p.q('wf-kind').value='tool';p.q('wf-ref').value='run_command';p.q('wf-add-btn').onclick();
- const first=p.q('wf-canvas').children[0].dataset.nodeId;
- p.q('wf-kind').value='agent';p.q('wf-ref').value='reviewer';p.q('wf-add-btn').onclick();
- assert.equal(p.q('wf-canvas').children.length,2);
- assert.equal(p.q('wf-canvas').children[1].children[2].children[0].textContent,'↳ run_command');
  const jobId='a'.repeat(32);
  p.event({kind:'result',result:{observation:{tool:'run_command',ok:true,result:{jobId,exitCode:0}}}});
  const card=p.q('chat').children[0];assert.equal(card.children.some(c=>c.textContent==='Inspect stdout'),true);
@@ -449,26 +445,6 @@ test('visual workflow renders dependency edges and retained output controls stay
  assert.equal(p.posted.at(-1).command,'inspectOutput');assert.equal(p.posted.at(-1).stream,'stderr');
  p.event({kind:'outputView',view:{sessionId:'s',jobId,jobs:[{id:jobId,tool:'run_command',exitCode:0}],stream:'stderr',limit:12000,busy:false,page:{text:'<script>inert()</script>',offset:0,nextOffset:22,totalCharacters:22,done:true}}});
  assert.equal(p.q('output-inspector').hidden,false);assert.equal(p.q('output-inspector').children.at(-1).textContent,'<script>inert()</script>');
-});
-
-test('workflow editor imports native JSON, validates metadata and keeps source revision for saves',async()=>{
- const p=panel();p.state();
- const imported={format:'suite-tool-workflow/v2',id:'verify-peer',name:'Verify and peer review',description:'Run focused checks before independent review',inputs:{paths:['src']},steps:[{id:'check',kind:'tool',tool:'run_command',ref:'run_command',label:'Run checks',args:{command:'node',args:['--test']},dependsOn:[],timeoutMs:30000}]};
- await p.q('wf-import').onchange({target:{files:[{text:async()=>JSON.stringify(imported)}],value:'flow.json'}});
- assert.equal(p.q('wf-id').value,'verify-peer');assert.equal(p.q('wf-description').value,imported.description);assert.equal(JSON.parse(p.q('wf-inputs').value).paths[0],'src');
- p.q('wf-inputs').value='[]';p.q('wf-inputs').oninput();assert.equal(p.q('wf-save-btn').disabled,true);
- p.q('wf-inputs').value='{"paths":["src"]}';p.q('wf-inputs').oninput();assert.equal(p.q('wf-save-btn').disabled,false);
- p.q('wf-save-btn').onclick();assert.equal(p.posted.at(-1).command,'saveVisualWorkflow');assert.equal(p.posted.at(-1).workflow.description,imported.description);
- p.event({kind:'visualWorkflowLoaded',workflow:{id:'verify-peer',name:'Verify and peer review',description:imported.description,inputs:imported.inputs,nodes:[{id:'check',kind:'tool',ref:'run_command',label:'Run checks',args:{command:'node',args:['--test']},dependsOn:[]}]},path:'.agents/workflows/verify-peer.json',expectedHash:'old-hash'});
- assert.equal(p.q('wf-delete-btn').hidden,false);p.q('wf-save-btn').onclick();assert.equal(p.posted.at(-1).path,'.agents/workflows/verify-peer.json');assert.equal(p.posted.at(-1).expectedHash,'old-hash');
- p.q('wf-delete-btn').onclick();assert.equal(p.posted.at(-1).command,'deleteVisualWorkflow');assert.equal(p.posted.at(-1).expectedHash,'old-hash');
-});
-
-test('visual workflow picker exposes project files by path and excludes native revision records',()=>{
- const p=panel();p.state();p.q('workflow-btn').onclick();
- p.event({kind:'resourcesList',catalog:{memory:[],skills:[],agents:[],tools:[],workflows:[{id:'native-wf',title:'Native workflow',source:'native',revision:2,visual:false},{id:'project-wf',title:'Project workflow',source:'workspace',path:'.agents/workflows/project-wf.json',expectedHash:'sha256',visual:true}]}});
- const options=p.q('wf-load').children;assert.equal(options.filter(o=>String(o.textContent).startsWith('Saved:')).length,1);assert.equal(options.at(-1).value,'wf:.agents/workflows/project-wf.json');
- p.q('wf-load').value=options.at(-1).value;p.q('wf-load').onchange();assert.deepEqual({...p.posted.at(-1)},{command:'loadVisualWorkflow',id:'project-wf',path:'.agents/workflows/project-wf.json',expectedHash:'sha256'});
 });
 
 test('multi-agent top-bar toggle, role config drawer, thread links, and shortcuts work',()=>{

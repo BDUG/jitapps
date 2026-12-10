@@ -23,11 +23,12 @@ stdout, and sends diagnostics to stderr. Any MCP client can launch this binary
 with stdio transport.
 
 The Suite server also provides the same-origin `POST /api/trackers` adapter used
-by the VS Code Multiplexer. Build the binary on the Suite server host before
-using tracker actions; the adapter selects the release or debug binary and
-returns a build instruction when neither exists. The Multiplexer configuration
-is stored per workspace and contains provider and project identifiers only.
-It prompts for a token on every explicit sync or publish action.
+by the VS Code Multiplexer and headless RabbitHole CLI. Build the binary on the
+Suite server host before using tracker actions; the adapter selects the release
+or debug binary and returns a build instruction when neither exists. VS Code
+configuration is stored per workspace and contains provider and project
+identifiers only. The CLI instead reads one-shot non-secret source JSON. Both
+clients request a token for every explicit sync or publish action.
 
 ## Providers and tools
 
@@ -40,7 +41,9 @@ issue also needs a repository so it can be added to that project. When no
 repository is saved in the workspace source, the Multiplexer asks for
 `owner/repository` for that publish action and does not save it.
 
-- `tracker_list_issues` returns up to 100 normalized records for importing.
+- `tracker_list_issues` returns one page of up to 100 normalized records, an
+  opaque `nextCursor` when another page is available, and `hasMore` at the
+  10-page boundary. Provider cursors are bound to their tracker operation.
 - `tracker_create_issue` creates one issue, story, or work item.
 - `tracker_update_issue` updates the title and description of an explicitly
   linked item.
@@ -63,10 +66,12 @@ session storage, or tool results. The HTTP adapter accepts same-origin loopback
 requests with `X-Architex-Request: 1`; redirects are rejected, responses are
 bounded, and writes are never retried. Remote writes cannot be undone locally.
 If a request times out or does not return a confirmed result, inspect the remote
-destination before trying again. Imports are limited to the first 100 results;
-connectors do not delete remote items, synchronize comments, or paginate beyond
-the first result page. Provider APIs have not been live-qualified against user
-instances.
+destination before trying again. Tracker sync follows provider page and cursor
+metadata, or splits single-list results into bounded pages, for at most 10
+pages (1000 records). It does not follow remote-supplied URLs; the local
+Multiplexer board still holds at most 100 tasks. Connectors do not delete remote
+items or synchronize comments. Provider APIs have not been live-qualified
+against user instances.
 
 ## GitHub and GitLab code-host MCP server
 

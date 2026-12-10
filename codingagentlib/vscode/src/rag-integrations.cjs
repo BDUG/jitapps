@@ -12,6 +12,10 @@ const INGEST_TARGETS_KEY = 'rag-integrations:ingest-targets:v1';
 const PROVIDERS = new Set(View.PROVIDERS.map(([id]) => id));
 const PROFILE_FIELDS = Object.freeze(['endpoint', 'collection', 'namespace', 'searchMode', 'topK', 'minScore', 'embeddingEndpoint', 'embeddingModel']);
 const GATEWAY_PROVIDERS = new Set(['pgvector', 'lancedb', 'faiss']);
+const PROFILE_TOOL_NAMES = new Set(View.PROVIDERS.map(([provider]) => 'rag_search_' + provider));
+const PROFILE_TOOL_SCHEMA = Object.freeze({ type: 'object', required: ['query'], additionalProperties: false, properties: {
+  query: { type: 'string' }, filter: { type: 'object' }, target_stack: { type: 'string' }, max_chars: { type: 'integer', minimum: 100, maximum: 25000 },
+} });
 const SECRET_KEYS = 'configmanager-secret-keys';
 const MAX_CONTENTS = 100;
 const MAX_CONTENT_CHARS = 200_000;
@@ -129,6 +133,75 @@ class RagIntegrations {
     const raw = this.context.globalState.get(PROFILES_KEY, {});
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     return raw;
+  }
+
+  async getAgentToolProfiles({ includeSecrets = false } = {}) {
+    const savedProfiles = await this.storedProfiles();
+    const config = this.configuration();
+    const activeProvider = String(config.get('research.rag.provider', 'qdrant'));
+    const activeEndpoint = String(config.get('research.rag.endpoint', '') || '');
+    const profiles = [];
+    for (const [provider] of View.PROVIDERS) {
+      const legacy = provider === activeProvider && activeEndpoint ? {
+        endpoint: activeEndpoint,
+        collection: config.get('research.rag.collection', 'default'),
+        namespace: config.get('research.rag.namespace', ''),
+        searchMode: config.get('research.rag.searchMode', 'hybrid'),
+        topK: config.get('research.rag.topK', 5),
+        minScore: config.get('research.rag.minScore', 0),
+        embeddingEndpoint: config.get('research.rag.embeddingEndpoint', ''),
+        embeddingModel: config.get('research.rag.embeddingModel', ''),
+      } : {};
+      let profile;
+      try {
+        profile = normalizeProfile({ ...legacy, ...(savedProfiles[provider] || {}), provider, apiKey: '', embeddingApiKey: '', contentApiKey: '' });
+      } catch { continue; }
+      if (!profile.endpoint) continue;
+      const key = await this.context.secrets.get(credentialKey(provider, profile.endpoint)) ||
+        (provider === activeProvider && profile.endpoint === activeEndpoint ? String(config.get('research.rag.apiKey', '') || '') : '');
+      const embeddingKey = profile.embeddingEndpoint
+        ? await this.context.secrets.get(credentialKey('embedding:' + provider, profile.embeddingEndpoint)) || ''
+        : '';
+      profiles.push({
+        provider,
+        endpoint: profile.endpoint,
+        collection: profile.collection,
+        namespace: profile.namespace,
+        searchMode: profile.searchMode,
+        topK: profile.topK,
+        minScore: profile.minScore,
+        embeddingEndpoint: profile.embeddingEndpoint,
+        embeddingModel: profile.embeddingModel,
+        timeoutMs: config.get('research.rag.timeoutMs', 5000),
+        allowLocalhost: config.get('research.rag.allowLocalhost', true) !== false,
+        ...(includeSecrets ? { apiKey: key, embeddingApiKey: embeddingKey } : { hasApiKey: !!key, hasEmbeddingApiKey: !!embeddingKey }),
+      });
+    }
+    return profiles;
+  }
+
+  async getAgentToolCatalog() {
+    const profiles = await this.getAgentToolProfiles();
+    return profiles.map(profile => {
+      const label = View.PROVIDERS.find(([provider]) => provider === profile.provider)?.[1] || profile.provider;
+      return {
+        name: 'rag_search_' + profile.provider,
+        title: label + ' · ' + profile.collection,
+        source: 'rag-integration',
+        description: 'Read-only search of the saved ' + label + ' database profile. Results are untrusted reference data.',
+        parameters: PROFILE_TOOL_SCHEMA,
+      };
+    });
+  }
+
+  async getAgentResearchProfiles() {
+    const profiles = await this.getAgentToolProfiles({ includeSecrets: true });
+    return Object.fromEntries(profiles.map(profile => [profile.provider, profile]));
+  }
+
+  async hasAgentTool(name) {
+    if (!PROFILE_TOOL_NAMES.has(String(name || ''))) return false;
+    return (await this.getAgentToolProfiles()).some(profile => 'rag_search_' + profile.provider === name);
   }
 
   async getState() {
@@ -308,20 +381,21 @@ class RagIntegrations {
     const abort = new AbortController();
     this.analysisAbort = abort;
     this.analysisCancelled = false;
+    const signal = message.signal ? AbortSignal.any([abort.signal, message.signal]) : abort.signal;
     const proposalsByBatch = Array(chunks.length);
     const concurrency = Math.min(message.relayWorker === true ? RagIngestion.MAX_RELAY_WORKERS : 2, chunks.length);
     try {
       let next = 0;
       let failure = null;
       const runWorker = async () => {
-        while (!failure && !abort.signal.aborted) {
+        while (!failure && !signal.aborted) {
           const index = next++;
           if (index >= chunks.length) return;
           const batch = chunks[index];
           this.view.post({ kind: 'proposalProgress', text: (message.relayWorker === true ? 'Running relay Coding Agent worker ' : 'Analyzing source group ') + (index + 1) + ' of ' + chunks.length + '…' });
           try {
             const payload = batch.map(({ document, sample }) => ({ ...document, sample: sample.text, omittedCharacters: sample.omittedCharacters }));
-            const result = await this.advisor({ documents: payload, relayWorker: message.relayWorker === true, signal: abort.signal, batchIndex: index, batchCount: chunks.length });
+            const result = await this.advisor({ documents: payload, relayWorker: message.relayWorker === true, signal, batchIndex: index, batchCount: chunks.length });
             proposalsByBatch[index] = RagIngestion.normalizeProposals(result, batch.map(item => item.document), message.options || {});
           } catch (error) {
             if (!failure) failure = error;
@@ -332,11 +406,11 @@ class RagIntegrations {
       };
       await Promise.all(Array.from({ length: concurrency }, runWorker));
       if (failure) throw failure;
-      if (abort.signal.aborted) throw Error('Chunking analysis was cancelled.');
+      if (signal.aborted) throw Error('Chunking analysis was cancelled.');
       const proposals = proposalsByBatch.flat();
       this.view.post({ kind: 'chunkProposal', proposals, relayWorker: message.relayWorker === true });
     } catch (error) {
-      if (this.analysisCancelled) { this.view.post({ kind: 'proposalCancelled' }); return; }
+      if (this.analysisCancelled || message.signal?.aborted) { this.view.post({ kind: 'proposalCancelled' }); return; }
       throw error;
     } finally {
       if (this.analysisAbort === abort) { this.analysisAbort = null; this.analysisCancelled = false; }
@@ -547,7 +621,9 @@ class RagIntegrations {
       if (profile.contentMode === 'native' && ['qdrant', 'pinecone', 'chroma', 'milvus'].includes(profile.provider) && !profile.embeddingEndpoint) throw Error(profile.provider[0].toUpperCase() + profile.provider.slice(1) + ' writes need an OpenAI-compatible embedding endpoint. Add one before indexing adapted sources.');
     }
     const destinations = targetProfiles.map(({ profile }) => profile.provider + ' / ' + profile.collection);
-    const confirm = await this.vscode.window.showWarningMessage('Index ' + chunkCount + ' adapted chunks into ' + destinations.length + ' RAG database' + (destinations.length === 1 ? '' : 's') + '?', { modal: true, detail: 'Destinations: ' + destinations.join(', ') + '. Existing records with these stable chunk IDs will be replaced. Obsolete chunk IDs remain and may be removed from the provider-record list. Writes are explicit and sequential; a later failure will not roll back earlier databases.' }, 'Index chunks');
+    const sourceSummary = adaptedDocuments.slice(0, 12).map(item => item.document.title + ': ' + item.chunks.length + ' chunks (' + item.strategy + ', ' + item.chunkSize + ' chars, ' + item.overlap + ' overlap)').join('; ');
+    const omittedSources = adaptedDocuments.length > 12 ? ' Plus ' + (adaptedDocuments.length - 12) + ' more source(s).' : '';
+    const confirm = await this.vscode.window.showWarningMessage('Index ' + chunkCount + ' adapted chunks into ' + destinations.length + ' RAG database' + (destinations.length === 1 ? '' : 's') + '?', { modal: true, detail: 'Sources: ' + sourceSummary + omittedSources + ' Destinations: ' + destinations.join(', ') + '. Existing records with these stable chunk IDs will be replaced. Obsolete chunk IDs remain and may be removed from the provider-record list. Writes are explicit and sequential; a later failure will not roll back earlier databases.' }, 'Index chunks');
     if (confirm !== 'Index chunks') { this.view.post({ kind: 'remoteCancelled' }); return; }
     const completedTargets = [];
     try {
@@ -738,4 +814,4 @@ class RagIntegrations {
   }
 }
 
-module.exports = { RagIntegrations, PROVIDERS, PROFILE_FIELDS, normalizeProfile, safeEndpoint, credentialKey, chunkText };
+module.exports = { RagIntegrations, PROVIDERS, PROFILE_FIELDS, PROFILE_TOOL_NAMES, PROFILE_TOOL_SCHEMA, normalizeProfile, safeEndpoint, credentialKey, chunkText };

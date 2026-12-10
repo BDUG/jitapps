@@ -189,23 +189,37 @@ impl GenAITracer {
         self.start_span(format!("invoke_agent {agent_name}"), None, 1, attrs)
     }
 
-    pub fn start_chat_span(&mut self, system: &str, model: &str, parent_idx: Option<usize>) -> usize {
+    pub fn start_chat_span(
+        &mut self,
+        system: &str,
+        model: &str,
+        parent_idx: Option<usize>,
+    ) -> usize {
         let mut attrs = BTreeMap::new();
         attrs.insert("gen_ai.operation.name".into(), json!("chat"));
         attrs.insert("gen_ai.system".into(), json!(system));
         attrs.insert("gen_ai.request.model".into(), json!(model));
-        let pid = parent_idx.and_then(|i| self.spans.get(i)).map(|s| s.span_id.clone());
+        let pid = parent_idx
+            .and_then(|i| self.spans.get(i))
+            .map(|s| s.span_id.clone());
         self.start_span(format!("chat {model}"), pid, 3, attrs)
     }
 
-    pub fn start_tool_span(&mut self, tool_name: &str, call_id: Option<&str>, parent_idx: Option<usize>) -> usize {
+    pub fn start_tool_span(
+        &mut self,
+        tool_name: &str,
+        call_id: Option<&str>,
+        parent_idx: Option<usize>,
+    ) -> usize {
         let mut attrs = BTreeMap::new();
         attrs.insert("gen_ai.operation.name".into(), json!("execute_tool"));
         attrs.insert("gen_ai.tool.name".into(), json!(tool_name));
         if let Some(cid) = call_id {
             attrs.insert("gen_ai.tool.call.id".into(), json!(cid));
         }
-        let pid = parent_idx.and_then(|i| self.spans.get(i)).map(|s| s.span_id.clone());
+        let pid = parent_idx
+            .and_then(|i| self.spans.get(i))
+            .map(|s| s.span_id.clone());
         self.start_span(format!("execute_tool {tool_name}"), pid, 1, attrs)
     }
 

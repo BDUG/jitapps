@@ -136,9 +136,52 @@ replacing the entire database; local hashes alone are not an external trust anch
 uses the host SDK's MCP dispatcher. It prefixes tool names and filters/redacts
 payloads **on the server**, before response serialization. Import through the
 host's existing MCP client (`mcp_tools`), or supply `mcp_servers` entries containing
-`transport` and explicit `trust` callbacks to the adapter. Client transport/auth
-remain the host's responsibility. Do not use MCP to pretend an autonomous remote
-agent is a static tool.
+`transport` and explicit `trust` callbacks to the adapter. When multiple MCP
+servers are registered, the adapter prefixes imported tools with each server ID
+by default; provide a unique `prefix` in an entry to choose another namespace.
+A single server keeps its remote names by default for compatibility. Client
+transport/auth remain the host's responsibility. Do not use MCP to pretend an
+autonomous remote agent is a static tool.
+
+For a provider-hosted MCP service, create its authenticated transport in the host
+and pass it with the host's per-tool trust policy. For example, two provider IDs
+are automatically namespaced when `core_options()` imports them:
+
+```python
+from codingagentlib.extension_pack import ExtensionPack
+from codingagentlib.python.mcp_transports import HttpMCPTransport
+
+pack = ExtensionPack(
+    repository='/absolute/project',
+    state_directory='/private/agent-state',
+    mcp_servers={
+        'posthog': {
+            'transport': HttpMCPTransport(
+                'https://mcp.posthog.com/mcp',
+                headers=lambda: host_auth_headers('posthog'),
+            ),
+            'trust': review_posthog_tool,
+        },
+        'logfire': {
+            'transport': HttpMCPTransport(
+                'https://logfire-us.pydantic.dev/mcp',
+                headers=lambda: host_auth_headers('logfire'),
+            ),
+            'trust': review_logfire_tool,
+        },
+    },
+)
+```
+
+`host_auth_headers` must read credentials from the host's secret store and may
+refresh them there; these are placeholders, not SDK functions. Prefer the host's
+OAuth flow for browser-based providers, then expose its current token through the
+host callback. Python `core_options()` needs a synchronous transport; the Python
+HTTP adapter and header callback are synchronous. JavaScript hosts can await
+token refresh in `httpMcpTransport` callbacks. The provider catalogue and setup links
+are in [`mcp-server/integrations/README.md`](../../mcp-server/integrations/README.md).
+Review each service's write tools and use its read-only endpoint/scope when
+possible. The prefixes route tools; they do not authorize actions.
 
 `TrustedA2A` accepts a registry of exact trusted `cardUrl` and `identity` pairs,
 a host OAuth/Bearer `token_provider`, and a mandatory `verify_identity` callback.
@@ -258,7 +301,7 @@ classes; import them from `codingagentlib.extension_pack`.
 | `retry_threshold`, `retention` | 3 repeated callback failures; 1000 retained safe checkpoints |
 | `context_window`, `disabled_skills` | 32000 tokens, no disabled skills; combined extension context cap is 4% |
 | `ui_mode`, `ui_sink` | `auto`, no sink; all UI payloads are suppressed headlessly |
-| `mcp_servers` | Mapping of server IDs to `transport` and explicit `trust` callbacks, consumed by `core_options` |
+| `mcp_servers` | Mapping of server IDs to `transport`, explicit `trust` callbacks, and optional unique `prefix`, consumed by `core_options` |
 | `a2a_bridge`, `worktrees` | Optional collaborators exposed to capable `apply` hosts; forward lifecycle/delegation explicitly in a CoreAgent host |
 | `sandbox` | Stored collaborator; does not automatically register a code-action tool or run verification |
 | `digest`, `exporter`, `secrets`, `approve` | Optional trusted source-digest, asynchronous OTel sink, literal redaction secrets and interactive approval callback |

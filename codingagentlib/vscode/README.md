@@ -16,7 +16,7 @@ npm run package -- --target linux-x64
 code --install-extension rabbithole-linux-x64-0.30.0.vsix
 ```
 
-On Windows x64 use `--target win32-x64`; on macOS use `darwin-arm64` or `darwin-x64`. Build on the corresponding OS/architecture; the build script compiles and copies the host worker. This is not an automatic cross-compilation pipeline. Set `CARGO` to an absolute Cargo executable if it is not on PATH. No Rust compiler is needed to run an installed VSIX. Packages are local artifacts; the build does not publish to the Marketplace. The `bdug` publisher identifier is metadata, not a claim of Marketplace publication.
+On Windows x64 use `--target win32-x64`; on macOS use `darwin-arm64` or `darwin-x64`. Build on the corresponding OS/architecture; the build script compiles and copies the host worker and bundles the MCP transport helper with its executable shim inside the extension. This is not an automatic cross-compilation pipeline. Set `CARGO` to an absolute Cargo executable if it is not on PATH. No Rust compiler is needed to run an installed VSIX. Packages are local artifacts; the build does not publish to the Marketplace. The `bdug` publisher identifier is metadata, not a claim of Marketplace publication.
 
 The development packaging tool is VSCE 4.x (Node.js 22+). Its scoped `minimatch`
 override selects the patched 11.x line; keep the lockfile and archive/ignore-rule
@@ -30,11 +30,1176 @@ Alternatively choose **Extensions → … → Install from VSIX**. To debug from
 
 1. Open and trust a filesystem workspace. For multi-root workspaces, select the root when prompted. Virtual filesystem workspaces and browser-only VS Code are unsupported.
 2. The default provider is **Suite relay** at `http://127.0.0.1:8000/api/chat`. Start the suite server and configure its active provider at `/relay`, or run **RabbitHole: Configure Model Provider** to select a different connection. For a direct API, choose **OpenAI-compatible provider** and enter its HTTPS chat-completions endpoint, model and API key. The key is stored in VS Code SecretStorage, separately for each provider origin. A blank key preserves a stored key; an unauthenticated local endpoint may use no key. Loopback HTTP is supported.
-3. Open **RabbitHole: Open Chat**, **RabbitHole: Reveal Chat View**, or select the status-bar **RabbitHole** button. Describe a goal. Edits and commands are disabled by default. To allow commands, first configure `codingagent.allowedCommands` with the exact executable names/paths you trust, then check **Allow commands**. If the Chat view was hidden from its view menu, run VS Code's **View: Reset View Locations**, then open RabbitHole again.
+3. Open **RabbitHole: Open Chat**, **RabbitHole: Reveal Chat View**, or select the status-bar **RabbitHole** button. Describe a goal. New Build runs default to edits and command execution enabled; Plan mode remains read-only. Configure `codingagent.allowedCommands` with the exact executable names/paths you trust, then review the **Allow commands** checkbox before starting. If the Chat view was hidden from its view menu, run VS Code's **View: Reset View Locations**, then open RabbitHole again.
 4. Choose **Start new run**. Review the workspace, edit permission and actual executable allowlist in VS Code's confirmation dialog. Nothing is sent to the model or edited until you approve. Save dirty files before proceeding. File-tool edits apply directly to disk after approval, and the agent observes the actual result before planning again.
 5. Watch the plans, observations and foldable live trace. Questions pause the run; enter your answer and choose **Resume / send follow-up**. Runs pause after 500 steps by default, configurable to 1–500. **Stop** aborts provider requests and signals the native worker even during a command. Approval is requested again on resume, with the saved session's permissions.
 6. Select a changed file for its file-tool recovery comparison. Commands/external edits without recovery images show a captured current-file snapshot with a notice; a fabricated baseline is not shown. Review the changes with your normal VS Code/Git tools.
-7. Use **Export result ZIP** for files, scripts, observed evidence and logs, including after completion. **Saved sessions** loads a run from private workspace storage. Paused runs can resume after VS Code restarts; completed runs require a new run.
+7. Use **Export result ZIP** for files, scripts, observed evidence and logs, including after completion. **Saved sessions** loads a run from private workspace storage. Paused runs can resume after VS Code restarts; completed runs require a new run. Use **Branch** on a saved session to create an independent chat and workspace snapshot, then **Restore files** on that branch when you want to return to its saved code state.
+
+### Plan and build prompts
+
+Enter `/plan <task>` in RabbitHole to inspect the workspace and produce a concrete implementation plan. The composer suggests slash commands as you type. Plan mode selects the planner persona and preserves the user's selected edit and command permissions in the session while enforcing both permissions off for every turn. It rejects actions outside its read-only tool set and skips configured verification commands. The plan is returned in the conversation; no implementation or verification is claimed as complete.
+
+Plan mode is saved with the session and remains read-only when resumed. To implement a plan, start a separate Build run with `/build <task>` and review its normal permission and command approval. `/goal <task>` remains an autonomous Build run with a 500-step budget. `/review [scope]` selects the reviewer persona and runs read-only.
+
+## Agent Harness Profiles
+
+Open the **Agent Profile** Activity Bar view or run **RabbitHole: Open Agent
+Profile**. The editor maps preferred ontology terms to aliases (for example,
+“work item” and “task”), describes semantic workflow stages and transitions,
+records scoped `must` rules and `should` preferences, and selects preferred
+skills, workflows, agent personas and tools. Save or load a portable
+`rabbithole-agent-profile/v1` JSON file. The active profile is stored per
+workspace and supplies bounded context to RabbitHole and Agent Multiplexer model
+turns. New profiles default new Build runs to edits and commands enabled. These run defaults preselect the normal controls; the start confirmation, command allowlist and approval checks still apply, and Plan mode remains read-only. The [profile examples](examples/agent-profiles/README.md) cover the default harness, a Node.js web game developer, a RAG-backed game target, Python SDK maintenance, multi-agent flow design, browser quality work, and API documentation migrations.
+
+Agent Resources includes a multi-turn AI chat for creating and refining a
+profile from an intent. The bounded, tool-free request receives the chat,
+current draft and IDs/names/descriptions for available resources; the extension
+validates selected IDs against that catalog. Review and edit the unsaved draft
+in Agent Profile, then save it to activate it. Selected skills are supplied as
+run context within the existing skill limit, and a selected agent is a
+preferred default when no task or session agent is already selected. Workflow
+and tool selections are model guidance; they do not enable resources or bypass
+existing tool, permission or approval checks.
+
+Workflow and constraint text is model guidance, not an executable workflow or a
+deterministic policy engine. Resource selections do not enable resources or grant
+tools or approvals. The optional **Include current Coding Agent settings** action
+captures registered non-secret settings while omitting credentials, edit/command
+settings, command allowlists, command approval mode and shared-store settings. Run
+defaults are stored separately from this settings snapshot. Loading a profile does
+not apply settings; choose **Apply included settings** to review and confirm the
+supported User/workspace changes. Profiles are data and are never executed.
+
+### Headless CLI
+
+RabbitHole's headless CLI uses the same native Rust worker, controller, provider
+adapter, tool receipts, guardrails and session store without loading VS Code or a
+webview for built-in Coding Agent runs. Detached external CLI tasks use the same
+Multiplexer supervisor as the extension and do not start a native worker or
+model provider. From a source checkout, build the platform worker and run a
+built-in CLI session:
+
+```sh
+cd codingagentlib/vscode
+npm run build:native
+node src/cli.cjs --workspace /path/to/project run --goal "Explain the current test failures"
+```
+
+Use `npm run cli -- --help` for the command list. `npm link` from this directory
+installs the `rabbithole` executable for the current Node environment. A packaged
+VSIX includes the host files and native worker, so the same entry point can be
+run with Node from its installed extension directory. Node.js 18+ is required;
+the binary must match the host OS and architecture.
+
+After the native build, open the interactive workbench with
+`npm run cli -- --workspace /path/to/project tui` or
+`rabbithole --workspace /path/to/project tui`. `npm run build:native` builds the
+platform-matched worker and Ratatui executable; the TUI is included in VSIX
+packages and is launched by the CLI command.
+
+### Ratatui terminal workbench
+
+The optional Rust `rabbithole-tui` frontend presents the extension's six webview
+areas in a keyboard-driven terminal: RabbitHole, Agent Resources, Workflow
+Designer, Agent Profile, Agent Multiplexer and RAG Integrations. It delegates
+operations to the headless CLI, and restores normal terminal input before
+launching it so the existing permission and per-action review prompts remain
+available.
+
+From the repository root, run:
+
+```sh
+cargo run --manifest-path codingagentlib/rust/Cargo.toml \
+  --features tui --bin rabbithole-tui -- --workspace /path/to/project
+```
+
+It requires Rust/Cargo and Node.js 18+. Use `--cli PATH` or `RABBITHOLE_CLI` if
+the CLI is outside the checkout, and `--node EXECUTABLE` or `RABBITHOLE_NODE`
+to select the Node runtime. The `:` command entry accepts any existing CLI
+command; its arguments are tokenized and passed directly without shell
+expansion. This frontend covers operations supported by the CLI. VS Code-only
+context such as unsaved buffers and live diagnostics still needs an explicit
+CLI context file.
+
+The CLI defaults to Build mode with edits and commands off when no profile is
+selected. A selected profile can preselect its run defaults for a new Build run.
+The run approval summary still displays the effective permissions, and ordinary
+confirmation is required in a terminal or can be supplied with `--yes`. Without
+profile defaults, enable writes with `--allow-edits`. Commands also require one or
+more exact `--allow-command` values; the `--allow-commands` flag remains required
+when no selected profile enables command execution. Those commands run with the current OS
+account's permissions and are not sandboxed. Per-action command review prompts
+for each direct command and fails closed without a terminal, even when the run
+summary was confirmed with `--yes`.
+
+`run --goal` also accepts the editor's run-focused slash prompts: `/goal TASK`,
+`/plan TASK`, `/build TASK`, `/review [SCOPE]` and `/agents PERSONA TASK`.
+Plan and Review reject conflicting write permissions and run read-only; Review
+selects the `reviewer` persona. Other editor actions have CLI subcommands such
+as `agents list`, `snapshot`, `sessions`, `export` and `tools`. `sessions delete
+SESSION_ID` removes a saved conversation after displaying its redacted summary;
+confirm in the terminal or pass `--yes`. A running session cannot be deleted.
+`changes SESSION_ID` reads the native worker's session-specific changed-file
+receipt for an existing saved session. Within these slash prompts, `@file:`,
+`@skill:`, `@agent:` and `@memory:` resolve from local
+files/resources and the CLI's project-memory store; memory lookup requires
+`--global-storage` or `RABBITHOLE_GLOBAL_STORAGE`. `@selection` and `@problems`
+use selected text and diagnostics supplied in `--editor-context-file`.
+`@changes` summarizes current workspace Git status, including untracked paths;
+it is not a session change receipt and does not include unsaved editor buffers.
+`@workspace` adds a bounded top-level name/type inventory without reading file
+contents, private state directories or symlink targets. Both are untrusted
+reference context. Use `--workspace` to choose the project and `--attach` for
+specific files.
+
+During a built-in `run`, `resume` or Multiplexer task, the CLI prints its process
+ID. Send `SIGUSR1` on POSIX or `SIGBREAK` on Windows to request a pause after
+the active action; its result is retained and the session returns in `paused`
+state. `SIGINT` (Ctrl+C) and `SIGTERM` interrupt the run. To request a pause
+from another CLI process or the Telegram bridge, use
+`multiplexer pause TASK_ID --expected-revision REVISION`. It verifies the
+headless run lease's process identity and works when that CLI process owns one
+built-in task; use the original terminal's signal for a parallel built-in batch.
+This does not pause an external CLI process; use `multiplexer stop` to stop it.
+
+Use repeatable `--tool-name NAME` options to restrict one run to selected
+host-available tools. Selected `browser_*` tools require global storage and
+approval in the local terminal for every action; `--yes` does not approve
+browser actions. Without a tool selection, the run can use all enabled native
+tools and any separately selected MCP tools.
+
+Use repeatable `--disable-agent NAME`, `--disable-skill NAME` and
+`--disable-tool NAME` options to exclude resources for one run or resume. These
+overrides narrow the current invocation. Use `--enable-agent NAME`,
+`--enable-skill NAME` and `--enable-tool NAME` to override a matching global
+disable for that run or resume. Both forms are shown in the approval summary;
+they do not edit the global resource library or persist to the session.
+Browser tools still require explicit `--tool-name` selection, and enabled MCP
+tools still require their connection through `--mcp`.
+
+Manage saved-session resource switches with `resources session list SESSION_ID`,
+`resources session set SESSION_ID skills|agents|tools NAME on|off`, and
+`resources session agent SESSION_ID NAME|auto`. These actions require local
+confirmation unless `--yes` is supplied and append a resource-policy event to
+the native session. The policy applies on later direct CLI resumes, built-in
+Multiplexer task resumes, and Telegram resumes of that session. A one-run
+`--enable-*` option can override the matching saved disable. Resource switches
+only filter context or tools; they do not grant permissions. Completed or
+running sessions and sessions with a pending model turn cannot be changed.
+VS Code's separate workspace-state resource switches are not migrated into the
+CLI session policy.
+
+Manage saved browser-flow templates with `browser-flows list`,
+`browser-flows export --output FLOWS.json`, and
+`browser-flows import --input FLOWS.json [--workspace-index N]`. The commands
+use the CLI flow directory under `--global-storage` (or
+`RABBITHOLE_GLOBAL_STORAGE`). Export writes a new archive file. Import validates
+the bounded versioned archive, merges flows without deleting existing ones,
+skips identical IDs, and asks before adding flows; a conflicting ID is rejected
+until the conflict is resolved. These flow templates contain no saved typed
+values and reject URLs with credentials, query strings or fragments.
+
+Edit a native visual workflow without a webview by applying a bounded JSON
+operation file. First run `workflows list` and use the matching workflow's
+`sha256`; edits require an explicit `--scope project|global` and that reviewed
+hash. Project edits apply to native JSON workflow files, while global edits use
+`--global-storage` or `RABBITHOLE_GLOBAL_STORAGE`:
+
+```sh
+rabbithole --workspace /path/to/project workflows list
+rabbithole --workspace /path/to/project workflows edit deploy \
+  workflow-edits.json --scope project --expected-hash SHA256_FROM_LIST
+```
+
+The edit file is a JSON object with an `operations` array (1–100 operations).
+Supported operations are `set` for workflow name/description/inputs, `add`,
+`update`, `duplicate`, `remove`, `connect`, `disconnect`, and `move` for nodes
+and dependency edges. `add` and `update` accept only the native node fields
+`label`, `kind`, `ref`, `args`, `dependsOn`, `onFailure`, `timeoutMs` and
+`condition`; `update` also accepts an explicit `timeoutMs: null` to clear the
+timeout. Each operation has an `op` field; other fields are specific to its
+operation, such as `{"op":"connect","from":"plan","to":"review"}` or
+`{"op":"update","id":"plan","patch":{"label":"Plan changes"}}`.
+The CLI validates the final dependency graph and saves it in
+`suite-tool-workflow/v2`. The edit file is inert data: this command does not run
+the workflow. A local confirmation is required unless `--yes` is supplied, and
+the reviewed content hash prevents overwriting a workflow changed since it was
+listed.
+
+Edit an n8n graph with `workflows edit-n8n ID OPERATIONS.json` using the same
+listed hash, explicit scope and local confirmation. Operations can change the
+workflow name/description, add/update/remove nodes, add/remove individual
+connections, or replace the complete connection map. Node additions use full
+n8n node objects; connections specify source/output type and index, plus target
+node/input type and index, so branch and typed-port connections stay explicit.
+Node parameter updates replace the complete parameters object, matching the
+designer's JSON inspector.
+For example:
+
+```json
+{
+  "operations": [
+    { "op": "update-node", "name": "Notify", "patch": { "parameters": { "message": "Ready" } } },
+    { "op": "connection.add", "from": "Trigger", "outputType": "main", "outputIndex": 0, "to": "Notify", "inputType": "main", "inputIndex": 0 }
+  ]
+}
+```
+
+Edits preserve other n8n workflow data and remain local JSON changes; they do
+not publish or execute the workflow. Graph presentation remains in the editor.
+
+New runs can opt into bounded role delegation with `--multi-agent`. It enables
+the built-in architect, implementer, tester, reviewer and optimizer roles, with
+at most three concurrent children, 500 delegated model calls and 60 child steps
+per run. A child needs the task request, role permission and parent permission
+for edits or commands; Plan mode keeps children read-only. The team policy is
+recorded in the session, so resume uses the saved roles and budgets. Role models
+use the existing Plan, review and Judge routes where configured and the primary
+route otherwise. Project rules, selected skills and Agent Profile instructions
+are passed to children as reference context, with the assigned role supplying
+the child persona. The run approval summary displays whether team delegation is
+enabled.
+
+For new runs, `--multi-agent-config roles.json` supplies custom role prompts,
+model IDs, permission ceilings and team budgets without writing CLI settings.
+The file is limited to 64 KiB and 16 roles; a top-level run also requires
+`--multi-agent`. For a new built-in Multiplexer task or all-built-in task batch,
+pass the same file when each task has delegation enabled, or set `enabled: true`
+in the file to enable it for that invocation. Batch configuration is rejected
+when it includes external CLI tasks or saved-session resumes. Each task approval
+shows the selected roles, prompts, model IDs, permission ceilings and budgets.
+Resumed sessions use the role policy saved with the session. For example:
+
+```json
+{
+  "maxConcurrency": 2,
+  "maxModelCalls": 80,
+  "maxChildSteps": 30,
+  "roles": [
+    { "id": "planner", "title": "Planner", "enabled": true, "model": "", "instructions": "Map the work into small independent tasks.", "allowEdits": false, "allowCommands": false },
+    { "id": "implementer", "title": "Implementer", "enabled": true, "model": "", "instructions": "Implement the assigned change.", "allowEdits": true, "allowCommands": false }
+  ]
+}
+```
+
+The paired Telegram bridge can also run outside VS Code. Keep the bot token in
+an environment variable and start the foreground service from a terminal:
+
+```sh
+export RABBITHOLE_TELEGRAM_BOT_TOKEN="..."
+rabbithole --workspace /path/to/project --telegram-storage ~/.config/rabbithole-cli/telegram \
+  --transport openai --endpoint https://api.example.test/v1/chat/completions \
+  --model example-model --allow-edits telegram serve
+```
+
+The CLI prints a one-time pairing code; send `/pair CODE` to the bot from a
+private chat. The token is read from the environment and never written to the
+CLI state directory. Pairing and polling offsets are stored in that private
+directory. `/run` and `/resume` requests always require approval in the local
+terminal; `--yes` does not approve phone requests. Tool, browser and MCP actions
+still use their own local review checks. The CLI bot supports `/task <id> status`
+and `/task <id> stop`; stopping an active CLI task requires local terminal
+approval. Task pause is not available from this bot. Without an interactive
+terminal, remote run/resume and task-stop requests fail closed, while status,
+sessions, run pause/stop, and task status remain available. Keep the process
+running for the bot to remain connected; it does not schedule work while
+stopped. Only one CLI poller can use a storage directory at a time; a second
+`telegram serve` exits with an error. `telegram status` reports whether a
+poller is running, pairing state, and whether the configured token environment
+variable is set, without printing the token. `telegram disconnect` gracefully
+stops that poller before clearing the paired chat and polling offset; it leaves
+the token in the environment.
+
+```sh
+rabbithole --telegram-storage ~/.config/rabbithole-cli/telegram telegram status
+rabbithole --telegram-storage ~/.config/rabbithole-cli/telegram telegram disconnect
+```
+
+CLI pairing data is separate from VS Code SecretStorage and is not included in
+configuration archives.
+
+```sh
+export OPENAI_API_KEY="..."
+rabbithole --workspace /path/to/project run --transport openai \
+  --endpoint https://api.example.test/v1/chat/completions --model example-model \
+  --allow-edits --allow-commands --allow-command npm \
+  --goal "Implement the requested change"
+
+rabbithole --workspace /path/to/project run --multi-agent --allow-edits \
+  --goal "Implement the requested change with a bounded role group"
+
+rabbithole --workspace /path/to/project --global-storage /path/to/globalStorage/bdug.rabbithole \
+  run --project-memory --goal "Continue the project's documented migration"
+
+rabbithole --workspace /path/to/project run --tool-name read_file \
+  --tool-name browser_navigate --global-storage ~/.config/rabbithole \
+  --goal "Inspect the project documentation site"
+
+rabbithole --workspace /path/to/project sessions
+rabbithole --workspace /path/to/project show SESSION_ID --limit 40
+rabbithole --workspace /path/to/project context SESSION_ID
+rabbithole --workspace /path/to/project output SESSION_ID
+rabbithole --workspace /path/to/project output SESSION_ID JOB_ID --stream stderr --offset 12000
+rabbithole --workspace /path/to/project review SESSION_ID
+rabbithole --workspace /path/to/project review SESSION_ID --diagnostics-file .codex/editor-context.json
+rabbithole --workspace /path/to/project followups SESSION_ID
+rabbithole --workspace /path/to/project followups SESSION_ID --include-pull-request
+rabbithole --workspace /path/to/project resume SESSION_ID --follow-up "Continue after reviewing the receipts"
+rabbithole --workspace /path/to/project export SESSION_ID --output session.json
+rabbithole --workspace /path/to/project package SESSION_ID --output result.zip
+rabbithole --workspace /path/to/project tools
+rabbithole --workspace /path/to/project tool new read_file '{"path":"README.md"}'
+rabbithole --workspace /path/to/project tool new tool_list '{}'
+rabbithole --workspace /path/to/project tool new tool_read '{"id":"format-check"}'
+rabbithole --workspace /path/to/project tool new tool_save --arguments-file reusable-tool.json --allow-edits
+rabbithole --workspace /path/to/project tool new tool_run --arguments-file reusable-tool-input.json --allow-commands --allow-command python3
+rabbithole --workspace /path/to/project agents list
+rabbithole --workspace /path/to/project skills list
+rabbithole --workspace /path/to/project workflows list
+rabbithole --workspace /path/to/project workflows prompt my-workflow
+rabbithole --workspace /path/to/project workflows export my-n8n-workflow --output my-n8n-workflow.json
+rabbithole --workspace /path/to/project workflows run-relay my-workflow --input workflow-inputs.json
+rabbithole --workspace /path/to/project --mcp-storage ~/.config/rabbithole/mcp --mcp CONNECTION_ID --allow-commands workflows run my-workflow --input workflow-inputs.json
+rabbithole --workspace /path/to/project workflows publish-n8n my-n8n-workflow --n8n-api-base https://example.app.n8n.cloud/api/v1
+rabbithole --workspace /path/to/project run --disable-tool delete_file --disable-skill risky-automation --goal "Review the changes"
+rabbithole --workspace /path/to/project profile validate team.agent-profile.json
+rabbithole --workspace /path/to/project profile new maintenance "Repository maintenance" --output maintenance.agent-profile.json
+rabbithole --workspace /path/to/project profile edit maintenance.agent-profile.json maintenance-patch.json --output maintenance-v2.agent-profile.json
+rabbithole --workspace /path/to/project profile draft --goal "A profile for repository maintenance" --output maintenance.agent-profile.json
+rabbithole --workspace /path/to/project profile draft --goal "A profile for repository maintenance" --research-model purpose-model
+rabbithole specification draft --input specification-request.json --output draft-spec.md
+rabbithole --workspace /path/to/project run --profile maintenance.agent-profile.json --attach docs/architecture.pdf --goal "Summarize this design"
+rabbithole --workspace /path/to/project run --editor-context-file editor-context.json --goal "Review the open file and current diagnostics"
+rabbithole --global-storage /path/to/globalStorage/bdug.rabbithole resources list
+rabbithole --global-storage /path/to/globalStorage/bdug.rabbithole resources sources discover mcp-official-registry --query "search terms"
+rabbithole --mcp-storage ~/.config/rabbithole/mcp mcp connect private-mcp.json
+rabbithole --mcp-storage ~/.config/rabbithole/mcp mcp list
+rabbithole --mcp-storage ~/.config/rabbithole/mcp mcp tools CONNECTION_ID
+rabbithole --mcp-storage ~/.config/rabbithole/mcp run --mcp CONNECTION_ID --allow-commands --allow-edits --goal "Use the approved project tools"
+rabbithole --rag-storage ~/.config/rabbithole/rag rag profiles save rag-profile.json
+rabbithole --rag-storage ~/.config/rabbithole/rag rag profiles activate qdrant
+rabbithole --rag-storage ~/.config/rabbithole/rag rag tool on
+rabbithole --workspace /path/to/project rag sources add docs
+rabbithole --workspace /path/to/project rag sources propose --output chunk-plans.json
+rabbithole --workspace /path/to/project rag sources propose --relay-worker --output chunk-plans.json
+rabbithole --workspace /path/to/project rag targets set qdrant
+rabbithole --workspace /path/to/project rag index staged --plans-file chunk-plans.json
+rabbithole --workspace /path/to/project run --rag --goal "Use the configured knowledge base"
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared shared configure --input shared-store.json
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared shared connect
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared migrate-files
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared sync
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared conflicts
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared board migrate
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared board status
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared board import --expected-revision SHARED_REVISION --expected-local-revision LOCAL_REVISION
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared board publish --expected-revision SHARED_BASE_REVISION --expected-local-revision LOCAL_REVISION
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared sessions migrate
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared sessions status
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared sessions import SESSION_ID
+rabbithole --shared-storage ~/.config/rabbithole-cli/shared --workspace /path/to/project shared sessions publish SESSION_ID --expected-revision REVISION
+rabbithole --workspace /path/to/project run --handoff-mode auto \
+  --continuation-endpoint https://api.example.test/v1/chat/completions \
+  --continuation-model stronger-model --detector-model readiness-model \
+  --goal "Implement and verify the requested change"
+rabbithole --workspace /path/to/project snapshot create --label "Before refactor"
+rabbithole --workspace /path/to/project snapshot list
+rabbithole --workspace /path/to/project memory search --project product --query "deployment decision"
+rabbithole --global-storage /path/to/globalStorage/bdug.rabbithole --workspace /path/to/project memory list --project product
+rabbithole --workspace /path/to/project knowledge refresh --project product
+rabbithole --workspace /path/to/project knowledge export --project product --output graph.json
+rabbithole --workspace /path/to/project knowledge query --project product --query "worker lifecycle"
+rabbithole --workspace /path/to/project knowledge annotate --project product --node-id NODE_ID --text "Review this module" --expected-revision GRAPH_REVISION
+rabbithole --workspace /path/to/project scripts write new task.py --input task.py --expected-hash missing --allow-edits --allow-commands --allow-command python3
+rabbithole --workspace /path/to/project scripts list SESSION_ID
+rabbithole --workspace /path/to/project scripts run SESSION_ID task.py --interpreter python3 --allow-command python3
+rabbithole --workspace /path/to/project multiplexer list
+rabbithole --workspace /path/to/project multiplexer plan --goal "Split this migration into reviewable tasks" --output team-plan.json --template-file team-template.json
+rabbithole --workspace /path/to/project multiplexer flow import --input team-plan.json --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer resolve TASK_ID --text "What should I check next?" --yes
+rabbithole --workspace /path/to/project multiplexer tracker sync --input tracker-source.json --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer tracker publish TASK_ID --input tracker-source.json --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer tracker publish TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer create --input task.json --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer message TASK_ID --message-kind handoff --text "Review the updated API contract" --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer inbox list TASK_ID
+rabbithole --workspace /path/to/project multiplexer inbox accept TASK_ID MESSAGE_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer comment TASK_ID --text "Checked the task inputs" --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer queue TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer retry TASK_ID --expected-revision BOARD_REVISION --yes
+rabbithole --workspace /path/to/project multiplexer reconcile --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer run-queue --expected-revision BOARD_REVISION --yes
+rabbithole --workspace /path/to/project multiplexer run-queue --expected-revision BOARD_REVISION --parallel-cli --parallel-limit 4 --yes
+rabbithole --workspace /path/to/project multiplexer run-queue --expected-revision BOARD_REVISION --parallel-builtin --parallel-limit 4 --multi-agent-config roles.json
+rabbithole --workspace /path/to/project multiplexer schedule TASK_ID --at 2026-12-10T18:30:00+01:00 --expected-revision BOARD_REVISION --yes
+rabbithole --workspace /path/to/project multiplexer run-due --expected-revision BOARD_REVISION --yes
+rabbithole --workspace /path/to/project multiplexer watch --watch-interval 30
+rabbithole --workspace /path/to/project multiplexer run TASK_ID --expected-revision BOARD_REVISION --yes
+rabbithole --workspace /path/to/project multiplexer run TASK_ID --expected-revision BOARD_REVISION --multi-agent-config roles.json
+rabbithole --workspace /path/to/project multiplexer run-queue --expected-revision BOARD_REVISION --multi-agent-config roles.json
+rabbithole --workspace /path/to/project multiplexer run-due --expected-revision BOARD_REVISION --multi-agent-config roles.json
+rabbithole --workspace /path/to/project multiplexer answer TASK_ID --text "The API key is configured in the staging environment" --expected-revision BOARD_REVISION --yes
+rabbithole --workspace /path/to/project multiplexer pause TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project --global-storage /path/to/rabbithole-profile multiplexer stop TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer approve TASK_ID --expected-revision BOARD_REVISION --yes
+rabbithole --workspace /path/to/project multiplexer worktree prepare TASK_ID --base head --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer worktree inspect TASK_ID
+rabbithole --workspace /path/to/project multiplexer worktree diff TASK_ID
+rabbithole --workspace /path/to/project multiplexer worktree hunks
+rabbithole --workspace /path/to/project multiplexer worktree apply-hunks --input selected-hunks.json --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project --global-storage /path/to/rabbithole-profile multiplexer worktree setup TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project --global-storage /path/to/rabbithole-profile multiplexer worktree teardown TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer worktree merge TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer worktree close TASK_ID --expected-revision BOARD_REVISION
+rabbithole --workspace /path/to/project multiplexer flow export --output plan.json
+rabbithole --workspace /path/to/project python-env list
+rabbithole --workspace /path/to/project python-env create --env-name data --python-version 3.12
+rabbithole --workspace /path/to/project python-env install --env-name data httpx pydantic
+rabbithole --workspace /path/to/project python-env freeze --env-name data
+```
+
+`multiplexer plan` uses the shared three-round team planner with no tools. It
+does not start the native worker or change the task board. It requires approval
+before sending the goal and bounded local Git facts to the
+selected Planning or primary model route, then writes a new inert Flow JSON
+file. Review or edit that file before `multiplexer flow import`; import has its
+own revision check and confirmation, adds drafts only, and never starts runs.
+`--template-file` optionally applies a bounded reusable task template to each
+draft. The file is resolved from `--workspace`, limited to 64 KiB, and validated
+with the same task-template schema as the VS Code UI. Templates with custom
+delegation roles also require `--multi-agent-config` so role IDs can be checked
+against enabled roles; both files are resolved from `--workspace`. The Flow is
+inert, while template permissions and auto-approval settings remain attached to
+its task drafts and should be reviewed before import or queueing. Planning
+redacts secret-like template text before sending it to the model. The planner
+does not read VS Code settings or persistent queue preferences.
+
+The template file uses the normalized global-template shape:
+
+```json
+{
+  "id": "reviewable-change",
+  "name": "Reviewable change",
+  "title": "Implement a reviewable change",
+  "goal": "Implement the assigned work and report what changed.",
+  "mode": "build",
+  "edits": false,
+  "commands": false,
+  "reviewRequired": true,
+  "autoApproveRun": false
+}
+```
+
+`specification draft` uses the VS Code questionnaire protocol without starting
+a native worker or inspecting project files; it reads only the explicitly
+supplied request JSON. Its `--input` file is a regular JSON
+file (up to 64 KiB, resolved from `--workspace` or the current directory) with
+`command` and optional `answers` fields; answer keys
+are `outcome`, `scope`, `constraints`, `acceptance`, `verification` and
+`questions`. The command is limited to 30,000 characters and each answer to
+4,000. The request is shown for local confirmation before one tool-free model
+call; `--yes` confirms noninteractively. Use `--specification-*` options or
+`CODINGAGENT_SPECIFICATION_*` variables to choose a route. The default output is
+a Markdown draft; `--format json` writes the structured specification instead.
+`--output` creates a new file relative to the same base and refuses to overwrite an existing one. Without
+`--output`, the result is returned as JSON, including Markdown when selected.
+Requirements, tasks and verification remain proposed draft content; no checks
+are run and the command does not start a coding session.
+
+For example, `specification-request.json` can contain:
+
+```json
+{
+  "command": "Add a CLI command that exports selected project reports.",
+  "answers": {
+    "outcome": "Maintainers can generate a reviewable report from a terminal.",
+    "scope": "CLI input validation and a new Markdown output file.",
+    "constraints": "Do not edit source reports or claim checks were run.",
+    "acceptance": "A valid request produces a structured draft with observable criteria.",
+    "verification": "Propose checks; do not execute them.",
+    "questions": "Which report formats should be supported?"
+  }
+}
+```
+
+`python-env` bridges to the existing `codingagentlib` Python runtime and does
+not start the Rust worker or contact a model. It requires Python 3.10+ and the
+Python SDK installed in that interpreter, or a source checkout (the CLI adds
+the checkout root to `PYTHONPATH` automatically). Use `--python-command` or
+`RABBITHOLE_PYTHON` to select the Python executable. Managed environments live
+under the Python runtime's private `.suite-agent/pyenvs` directory; `uv` is
+preferred, with `venv` and `pip` as the fallback. `--allow-command` values are
+passed to the Python runtime's executable policy; without them it uses its
+standard `uv`, `python3`, and `python` candidates. Package arguments are passed
+as literal argv values and validated as PEP 508 package requirements.
+`--python-version` needs `uv` and must pass the selected `--allow-command`
+policy when one is supplied. The returned JSON is capped at 16 MiB; larger
+environment inventories fail rather than being truncated.
+
+`snapshot` exposes the extension's local workspace snapshots. Creation, deletion
+and restore show the affected workspace and files and require confirmation or
+`--yes`; restore can overwrite changed files and delete files created after the
+snapshot. `memory` manages the extension's local project-memory notes. Pass
+`--global-storage` (or `RABBITHOLE_GLOBAL_STORAGE`) to use the same store as an
+extension install. Saves read a JSON note file and use revision checks for
+updates; writes and deletes require confirmation or `--yes`. These commands do
+not synchronize through a configured shared database. Add `--project-memory` to
+a built-in `run`, `resume`, `multiplexer run TASK_ID`, `multiplexer run-queue`,
+or `multiplexer run-due` to search the current project's notes for each task
+goal, include up to six matching or pinned references in the model request, and
+bind that revisioned note snapshot to the session. Queue recall requires all
+tasks in the selected batch to use the built-in executor.
+This opt-in requires global storage; `--project` selects the same namespace
+used by `memory` commands. Memory text is user-managed reference data, not
+instructions, permission or verification.
+
+`multiplexer` reads and updates the local `.codingagentlib/multiplexer/board-v1.json`
+board using the extension's task model. Every board mutation requires the
+revision from the latest `multiplexer list`; task creation, updates, queueing,
+archive and delete show a summary and require confirmation or `--yes`. Queueing
+marks a task ready but does not start it. Flow import creates inert task drafts;
+Flow export omits run state. `message`, `inbox accept|dismiss`, and `comment` add
+task handoffs/status requests, accept or dismiss pending input, and keep board
+discussion; an accepted handoff becomes untrusted context for the next explicit
+task run. `multiplexer answer` resumes a paused built-in task with its saved
+session after showing the pending question and answer in the normal run
+approval; answers are limited to 6,000 bytes. It does not answer external CLI
+tasks or start a task without a pending question.
+`multiplexer resolve TASK_ID` opens a temporary, tool-free chat for a paused,
+failed or interrupted built-in task with a saved session. With a terminal, omit
+`--text` to exchange several messages in memory until `/exit`; use `--text`
+for one request. Each message shows the task, configured headless route policy
+and request before sending, and non-interactive use requires `--yes`. The chat uses
+the bounded saved-session transcript and does not change the task or session.
+Browser-login providers are unavailable; saved non-default task providers must
+be matched by the explicit CLI route options.
+Review its reply, then use a separate `multiplexer run TASK_ID --follow-up
+TEXT --expected-revision REVISION` command to resume under the normal run
+approval.
+`multiplexer tracker sync` reads up to 1000 issues across at most 10 provider
+pages, imports new issues as local drafts and refreshes linked task titles/goals
+using their saved field hashes. It reports when the 10-page cap leaves more
+source records to read. The local board still holds at most 100 tasks.
+Supply provider and
+project settings in a small JSON file, for example:
+
+```json
+{
+  "provider": "linear",
+  "target": "TEAM_ID"
+}
+```
+
+For Jira, Azure DevOps, YouTrack, OpenProject and Redmine, also set `baseUrl`;
+Jira Cloud needs `jiraUser`. GitHub Projects needs `projectId`; publishing a
+new issue also needs `--target owner/repository` if the source file has no
+target. The source file rejects unknown fields, including credentials. Each
+sync or publish asks for the token through hidden terminal input; it is not
+written to the board or a CLI config file. These actions require the local
+Suite server tracker bridge and the Rust tracker MCP binary. Pass
+`--relay-url` to select the local Suite server when it is not at
+`RABBITHOLE_RELAY_URL` or `http://127.0.0.1:8000/api/chat`.
+
+Tracker actions require `--expected-revision` from the latest `multiplexer
+list`, and no task may be running. Sync never deletes tasks or imports remote
+status as local lifecycle state. It preserves local-only title/goal edits and
+reports two-sided conflicts without overwriting either side. `multiplexer
+tracker publish TASK_ID` creates an issue for an unlinked task or updates only
+the title and goal of a linked issue, after showing the data transfer and
+asking for confirmation. A timeout is not retried; inspect the provider before
+trying the write again. Task status, permissions, comments and sprint state are
+not synchronized.
+Interrupted external CLI tasks require `multiplexer retry` before queueing: it
+shows the saved worktree branch, commit count and changed paths, then queues a
+fresh attempt only after approval. It never starts the process; use `run` for
+the separate launch approval.
+`multiplexer run-queue` snapshots the queued task IDs, orders prerequisites
+before dependents, and runs ready tasks sequentially. Built-in tasks marked
+`autoApproveRun` in the saved board skip the task-level launch prompt, matching
+the VS Code task setting; browser and MCP actions still use their own reviews.
+Other tasks receive the normal launch approval. The queue stops at the first
+decline, failure, cancellation or review gate, and leaves later tasks queued.
+Use `--parallel-cli` or `--parallel-builtin` to opt into ready batches, with
+`--parallel-limit 1`, `2`, `4` or `8` setting the maximum batch size (default
+8). Every task
+in a parallel batch needs a distinct prepared worktree and completed
+prerequisites. Parallel external CLI batches use detached CLI tasks and clean
+worktrees; terminal-mode tasks continue sequentially. The CLI reviews the whole
+batch before launch and serializes task-scoped board updates. Built-in tasks
+still follow their saved run-approval setting, and browser or MCP actions still
+receive individual review. Parallel mode is invocation-only; sequential
+execution remains the default. Terminal-mode CLI tasks cannot be combined with
+`--jsonl`.
+`multiplexer pause TASK_ID --expected-revision REVISION` can request an
+action-boundary pause for one running built-in task owned by a headless CLI. It
+checks the board revision and run process identity before sending the platform
+pause signal. It refuses to signal when that process owns multiple built-in
+tasks, because the signal would pause the whole batch. External CLI tasks can
+be stopped with `multiplexer stop` but cannot be paused.
+`multiplexer schedule TASK_ID --at ISO-8601` saves a one-time run time (one
+minute to one year ahead); `unschedule` returns it to the queue. A scheduled
+task runs only when `multiplexer run-due` is invoked at or after its due time.
+That command snapshots the due set when it starts, runs those tasks in order
+through the normal task-level approval, and stops after the first task that
+does not complete. Built-in tasks with saved `autoApproveRun` skip that prompt;
+browser and MCP action reviews still apply. Tasks reaching their due time during
+the invocation wait for the next `run-due`. A closed terminal cannot run
+scheduled work; invoke `run-due` from a foreground terminal or an external
+system scheduler, and refresh the board revision before each invocation.
+`multiplexer watch` is a foreground alternative: it rereads the board at the
+configured poll interval (1–300 seconds, default 30), starts due tasks through
+the same approval and saved auto-approval rules, and keeps watching for later
+schedules. Stop it with Ctrl-C or SIGTERM. Run it in a terminal or supervise it
+with the operating system if it should stay active after the shell closes.
+
+Task JSON accepted by `multiplexer create` and `multiplexer update` includes the
+same `inputSchema` and `outputSchema` fields as the VS Code task editor. Set
+`autoRestartOnHostRestart: true` on a detached external CLI task to opt into one
+automatic retry after a host interruption. Schemas
+are bounded object schemas with nested objects and primitive string, number,
+integer and boolean fields. Each input-schema property is keyed by a selected
+prerequisite task ID and describes that task's `resultData`; the CLI checks the
+dependency IDs, required fields and producer/consumer schema compatibility
+before saving or running the task. Completed structured results are passed to
+the next task as untrusted JSON context. A task with an output schema must end
+with one raw JSON object in its final summary. The CLI parses and validates it
+before saving and returning `resultData`; invalid output fails the task and
+keeps dependents blocked. External CLI tasks cannot use structured data ports.
+
+The CLI can run a queued built-in task after showing its provider route,
+permissions, tool/skill selection, dependencies and verification checks. It
+records a task attempt, saved session ID, result status and provider-reported
+usage on the board. A task configured for result review remains in `review`
+until `multiplexer approve` confirms it and unblocks dependents. Before other
+Multiplexer actions, the CLI automatically reconciles headless-owned attempts
+unless a supplied `--expected-revision` is stale; explicit `recover` and
+`reconcile` commands bypass this pass. Verified dead
+built-in attempts and terminal CLI attempts become interrupted; detached CLI
+runtime receipts update completed outcomes. Live process state, VS Code-owned
+attempts marked running, and missing or unverifiable leases are left untouched.
+The CLI reports deferred attempts and keeps revision checks on its own board
+writes.
+`multiplexer recover` checks a dead task against its process lease.
+`multiplexer reconcile`
+scans all headless-owned attempts marked running and applies the same checks to
+each one under revision guards; live attempts are reported, and unverifiable
+leases or runtime receipts are deferred for inspection. Both commands need no
+native worker. Detached-task reconciliation needs the matching global storage.
+Normal Multiplexer CLI invocations also reconcile verified stale attempts at
+startup (except explicit `recover` and `reconcile` commands). If a detached CLI
+task has `autoRestartOnHostRestart: true`, startup starts its one saved-policy
+retry without another launch prompt only when the supervisor confirms both old
+processes are gone, no other task is running, prerequisites remain complete,
+the prepared branch is unchanged and clean, and any setup receipt is current.
+The retry runs under a detached supervisor; `watch` holds due schedules while
+it remains active. A skipped retry consumes the one-time allowance and leaves
+an explanation on the interrupted task. Without a safe restart, use explicit
+recovery after reviewing the worktree; `multiplexer retry` queues a fresh
+process for a separate approved `run` or `run-due` launch. Inspect the saved
+session before resuming a built-in task.
+Built-in tasks can use bounded team delegation when their saved task has
+`multiAgent: true`. New CLI task sessions support the headless default roles and
+the task's selected subset. Pass `--multi-agent-config roles.json` to a new
+built-in task run or an all-built-in task batch to supply custom roles and
+budgets; the file can also set `enabled: true` to enable delegation for that
+invocation. Batch configuration is rejected if the batch contains external CLI
+tasks or saved-session resumes. Sessions already created in VS Code resume
+with their saved role definitions and budgets. The launch summary displays
+the role prompts, model IDs, permissions and resource limits used.
+Detached external CLI tasks also run from their ready task
+worktree. They require `--global-storage` (or `RABBITHOLE_GLOBAL_STORAGE`) and
+use the extension's detached supervisor, private MCP status tools, bounded
+redacted output, execution receipt and process recovery. The run approval shows
+the expanded executable and arguments, worktree, timeout and execution
+boundary; `--yes` explicitly approves that run. Interrupted external CLI tasks
+can be retried as fresh processes after the supervisor confirms the old process
+is gone. External CLI execution does not require the native worker or a model
+provider route. `multiplexer stop` can signal an orphaned detached CLI through
+the supervisor socket; use `multiplexer recover` afterward to record its final
+receipt if the original CLI process no longer owns the run. `multiplexer
+run` also supports tasks configured for Interactive VS Code terminal mode by
+launching their literal executable and arguments as a foreground child in the
+calling terminal. Terminal output is inherited directly and is not captured,
+redacted or stored; `--jsonl` is unavailable for that run. It needs no
+`--global-storage`. `multiplexer stop` can signal its verified process group
+when running non-interactively or its direct child in a live terminal; `recover`
+checks the saved process
+identity before marking a dead attempt interrupted.
+`multiplexer
+worktree setup|teardown` runs a configured
+prepared-worktree command only after displaying its expanded arguments,
+environment metadata and execution boundary. These commands require the same
+global storage path for the shared port registry; successful setup receipts
+gate task launch, and a current successful teardown receipt gates worktree
+close. Their output is secret-redacted and bounded, and failures leave the
+worktree available for inspection. `worktree hunks` lists bounded IDs for
+diffs across ready task worktrees; `worktree apply-hunks` accepts a JSON array
+of those IDs, shows the exact patch preview, rechecks the selection after
+approval and applies it to a clean base workspace and Git index without a
+commit. This path does not use a shared workspace database. `multiplexer
+worktree`
+can prepare task branches from committed HEAD, the fetched origin default branch
+or an origin pull request, then inspect/diff, merge committed changes into the
+local Git base, and close clean worktree directories. Each mutation shows the
+target and requires confirmation or `--yes`; remote bases contact `origin` only
+after approval. `--allow-dirty-base` explicitly starts from the committed remote
+or local base and excludes uncommitted base-workspace changes. Built-in tasks
+with ready worktrees run inside those isolated directories. Merge updates local
+Git directly and does not commit through a shared workspace database. CLI task
+queue execution remains local and sequential. Built-in tasks support the
+headless default delegation roles, task answers, task-resolution chat, task
+inbox handoffs and typed data ports. Closed-terminal schedules still require
+an active `run-due` invocation; shared-board writes and persistent custom
+Multiplexer role editing remain unavailable.
+
+`shared configure` reads a JSON file containing `provider`, `endpoint`,
+`collection`, `tenantId`, `workspaceId` and optional `apiKeyEnv`. It stores that
+non-secret configuration and per-workspace sync state under
+`--shared-storage` (default `RABBITHOLE_SHARED_STORAGE`, then the platform CLI
+config directory). The API key is read from the named environment variable,
+defaulting to `RABBITHOLE_SHARED_API_KEY`; it is never saved by this CLI.
+For example, `shared-store.json` can contain:
+
+```json
+{
+  "provider": "qdrant",
+  "endpoint": "https://qdrant.example.test",
+  "collection": "rabbithole_workspace",
+  "tenantId": "team-blue",
+  "workspaceId": "product-repo",
+  "apiKeyEnv": "TEAM_QDRANT_KEY"
+}
+```
+
+Set `TEAM_QDRANT_KEY` in the environment before connecting.
+`shared connect` explicitly confirms before creating or verifying the provider
+schema and workspace manifest. `shared status` reports local configuration;
+`shared verify` checks the remote schema. `shared migrate-files` uploads the
+workspace's regular files, including `.env` files, after showing a count and
+byte total; local files remain in place. `shared sync` uploads local changes
+and pulls shared files into the workspace. Both commands require confirmation,
+keep a private local synchronization cursor, and use a local process-identity
+lock so two CLI processes do not overwrite that cursor. If a CLI crashes,
+`shared recover-lock --expected-revision HASH` can remove the lock only after
+the previous process is verified gone. `shared conflicts` lists concurrent
+remote file revisions and their fingerprint; `shared resolve PATH --choice
+local|REVISION --expected-revision HASH` requires that fingerprint and
+confirms before choosing bytes. A closed CLI does not synchronize in the
+background.
+
+Shared Multiplexer board commands can inspect remote revisions, migrate the
+local board once, import a reviewed shared revision into an empty local board,
+publish a complete local board as a child of a reviewed shared revision, or
+resolve sibling revisions by selecting a saved version. Use the local and
+shared revision values reported by `shared board status`; import and publish
+require both `--expected-local-revision` and `--expected-revision`, and confirm
+the complete task data transfer before writing. Import refuses a nonempty local
+board or a shared board with running tasks. Publish refuses local running tasks
+and requires the shared revision to remain the single current head. Competing
+remote writes are retained as conflicts. These commands do not automatically
+synchronize subsequent local edits or run tasks from shared state.
+`shared sessions migrate` starts the local native
+worker, copies saved transcripts into immutable shared pages after confirmation,
+without sending a model request, and leaves local sessions in place.
+`shared sessions status|conflicts` lists remote session revisions; `resolve`
+selects one saved branch. `shared sessions import SESSION_ID` validates a
+conflict-free remote snapshot and copies it to the local native store as a
+paused session. Resume it with the ordinary `resume SESSION_ID` command.
+Afterward, `shared sessions publish SESSION_ID --expected-revision REVISION`
+can publish an event history that extends that exact shared snapshot as an
+immutable child revision; use the revision shown by `shared sessions status`.
+Concurrent updates remain visible as branches and require conflict resolution.
+Sessions are not synchronized automatically, and this CLI path does not include
+Multiplexer task worktree sessions. It still does not migrate or synchronize
+task worktrees, runtime files, project memory, browser flows, or follow-up
+suggestions. It uses a private CLI config and credential environment variable
+rather than VS Code settings and SecretStorage.
+Database logical IDs are not access controls; provider-side credential
+permissions remain required, and the adapters do not provide atomic
+multi-install writer fencing.
+
+When a built-in task explicitly selects `browser_*` tools, the CLI runs them in
+the headless Playwright browser. Each navigation, snapshot, click, type,
+screenshot or flow operation requires its own interactive approval, even after
+`multiplexer run --yes`. Install Chrome, Edge or the Playwright Chromium browser
+for the host. Set `--global-storage` (or `RABBITHOLE_GLOBAL_STORAGE`) to use the
+same `multiplexer-browser-flows` and `multiplexer-browser-artifacts` storage as
+the extension. Flow recordings omit typed
+values, and replay executes one action at a time with fresh input for recorded
+typing. The CLI uses an isolated headless browser context; it does not reuse a
+signed-in VS Code browser profile. Screenshots are saved for inspection. Pass
+`--input-modalities text,image` on a built-in `run`, `resume`, Telegram serve or
+Multiplexer task run to declare that the configured models accept images. The
+run approval shows this setting. It gates browser screenshot forwarding;
+explicit image files supplied with `--attach` retain their normal attachment
+behavior. After an individually approved
+`browser_screenshot` action, the CLI attaches that screenshot to later model
+requests while its receipt remains in the selected history view; the screenshot
+is size- and SHA-256-checked before sending. With the default `text` modality,
+screenshots remain local artifacts and are not sent to the model. The same
+modality declaration applies to every configured route for that invocation.
+
+`knowledge` exposes the Rust worker's project graph store: bounded source
+refresh, query, stats, ontology/history reads, graph export/import, ontology
+import, annotations, relationships and manual-node removal. Refresh and every
+graph write show a summary and require confirmation or `--yes`; writes other
+than refresh also require the revision from the current export. The graph lives
+in the workspace's private `.codingagentlib-rust` state directory and contains
+derived code/source references plus any manual annotations. Imported text is
+reference data, not project instructions.
+
+`scripts` exposes session-local managed Python scripts. `write`, `delete` and
+`run` require the target session's saved permissions; starting a write session
+with `new` requires `--allow-edits`, and running also requires saved command
+permission plus an allowlisted interpreter supplied to the CLI. Script writes
+use `--expected-hash` from a prior read (`missing` for a new path). `run` takes
+literal JSON argv from `--args-file`; it does not invoke a shell. Python
+environment creation/package installation and the extension's environment
+picker remain unavailable. Script receipts and output stay in the native
+session store and can be inspected with `output` while the session is usable.
+
+Direct `tool SESSION_ID|new TOOL_NAME` calls expose the native reusable tool
+operations `tool_list`, `tool_read`, `tool_save` and `tool_run`. The saved tool
+catalog is workspace-scoped in `.codingagentlib-rust/tools/`; shared database
+mode routes saves through its revisioned workspace mediator. `tool_save`
+requires edit permission and the current `expectedRevision`; `tool_run`
+requires command permission and an interpreter allowlisted for that invocation.
+Use `--arguments-file FILE` for a JSON object too large for a shell argument;
+it accepts a regular file up to 14 MiB, and reusable tool source remains capped
+at the Rust worker's 2 MiB limit. The `tool_save` confirmation shows source size
+and SHA-256 instead of printing the full source. Direct calls show the tool and
+arguments for local confirmation unless `--yes` is supplied. They do not
+execute during catalog listing or reading.
+
+Model handoff supports the extension's `off`, `shadow` and `auto` modes. A
+continuation role is optional; when configured, shadow mode asks the readiness
+evaluator but retains the primary model, while auto may switch once after
+evidence-backed readiness. The default evaluator is the primary model unless a
+detector route is supplied. Evaluator requests can incur additional provider
+calls. Resuming a session requires the same handoff mode and role identities
+that the session saved.
+Provider attempts and token counts reported by the provider are included in run
+results and JSONL events; the CLI does not estimate provider pricing.
+When a built-in `run` or `resume` fails with a provider error, the CLI prints the
+shared sanitized provider-recovery report to stderr. Add `--recovery-output
+PATH` to save the same JSON as a new file (existing files are never
+overwritten). It includes the saved session ID, retry/token counters and most
+recent history-budget metadata, while omitting credentials, endpoints, prompts,
+response bodies and raw exception text. Review this local diagnostic data
+before sharing it.
+Headless runs use the same compact history view as the extension by default.
+`--history-budget` sets its soft JSON-character budget (8,000–500,000; default
+80,000), and `--history-mode full` sends the full model history. This changes
+the model request only; the native session audit remains complete. Compaction
+preserves follow-ups and pinned records and exposes exact original offsets for
+`read_history`. `context SESSION_ID` previews retained event and character
+counts without contacting a model.
+
+Headless runs also expose the extension's Decision Model and completion Judge.
+`--decision-mode auto|off|assist|gate` defaults to `auto`: it is inactive without
+a decision route and uses advisory decisions when a route is configured. `gate`
+also asks the decision model to approve proposed actions and completions.
+`--judge-mode auto|off|complete|strict` defaults to `auto`: it is inactive
+without a judge route and checks complete outcomes when configured; `strict`
+judges every completed response. Use `--decision-*` and `--judge-*` route flags
+to override the model endpoint, transport, key environment variable, headers or
+relay profile independently. An explicitly enabled mode without a matching role
+route uses the primary provider. The CLI asks for these settings in run approval;
+decision and judge calls are additional provider requests and can incur costs.
+The corresponding `CODINGAGENT_DECISION_*` and `CODINGAGENT_JUDGE_*`
+environment variables are available for unattended invocations.
+
+```sh
+rabbithole --workspace /path/to/project run \
+  --decision-mode gate --decision-model decision-model \
+  --judge-mode complete --judge-model judge-model \
+  --goal "Implement and verify the requested change"
+```
+
+For a Streamable HTTP server, `private-mcp.json` has this shape; keep the file
+private (`chmod 600 private-mcp.json`):
+
+```json
+{
+  "name": "Project MCP",
+  "engine": "",
+  "transport": "http",
+  "endpoint": "https://mcp.example.org/mcp",
+  "headers": { "Authorization": "Bearer PROVIDER_TOKEN" }
+}
+```
+
+For stdio, set `transport` to `stdio` and provide `command`, literal `args`,
+optional `cwd`, and optional `env`. Shell interpolation is not used.
+
+RAG profiles are saved as private JSON, with credentials moved to a separate
+private CLI store. Profile input files containing API keys must have mode 600.
+For example:
+
+```json
+{
+  "provider": "qdrant",
+  "endpoint": "https://vectors.example.org",
+  "collection": "project-docs",
+  "namespace": "",
+  "searchMode": "hybrid",
+  "topK": 5,
+  "minScore": 0,
+  "apiKey": "PROVIDER_TOKEN",
+  "embeddingEndpoint": "",
+  "embeddingModel": "",
+  "embeddingApiKey": "",
+  "contentApiKey": ""
+}
+```
+
+`rag profiles activate PROVIDER` selects the active provider in the private CLI
+RAG store; it does not change VS Code settings or VS Code SecretStorage.
+`rag sources add` stages bounded UTF-8 files locally. `sources propose` sends
+bounded excerpts to the selected API or relay model without tools and returns a
+reviewable plan file. The optional `--research-transport`, `--research-endpoint`,
+`--research-model`, `--research-api-key-env`, `--research-headers-file`,
+`--research-profile-id` and `--research-profile-revision` flags select the VS Code
+Research & RAG purpose route for direct proposals; otherwise the primary route
+is used. Equivalent `CODINGAGENT_RESEARCH_*` variables are supported. Add
+`--relay-worker` to use the active profile in the local Suite relay; research
+route flags do not apply in that mode. The CLI starts one read-only, no-tools
+audit session per bounded source batch, with at most four batches running
+concurrently and a 30–180 second model-request timeout (180 seconds by default).
+`--relay-url` selects the loopback relay (default `RABBITHOLE_RELAY_URL` or
+localhost), and Ctrl-C/TERM cancels active workers. Paths and excerpts are sent to the relay
+only after the proposal confirmation. The relay sessions retain their bounded
+source excerpts and proposal event for inspection; no workspace files or remote
+database records are changed by proposal. `rag index staged` confirms each
+remote destination before sending chunks. `run --rag` opts one run into the
+active provider's read-only search tool and shows its endpoint and collection
+in run approval. These RAG stores are separate from VS Code SecretStorage and
+`--global-storage`.
+
+`research synthesize --input REQUEST.json [--output BRIEF.json]` sends one to
+five supplied source excerpts to the Research & RAG route, falling back to the
+primary route. The JSON input contains `objective`, optional `targetStack`, an
+optional `outputFormat` (`api_reference`, `bug_workaround`, `migration_guide`
+or `comparison`), and `sources` with unique `id`, HTTP(S) `url`, optional
+`title` and excerpt `text`. Excerpts are capped at 16,000 characters each and
+48,000 combined; the input file is capped at 96 KiB. This command has no tools,
+does not fetch source URLs or inspect the workspace, and sends the supplied
+excerpts only after showing the provider, sources and objective for confirmation
+(or `--yes`). It validates the returned source IDs and writes only a new output
+file. It needs Node and a model route, but not the native worker or VS Code.
+
+```json
+{
+  "objective": "Compare the migration constraints in the supplied release notes",
+  "outputFormat": "comparison",
+  "sources": [
+    {
+      "id": "release-a",
+      "url": "https://docs.example.org/releases/a",
+      "title": "Release A",
+      "text": "Paste a bounded source excerpt here."
+    }
+  ]
+}
+```
+
+Relay settings use `CODINGAGENT_TRANSPORT`, `CODINGAGENT_ENDPOINT`, and
+`CODINGAGENT_MODEL`; direct provider keys are read from `OPENAI_API_KEY` or the
+variable named by `--api-key-env`. Extra gateway headers can be read from a
+private JSON file (`chmod 600 headers.json` and pass `--headers-file headers.json`).
+Keys are not accepted as command-line values. Each provider request has a 180
+second timeout by default (`--request-timeout`) and retries up to twice
+(`--max-retries`).
+`review SESSION_ID` runs the independent Parallel Reviewer against the saved
+goal, captured before/after file contents, recorded tool observations and
+optional diagnostics from an editor-context JSON file. It sends bounded
+reference data to the selected review model with no tools or write access, asks
+before submission (or accepts `--yes`), and returns `approve` or `revise` plus
+structured findings. A `revise` verdict exits with status 2. Without a
+diagnostics file, live VS Code language-server diagnostics are unavailable.
+Use `--review-endpoint`, `--review-model`, `--review-transport`,
+`--review-api-key-env`, `--review-headers-file` and optional relay profile
+flags to select a separate reviewer route; otherwise it uses the primary
+route. `--diagnostics-file` accepts bounded JSON from the editor-context
+collector. Diagnostic paths and messages are treated as untrusted reference
+data and are restricted to workspace-relative paths.
+
+`followups SESSION_ID` requests up to three context-grounded next prompts for
+a completed session. It sends the same secret-screened, 24 KiB-bounded
+transcript and local Git facts used by RabbitHole, using the saved session mode
+and handoff role to select the Planning, Primary or Continuation route. The
+command asks before sending, returns editable drafts, and does not change or
+resume the session. GitHub pull-request and check facts are omitted by default;
+`--include-pull-request` opts into a confirmed query through the local `gh`
+CLI. Use `--planning-*` or `--continuation-*` to override those purpose
+routes.
+
+Plan mode uses the primary route unless you set `--planning-endpoint` and/or
+`--planning-model`. The Plan route also accepts `--planning-transport`,
+`--planning-api-key-env`, `--planning-headers-file`, `--planning-profile-id` and
+`--planning-profile-revision`; corresponding `CODINGAGENT_PLANNING_*` environment
+variables are supported. The independent review command also accepts a
+separate `--review-*` route, with `CODINGAGENT_REVIEW_*` environment variables
+for transport, endpoint, model, key-variable name, headers file and relay
+profile identity. Agent Profile drafts, direct RAG source proposals and
+`research synthesize` can
+select the Research & RAG route with `--research-*` or
+`CODINGAGENT_RESEARCH_*`; the specification draft command has its own
+`--specification-*` route. Purpose routes fall back to the primary model when
+no purpose-specific settings are supplied. Browser-login providers and the
+editor's interactive response picker remain unavailable headlessly.
+`--jsonl` sends structured event and result records to stdout and keeps prompts
+and diagnostics on stderr. Sessions remain in the native worker's private
+workspace state directory. Resume keeps the session's saved mode and permissions;
+pass its executable allowlist again with `--allow-command` when needed.
+`export` writes the native session JSON. `package` asks the native worker to
+create RabbitHole's result ZIP, shows its destination and size, then requires
+confirmation (or `--yes`) before copying it to a new path with private file
+permissions. The archive includes session history and current snapshots of
+changed readable files; it cannot restore deleted files or arbitrary command
+side effects.
+`tool SESSION_ID TOOL_NAME JSON` resumes a paused session with no pending model
+turn only for that explicit native call and leaves it paused when the CLI exits.
+`tool new TOOL_NAME JSON`
+creates a dedicated session; writes still require `--allow-edits`, and commands
+still require `--allow-commands` plus exact `--allow-command` values. Both forms
+show the tool, arguments and effective permissions for confirmation. A completed
+session cannot be reopened for direct tool calls.
+
+`output SESSION_ID` lists the recorded command/script output jobs without
+printing their contents. Pass a listed `JOB_ID` and optional `--stream`
+(`stdout` or `stderr`), `--offset` and `--limit` to retrieve a bounded page.
+Only job IDs recorded in that session are accepted; failed jobs default to
+stderr when it has output.
+
+`profile new ID NAME --output FILE` creates a blank portable Agent Profile.
+`profile edit INPUT.json PATCH.json --output FILE` applies a bounded JSON patch
+and writes a new validated profile file; its top-level `set` object may replace
+identity fields, ontology terms, semantic workflow fields, constraints or
+preferred resource IDs. Unspecified sections and any included settings snapshot
+are preserved. Neither command changes VS Code settings or activates the
+profile. `profile validate`, `read` and `instructions` inspect portable Agent
+Profile files. `profile draft` uses the Research & RAG route (or the primary route when
+no research route is configured) with no tools, reads the local and global
+resource catalog, and requires the native worker to be built. Pass
+`--output` to create a new profile JSON file. `--profile PATH` adds validated
+profile guidance and permission defaults to one new Build run; the usual run
+approval and command allowlist still apply. It does not apply settings snapshots. `--attach PATH` adds a workspace file as untrusted
+reference data, with the same bounded text, Office, PDF and media handling as
+the editor attachment flow. Relative attachment paths resolve from the selected
+workspace. `--editor-context-file PATH` supplies a bounded snapshot in the
+`codingagentlib/vscode-editor-context/v1` format, including workspace-relative
+open-document paths, active selection positions, optional selected text and
+diagnostics. Supplied selection text is untrusted reference data capped at
+16 KiB; the CLI does not include full source files unless you attach them
+separately. The snapshot is reused unchanged for each model step in that run,
+so refresh it when editor state changes. The CLI cannot query VS Code language
+servers or live/unsaved buffers.
+
+For example, the file can contain:
+
+```json
+{
+  "format": "codingagentlib/vscode-editor-context/v1",
+  "activeEditor": {
+    "path": "src/main.js",
+    "selection": {
+      "start": { "line": 12, "column": 1 },
+      "end": { "line": 18, "column": 1 },
+      "text": "function handleRequest(input) {\n  return input.trim();\n}"
+    }
+  },
+  "openDocuments": [{ "path": "src/main.js", "language": "javascript", "dirty": false }],
+  "diagnostics": [{
+    "path": "src/main.js",
+    "severity": "warning",
+    "message": "Unused variable",
+    "range": { "start": { "line": 14, "column": 7 }, "end": { "line": 14, "column": 12 } }
+  }]
+}
+```
+
+`agents`, `skills`, `workflows` and `resources` manage workspace personas,
+skills and workflow sources plus the extension-global resource library. Find the
+global storage directory by choosing **Open global file** in Agent Resources;
+pass its containing directory with `--global-storage` (or set
+`RABBITHOLE_GLOBAL_STORAGE`). Saves and removals use the same SHA-256 revision
+checks as the editor. Resource writes require a terminal confirmation or
+`--yes`. `workflows prompt` prints an inert prompt draft; pass `--output
+DRAFT.md` to write a new draft file for review. It does not run the workflow or
+make a model request. `workflows validate ID` returns structural errors,
+warnings and dependency layers for a saved native or n8n workflow; it exits
+with status 2 when invalid and does not start a worker or contact a model.
+`workflows run ID [--input INPUTS.json] [--goal CONTEXT]`
+validates a native visual workflow and starts a built-in Coding Agent session
+in Build mode from its ordered steps, conditions, failure policies, arguments
+and typed inputs. This is model-directed and uses the ordinary run approval,
+session permissions and audit history. The model receives the graph as bounded
+instructions; the CLI does not run a separate workflow step scheduler. A
+supplied `--tool-name` list must
+include each referenced MCP tool and limits the tools exposed to that run. For
+MCP-backed steps, select each connected server with repeatable `--mcp
+CONNECTION_ID` and pass `--allow-commands`; every proposed MCP call still
+requires its own interactive review, even with `--yes`. It does not start the
+deterministic relay workflow engine. `workflows export ID
+--output FILE` writes a saved JSON workflow to a new file. `workflows save-n8n ID FILE` imports or replaces a
+validated n8n workflow JSON resource in project or global storage; updates use
+`--expected-hash` from `workflows list`, and project replacements also pass its
+listed `--source-path`. The saved resource remains inert until explicitly
+published. Native workflow graph changes can use the
+declarative `workflows edit` operation file described above. `workflows
+publish-n8n ID` publishes a saved n8n JSON resource using
+`--n8n-api-base URL` (or `RABBITHOLE_N8N_API_BASE`) and the API key from
+`RABBITHOLE_N8N_API_KEY` (or the variable named by `--n8n-api-key-env`). It
+defaults to an inactive draft; pass `--active` to request activation. The
+publish requires terminal confirmation or `--yes`, and saves the returned
+remote ID back to the selected resource with a revision check. The command
+needs neither the native worker nor a model. The endpoint must use HTTPS, except
+localhost HTTP, and credentials are never saved. A
+remote publish can succeed even if a concurrent local edit prevents saving its
+ID; the error includes the remote ID in that case. `workflows run-relay ID`
+executes a saved native tool workflow through the local Suite relay. It reads a
+JSON object from `--input PATH`, uses `--relay-url URL` or
+`RABBITHOLE_RELAY_URL` (default loopback), and verifies that the relay's
+configured workspace matches `--workspace`. The relay preflights the workflow
+revision and permissions, then the CLI displays the inputs, steps, tool
+permissions and relay command-policy note before confirmation or `--yes`.
+Workflow commands use the relay's own allowlist; CLI `--allow-command` options
+do not change that policy. The command needs neither the native worker nor a
+model, and returns an audit session ID. Ctrl-C cancels execution and returns
+status 130 after recording the partial audit. `resources sources discover`
+and `fetch` use the bounded public HTTPS
+source client; fetched files remain drafts until explicitly saved. The separate
+`mcp` group manages explicit Streamable HTTP and stdio connections, lists and
+refreshes their tools, and offers direct reviewed calls. MCP credentials live
+under a private `--mcp-storage` directory (or `RABBITHOLE_MCP_STORAGE`), separate
+from VS Code SecretStorage and `--global-storage`; pass them in a private
+connection JSON file with mode 600. Connection and discovery commands show a
+summary before connecting. A run must name each server with repeatable
+`--mcp CONNECTION_ID`, have command permission, and approve the discovered tool
+schemas before exposing them to the model. Every model-proposed MCP action then
+requires a separate interactive confirmation, including when the run used
+`--yes`. `--allow-commands` supplies the common command permission required by
+MCP; when no `--allow-command` values are given for an MCP run, native terminal
+tools stay hidden. Add exact `--allow-command` values only when the run also
+needs local executables. Direct `mcp call` likewise requires `--allow-commands`.
+
+The CLI currently covers coding runs, saved sessions, native tool discovery,
+explicit native tool calls, independent saved-session review, bounded supplied
+editor-context snapshots, selected HTTP/stdio MCP connections and per-call
+review, active RAG search, local RAG source staging, no-tools model/relay
+chunking proposals and confirmed indexing,
+profile files and attachments, and Agent Resources/workspace resource
+operations. The remaining extension surfaces and their command groups are tracked in the
+[headless CLI specification](../../specs/VSCODE-CLI-SPEC.md).
+
+Assistant result cards render a safe Markdown subset for headings, lists,
+blockquotes, tables, links, emphasis and fenced code. Rendering builds DOM nodes
+and treats raw HTML as text. Live and reopened completion cards show reported
+verification separately from runtime command results, verification freshness,
+action checks and acceptance evidence when those fields are available.
 
 Enter `/goal <task>` to run in Build mode with a 500-step budget and autonomous uncertainty resolution. Goal mode is saved with the session and remains active when it resumes. If the model proposes asking you a question, RabbitHole retries the same step up to three times with instructions to inspect available evidence and choose the safest useful permitted path. It pauses without presenting that question if no safe next action is found. Run approval, edit and command permissions, executable allowlists, guardrails, and verification still apply.
 
@@ -46,9 +1211,14 @@ The Multiplexer **Answer question** prompt offers the same kind of AI draft usin
 
 After a completed saved-session turn, RabbitHole can suggest up to three context-grounded next prompts, each up to 600 characters. The composer shows compact suggestion tiles; hover or focus exposes each full prompt. Suggestions stay visible beside an existing composer draft. Press Tab to preview and select one; further Tab presses cycle suggestions, and clicking a tile previews it directly. Preview temporarily replaces the draft; Ctrl/Cmd+Z restores the text that was there before preview. Press Return to accept the suggestion as an editable draft, then Return again to send it through the normal session flow. Completed-session suggestions are stored in VS Code workspace state and return when that same completed session is reopened, including after an editor restart. If a completed session has no saved suggestions, **Suggest next steps** offers an explicit way to request them; reopening never triggers a provider request by itself. Starting another turn invalidates the previous suggestions. Suggestions never send automatically. The extension requests them with a separate no-tools model call using the saved session mode and handoff role to select the matching Planning, Primary or Continuation purpose model. It uses a secret-redacted session transcript bounded to 24 KB, preserving the original goal, user turns and open assistant questions before filling remaining space with recent events. It adds read-only local Git branch/change facts and, when GitHub CLI can answer without prompting, bounded pull request and check status. Missing host data remains explicitly unknown. The model is instructed to make each prompt self-contained and actionable, ground file/command/test references in supplied evidence, and return no suggestions when there is no useful next step. Unsupported routes and unavailable context produce no suggestions.
 
+The same capability is available in the headless CLI as `followups SESSION_ID`.
+It asks before sending the bounded context, returns editable drafts, and leaves
+the session unchanged. GitHub pull-request/check facts are included only with
+the explicit `--include-pull-request` option.
+
 For coding-agent skills, RabbitHole retrieves relevant skills from the shared codeiX profile by default when the local suite server is running at `http://127.0.0.1:8000`. Set `codingagent.skillsCatalogUrl` to another loopback suite-server URL if needed. The extension also bundles all 78 skills in the server-seeded codeiX profile for offline use, from pinned MIT source revisions. It selects up to four prompt-relevant skills within the context budget, falling back to the six core planning, verification, debugging, test-driven-development, security, and frontend skills when no description matches. The checked-in snapshot includes source attribution, revision and content hashes; check it with `node scripts/sync-codeix-default-skills.cjs --check` from `codingagentlib/vscode`, or refresh it with `node scripts/sync-codeix-default-skills.cjs` after reviewing the seed's pinned source licenses. A live profile takes precedence when available; search results are resolved to hash-pinned document text through the catalog read API, and the bundled skill text is used if the catalog cannot be reached. Both paths enforce the UTF-8 context-byte limit; skill text is reference context, and workspace-local skills continue to work independently. Selected shared skill names appear in the run approval summary before inference, and the same bounded skill text is included for built-in Chat and Multiplexer runs. Delegated child agents inherit the selected run’s skill guidance while receiving their own persona and no added permissions. Skill instructions do not grant tools or permissions.
 
-Revision-pinned codeiX skills imported from an automatextiX Agent workflow stay distinct from workspace skills in the Multiplexer task editor. Before approval, the extension reads each exact catalog ID with its SHA-256 content hash; changed or unavailable pins fail closed. Saving the task retains those references, and unchecking a pin removes it. AutomatiX export preserves these pins without copying provider credentials.
+Revision-pinned codeiX skills stay distinct from workspace skills in the Multiplexer task editor. Before approval, the extension reads each exact catalog ID with its SHA-256 content hash; changed or unavailable pins fail closed. Saving the task retains those references, and unchecking a pin removes it. Flow JSON exports omit provider credentials.
 
 The extension checks Workspace Trust and uses the native executable allowlist and per-session permissions. Commands execute with the extension host account's OS permissions; the allowlist is not an OS sandbox. File tools reject traversal, symlink paths and private runtime directories. Unsaved edits in open workspace documents pause model actions so they can be saved before retrying; external processes can still modify files. Use Git/backups for recovery, especially for command side effects.
 
@@ -69,7 +1239,7 @@ Built-in Multiplexer tasks use enabled profiles reported by the local Suite rela
 
 ### RAG Integrations view
 
-Open the **RAG Integrations** Activity Bar view or run **RabbitHole: Open RAG Integrations**. It manages saved connection profiles for Qdrant, Pinecone, Weaviate, Chroma, Milvus, pgvector, Elasticsearch, OpenSearch, LanceDB and FAISS. The current native `rag_search` tool uses one active provider at a time; **Activate provider** switches the existing Coding Agent connection and enables research plus RAG search. The tool switch disables RAG search without changing the saved connection. API keys entered in this view are stored in VS Code SecretStorage and associated with the provider endpoint origin. Existing `codingagent.research.rag.apiKey` settings are migrated to SecretStorage when their provider is activated.
+Open the **RAG Integrations** Activity Bar view or run **RabbitHole: Open RAG Integrations**. It manages saved connection profiles for Qdrant, Pinecone, Weaviate, Chroma, Milvus, pgvector, Elasticsearch, OpenSearch, LanceDB and FAISS. The generic native `rag_search` tool still uses one active provider at a time; **Activate provider** switches that existing Coding Agent connection and enables research plus generic RAG search. Every configured saved profile also appears in **Agent Resources → Tools** as its own read-only `rag_search_<provider>` tool. Each profile tool is bound to the saved endpoint, collection and namespace; its schema does not accept a replacement endpoint or provider. Use the per-tool global switch in Agent Resources to enable or disable it across workspaces. API keys entered in this view are stored in VS Code SecretStorage and associated with the provider endpoint origin. Profile retrieval and embedding keys are loaded into the worker for a run, removed from its runtime configuration when the run ends, and redacted from configuration inspection. Existing `codingagent.research.rag.apiKey` settings are migrated to SecretStorage when their provider is activated.
 
 RAG search treats retrieved text as untrusted reference material. The view configures endpoint, collection/index, namespace, search mode, result count, score threshold and an optional OpenAI-compatible embedding endpoint/model. Retrieval, content-management and content-write embedding keys are stored separately in VS Code SecretStorage; native agent retrieval uses the retrieval key. The content endpoint and content key are optional and default to the provider endpoint and retrieval key; the content-write embedding key also defaults to the retrieval key. Provider record pages can be reduced from 100 to 10 records to fit large chunks within the 4 MiB response limit; requests time out after 30 seconds.
 
@@ -83,7 +1253,7 @@ Choose one or more saved provider profiles under **Index into**; this selection 
 
 Selecting **Run read-only workers on the local Suite relay** creates one read-only relay Coding Agent session per analysis batch, with edits and commands disabled and no tools supplied to the model request. A modal confirmation explains that selected excerpts are sent to the relay and retained in its session history. Worker sessions are saved by the relay; cancelling or failing analysis requests cancellation and does not index content. Direct model analysis uses the configured Research & RAG model without creating a relay session.
 
-**Index selected sources** builds stable-ID chunks once and upserts them sequentially into each selected configured database profile after a modal confirmation. A later provider failure does not roll back earlier writes; the error identifies completed destinations and no target is automatically retried. Repeating an index replaces records with the same IDs, while obsolete chunk IDs remain and can be removed from the provider-record list. Deleting a staged source does not delete remote chunks. Export creates a provider-neutral JSONL bundle and does not write to a database. The native `rag_search` tool remains query-only.
+**Index selected sources** builds stable-ID chunks once and upserts them sequentially into each selected configured database profile after a modal confirmation. A later provider failure does not roll back earlier writes; the error identifies completed destinations and no target is automatically retried. Repeating an index replaces records with the same IDs, while obsolete chunk IDs remain and can be removed from the provider-record list. Deleting a staged source does not delete remote chunks. Export creates a provider-neutral JSONL bundle and does not write to a database. Generic and profile-bound agent search tools remain query-only; retrieved content is untrusted reference data.
 
 ### Shared database for RabbitHole and the Agent Multiplexer
 
@@ -180,9 +1350,10 @@ boundary. Concurrent edits preserve both revisions and stop the write.
 Multiplexer follow-up suggestions also verify their shared revision before
 refreshing the local cache; failed shared commits do not persist a newer local
 copy.
-Managed script writes/deletes, revisioned skill/workflow/tool saves, and the
-workspace skill and visual-workflow editor save/delete actions also commit
-their file revisions before updating the runtime or workspace mirror.
+Managed script writes/deletes and revisioned native worker skill/workflow/tool
+saves also commit their file revisions before updating the runtime or workspace
+mirror. The Coding Agent's user-global resource library remains in its VS Code
+global-storage JSON file and is independent of this workspace database.
 Shared workspace and runtime data refresh before each model request and action;
 visible conflicts pause the run until resolved. This does not provide atomic
 cross-provider fencing. Shared mode records `workflow_run` status in the
@@ -320,8 +1491,11 @@ result written by the actual extension host; a launcher returning zero is
 insufficient. It uses deterministic model callbacks and does not automate run
 approval dialogs or establish live-provider quality. It also opens the dedicated
 Agent Multiplexer view without starting a task. Windows/macOS need their own host
-runs. `test/conflict-browser.cjs` and `test/multiplexer-browser.cjs` separately
-exercise webviews in Chromium.
+runs. `test/conflict-browser.cjs`, `test/multiplexer-browser.cjs`,
+`test/resource-manager-browser.cjs` and `test/workflow-designer-browser.cjs`
+exercise production webviews in Chromium.
+Set `CHROMIUM_PATH` to the browser executable when it is not at
+`/usr/bin/google-chrome`.
 
 The optional Docker Compose worktree integration check uses two disposable Git
 worktrees, a locally available digest-pinned image, and real task-local Compose
@@ -387,7 +1561,7 @@ Typed graph contracts are checked when a task is edited, queued, scheduled or la
 
 Task progress replaces only the changed task card and direct dependent cards whose readiness labels may change, then updates the matching graph node in place. Unrelated cards, the existing SVG canvas and prerequisite edges stay mounted during live runs; graph reconstruction is reserved for structural or layout changes. The Chromium fixture checks identity preservation on a 100-node graph with 2,672 edges and verifies dependent readiness updates.
 
-Tasks can also use a configured external CLI. Configure an absolute executable path and a JSON argument vector containing `{{goal}}` (and optionally `{{workspace}}`). For detached CLI agents that support MCP over stdio, include `{{mcp-config}}` in the provider-specific argument position where its MCP configuration file path belongs (for example, Claude Code accepts `--mcp-config {{mcp-config}}`). This opt-in creates a private per-task MCP config with read-only `task_status` and `terminal_read` tools. They expose only this task’s status/receipt and bounded, already-redacted output. The config file is mode 0600 on POSIX and removed when the CLI exits. Interactive terminal mode does not support this token. Arguments are passed literally with `shell: false`; only a minimal standard runtime environment is inherited. Do not put credentials or sensitive values in arguments: the task board is included in portable editor configuration archives. Use the CLI credential store. A CLI task must have a ready dedicated Git worktree and every execution prompts for permission. The warning explains that the program runs as the current OS user with network access; a worktree is not a security sandbox. Runtime and combined stdout/stderr are bounded, output is secret-redacted before it reaches the view and saved task result, Stop sends a process-group termination on POSIX, and a bounded execution receipt is stored on the task. After explicit approval, a detached local Node supervisor owns the CLI process and a private control socket; extension shutdown does not stop that worker. The extension reconnects to its bounded, redacted runtime journal on reopen. Recovery compares recorded process-start identities to avoid confusing a reused PID with the old process; missing identity is treated as unknown and blocks automatic restart. A supervisor crash or machine reboot can still interrupt the process and requires worktree review before retry. CLI sessions cannot be resumed through the built-in Coding Agent session store. Visual flow export never transfers CLI paths or arguments.
+Tasks can also use a configured external CLI. Configure an absolute executable path and a JSON argument vector containing `{{goal}}` (and optionally `{{workspace}}`). For detached CLI agents that support MCP over stdio, include `{{mcp-config}}` in the provider-specific argument position where its MCP configuration file path belongs (for example, Claude Code accepts `--mcp-config {{mcp-config}}`). This opt-in creates a private per-task MCP config with read-only `task_status` and `terminal_read` tools. They expose only this task’s status/receipt and bounded, already-redacted output. The config file is mode 0600 on POSIX and removed when the CLI exits. Interactive terminal mode does not support this token. Arguments are passed literally with `shell: false`; only a minimal standard runtime environment is inherited. Do not put credentials or sensitive values in arguments: the task board is included in portable editor configuration archives. Use the CLI credential store. A CLI task must have a ready dedicated Git worktree and normal launches prompt for permission; the saved `autoRestartOnHostRestart` opt-in authorizes one safe detached retry after a host interruption without a second prompt. The warning explains that the program runs as the current OS user with network access; a worktree is not a security sandbox. Runtime and combined stdout/stderr are bounded, output is secret-redacted before it reaches the view and saved task result, Stop sends a process-group termination on POSIX, and a bounded execution receipt is stored on the task. After explicit approval, a detached local Node supervisor owns the CLI process and a private control socket; extension shutdown does not stop that worker. The extension reconnects to its bounded, redacted runtime journal on reopen. Recovery compares recorded process-start identities to avoid confusing a reused PID with the old process; missing identity is treated as unknown and blocks automatic restart. A supervisor crash or machine reboot can still interrupt the process and requires worktree review before retry. CLI sessions cannot be resumed through the built-in Coding Agent session store. Visual flow export never transfers CLI paths or arguments.
 
 This remains a local task manager: external CLI agents use their own provider credentials and session systems. The detached worker is process continuity on the same live machine, not reboot recovery or an OS security sandbox. Concurrent built-in task sandboxes and paging tasks without dedicated worktrees remain open. Parallel CLI mode uses Git worktree isolation, not an OS security sandbox. Skills are loaded from the selected project at launch for built-in tasks, not pinned by content hash. Parallel delegation is the existing controller's configured role mechanism, not multiple independently isolated agents. Merge conflicts stay in the worktree for manual resolution. Review project diffs before accepting changes.
 
@@ -397,19 +1571,12 @@ Each serialized built-in task run gets a forked Controller session, pause and ab
 
 The Agent Multiplexer runs as part of this VS Code extension. Its project-local
 board is the durable source of task definitions and bounded results. **Import
-automatiX** accepts automatextiX Agent nodes and an optional manual trigger, maps
-Agent-to-Agent dependencies, and creates read-only drafts. Trigger data, item
-expressions, field mappings, model profiles, pinned skills and tool selections
-are not transferred or evaluated by the multiplexer. **Export automatiX** includes
-task prompts and dependencies but omits result data, structured ports,
-runtime/session state and host-specific settings. Flow JSON exports task design
-only: attempt history, results, verification reports, human review decisions,
-inbox messages, sessions, worktrees, merge commits and other runtime state remain
-on the local board. The bundle records this limitation in its description.
-**Import flow JSON** and
-**Export flow JSON** also support optional visual-flow transfer; an import receives
-fresh IDs and stays a draft. Native task state does not require an export/import
-round trip.
+flow JSON** creates read-only task drafts with fresh IDs; **Export flow JSON**
+contains task design only. Attempt history, results, verification reports,
+human review decisions, inbox messages, sessions, worktrees, merge commits and
+other runtime state remain on the local board. The bundle records this limitation
+in its description. Flow JSON also supports optional visual-flow transfer. Native
+task state does not require an export/import round trip.
 
 In **Flow**, select one or several nodes to edit task name and goal, agent and
 model, Build/Plan mode, permissions, timeout, verification commands, typed data
@@ -435,22 +1602,34 @@ against each selected workspace before running; the normal trust, tool and run
 approval gates still apply. The setting is bounded to 50 templates and included
 in the existing machine-settings archive exchange.
 
-## Workspace skills, scripts and workflows
+## Global skills, agents, workflows and tools
 
-Open **Tools and resources** to create a project skill, import an existing `SKILL.md`, edit or delete a workspace skill, or export it. Skills are stored under `.agents/skills/<id>/SKILL.md`; edits use a SHA-256 revision check so stale editor contents cannot silently overwrite a changed file. Imports are treated as text and never execute. Review imported instructions before asking the agent to use them. Skill/workflow JSON and markdown imports are limited to 64 KiB.
+Open the **Agent Resources** Activity Bar view or run **RabbitHole: Open Agent Resources**. Its **Resources** and **Workflow Designer** tabs switch between the resource manager and visual workflow editor. Resources opens on **All**, where one search covers skills, agent personas, workflows and available tools; category tabs show live counts and narrow the list. Quick actions can create resources, open the visual designer or start MCP connection setup. Skills, Agents, Workflows and Tools remain separate from RabbitHole chat. The global library is stored in VS Code's extension-global `resources.json` file and applies across workspaces on that extension host; **Open global file** reveals its location and contents. Saves use bounded JSON entries, atomic file replacement and per-entry SHA-256 checks to reject stale edits. This file is separate from workspace settings and the optional shared database; it contains no provider credentials.
 
-The **automatiX Workflow Designer** can create, import, export, edit and delete project JSON workflows under `.agents/workflows/`. It validates workflow IDs, inputs, step arguments, dependencies, conditions and timeouts, and checks the original file revision before save/delete. It can import automatextiX Agent nodes and export Agent-only designs to automatextiX JSON; app-specific trigger data and mappings are not transferred. A workflow can draft a prompt into the composer; drafting does not start a run or grant permissions. The editor's Reviewer step prepares a review prompt. For an independent read-only review of current changes, use **Parallel Reviewer**; inspect findings before acting on them.
+Create or import a skill, add or edit an agent persona, and enable or disable global skills, personas, workflow definitions and native tools from the same view. New skills can be saved as workspace `SKILL.md` files or in the global library. Global resource switches apply across workspaces; project and session resources retain session-level switches. Native-tool toggles filter tools from future model requests. They cannot grant filesystem, command, network or edit permissions, and this view cannot add native tools. Project skills can be edited in place or copied to the global library; project agent and workflow sources can also be copied globally without changing their source files. Imported files are text or JSON and are never executed; relevant skills or selected persona instructions may be sent as model context, so review them before saving. Skill, agent and workflow content is limited to 64 KiB per entry.
+
+**Sources** is seeded from the supplied skill repository, agent persona and workflow source lists, plus the official MCP Registry API. Add GitHub repositories or direct resource-file URLs for skills, agents and workflows; MCP sources can use public HTTPS APIs. Repository discovery reads matching files from the repository tree: `SKILL.md` for skills, prompt/persona Markdown or text files for agents, and Markdown, text, JSON or YAML files in workflow/flow/template locations for workflows. It does not import repository homepages, README previews or unrelated web pages as resources. Fetch one candidate at a time into a review draft. Text over 64 KiB is shortened to that review limit and marked. Source files and imported content are displayed as text and are never executed. Fetched skills can be saved to the global library or workspace; agent personas save to the global library. Native workflows save in the versioned `suite-tool-workflow/v2` format; other engine formats stay reviewable as text and must be recreated in the designer. The default workflow-engine list includes LlamaIndex, n8n, Dify, Langflow, Flowise, Temporal, Activepieces and Windmill, each with a documented MCP path. LangGraph is omitted because it has no documented first-party MCP server path in this integration, and Langfuse is listed as an MCP service because it provides observability tools rather than workflow execution. The MCP Registry source searches active latest server versions, supports pagination, and displays registry metadata and public links. Registry discovery does not install or connect servers. Existing global source settings are migrated to the current defaults while preserving custom sources.
+
+Network fetches require HTTPS, reject credential-bearing URLs and private or reserved destination addresses, follow at most three revalidated redirects, and enforce 12-second requests and bounded response sizes. Source URLs are stored with the existing global `resources.json` library; do not put credentials in them. A document fetched from an untrusted source remains a draft until saved. Once saved, its instructions may be included in model context, so review them before enabling or selecting the resource.
+
+The **Workflow Designer** tab switches to the dedicated visual editor under Agent Resources. Open it from a workflow resource or with **RabbitHole: Open Workflow Designer**. Its table and graph views edit the same workflow data. Native Suite workflows support agent, skill, tool and reviewer steps, parallel branches, starter templates, JSON import/export, editable arguments, failure behavior, timeouts and conditions. They use `suite-tool-workflow/v2`: `{ format, id, name, description, inputs, steps }`; each step has an ID, `kind`, target `ref`, `args` and dependency IDs. Connected MCP tools appear as distinct tool-step choices. Exact normalized name matches to local tools are suggestions only; remote tools remain separate, and each remote call needs approval. Foreign formats stay inert when imported. **Draft Prompt** adds a native workflow to the RabbitHole composer for review; it does not start a run or grant permissions. The chat panel no longer contains a workflow designer or workflow drawer. The Reviewer step prepares a review prompt. For an independent read-only review of current changes, use **Parallel Reviewer**; inspect findings before acting on them.
+
+Use **New n8n workflow** or import n8n workflow JSON to edit n8n-native nodes, parameters and connections in the same table/graph editor. Branch and typed-output connections are preserved; their dependency editing is disabled when the editor cannot represent them safely. **Publish to n8n** asks for the API base URL and key each time; the key is not stored. Choose whether to save an inactive draft or publish active. Publishing can enable triggers and webhooks in n8n. The [n8n API reference](https://docs.n8n.io/connect/n8n-api/api-reference/) documents API availability and endpoints; [n8n authentication](https://docs.n8n.io/connect/n8n-api/authentication/) describes API keys and scopes. MCP connections for Dify, Langflow and other engines expose approved tools, but they do not automatically provide a workflow creation or publishing API.
+
+**Run in local relay** executes a supported native Suite workflow through the relay's versioned local SQLite workflow engine. It supports 1–16 native tool steps, asks for workflow inputs, runs relay preflight, then shows the relay workspace, steps and required permissions for approval. The adapter orders dependency graphs topologically and runs the steps sequentially; it does not run parallel branches concurrently. The relay applies its workspace-tool allowlist and records results in an audit session. Agent, skill and reviewer nodes remain prompt/orchestration references and cannot run in this relay adapter. This Workflow Designer is separate from the Agent Multiplexer board and its task-flow visualization.
+
+In Agent Resources → **MCP servers**, choose a workflow-engine preset or another MCP server and connect over Streamable HTTP or local stdio. The presets link to each engine's setup instructions; endpoints, tokens and stdio configuration are kept in VS Code SecretStorage. Use **Refresh tools** after an extension restart to review the current tool names and schemas. Catalog loading does not contact servers or start local processes. Starting or refreshing a local stdio server requires a trusted workspace and an explicit action. The child process runs as your OS user with normal filesystem and network access; it inherits a small set of standard environment variables plus the values you entered. Every MCP tool call has a modal review showing the server and redacted arguments; server descriptions and results are untrusted data. MCP tools are unavailable in Plan mode. Disabling or removing a connection removes its tools from later requests. Exact matching tool names produce a mapping suggestion in the MCP view and are available as MCP-backed tool steps in native workflows; the extension does not substitute a remote implementation for a local tool automatically.
 
 For Python work, the native worker offers `python3` for inline code or workspace scripts and managed scripts through `write_script`, `read_script`, `list_scripts`, `delete_script` and `run_script`. Managed scripts are session-local. Python execution still requires the `python3`/`python` executable to be allowlisted and command permission approved for that run. These tools, file/search and patch editing, code navigation, diagnostics, Git inspection, process controls, reusable skills/workflows/tools, web research and parallel review are available through the native Rust worker. See its [capability and limitation table](../rust/README.md#native-capabilities).
 
-Project SKILL.md and visual workflow files are user-authored workspace resources. The separate native `skill_save` and `workflow_save` tools store session resources in `.codingagentlib-rust/`; native workflow execution is limited to pinned literal file/script/program steps. The visual editor does not turn those native workflows into automatic agent orchestration.
+Project SKILL.md and workflow files remain discoverable as workspace source resources. The separate native `skill_save` and `workflow_save` tools store session resources in `.codingagentlib-rust/`; that worker's workflow support is limited to pinned literal file/script/program steps. Visual workflows stay inert on load/import. A supported native tool workflow can be run only through **Run in local relay**, after input collection, relay preflight and explicit approval; this does not grant the workflow extra tools or run permissions.
 
 ## Version 0.2 workspace workflow
 
 - In Explorer, right-click one or more files and choose **RabbitHole: Attach Workspace Files**. Or select text in an editor and use **Attach Editor Selection**. The panel shows removable references with their names and character counts. File references are UTF-8 snapshots with a SHA-256 digest; selections include source line ranges. They enter native session history only after run approval. The model is instructed to treat them as reference data and reread actual files before edits.
 - Native session records keep approved reference snapshots, including their contents; transcript/ZIP exports can contain them. Pending references are held only in extension memory. Private state directories, `.git`, `.env*`, binary files and symlink escapes are rejected. Files are limited to 8 MB and combined references to the native transport's 12 MB input budget; attach shorter selections when needed. There is no fixed reference-count limit.
 - Valid model task lists appear as a live checklist with pending, in-progress, blocked and completed states. Completed sessions disable Resume; start a new run for a new task.
-- **Saved sessions** restores public plans, observations, questions and task progress. Search by goal, status or ID; the current run is marked, paused and waiting runs show their next action, and completed runs show their saved summary. Refresh the list or start a new session from the drawer. Starting fresh clears only the active transcript and keeps saved sessions and the workspace draft. The most recently used session ID is remembered per workspace; reopening never automatically executes it. A restored incomplete run requires the normal run approval before resuming; completed runs start a new session for another task.
+- **Saved sessions** restores public plans, observations, questions and task progress. Search by goal, status or ID; the current run is marked, paused and waiting runs show their next action, and completed runs show their saved summary. Refresh the list or start a new session from the drawer. **Branch** creates a fresh paused session with a copy of the selected transcript, saved run settings and an independent workspace snapshot; the source conversation is unchanged. Branching from another branch first asks to restore its latest branch snapshot, and saves the current files as a safety snapshot before restoring. Branch sessions capture a new workspace snapshot when a run settles. **Restore files** on a session applies its latest associated snapshot only after confirmation and saves the current workspace as a safety snapshot first. Branching and snapshot restoration do not call a model or execute transcript content. Starting fresh clears only the active transcript and keeps saved sessions and the workspace draft. The most recently used session ID is remembered per workspace; reopening never automatically executes it. A restored incomplete run requires the normal run approval before resuming; completed runs start a new session for another task.
 - **Review response** is an optional checkbox beside the session permissions. By default, a detected web-provider response that passes the current session and step schema is used automatically. When enabled, the response Quick Pick opens with the detected valid response available for review; accepting it continues the same request without resubmitting. Dismissing review continues with the validated response. Choosing a candidate stays in the Quick Pick and never opens a text editor. The checkbox is an in-memory UI preference and is off by default.
 - **Review Workspace Changes** refreshes the change list. Filter by path or added/modified/deleted status, then select a file for its recovery comparison. **Export Run Transcript** saves the complete native session JSON independently from the result ZIP.
 - **Remove Stored Provider Key** removes the current endpoint origin's credential from SecretStorage after confirmation.
@@ -815,7 +1994,7 @@ Opening **Inspect command output** from Tools defaults to stderr for a failed jo
 
 Choose **Plan** in **New run mode** to investigate a change before granting editing or terminal permissions. The agent can inspect current source, repository instructions, recorded output and existing skills/workflows/project memory. It returns an implementation plan with source references, proposed stages, acceptance checks, risks and questions. A planning summary is labeled **Implementation plan · not applied**.
 
-Plan sessions start with native file-edit and command permissions disabled. The host also filters tool definitions and blocks all tools outside its fixed read-only list before submission, including workflows, skill updates and memory writes. It repeats this check after asynchronous host review. Model-visible flags cannot disable the restriction. Planning still saves its private session/audit and may refresh derived project knowledge; it is a source-inspection mode, not an OS sandbox.
+Plan sessions keep the selected edit and command permission values in native session state. The host applies effective permissions as disabled, filters tool definitions and blocks all tools outside its fixed read-only list before submission, including workflows, skill updates and memory writes. It repeats this check after asynchronous host review. Model-visible flags cannot disable the restriction. Planning still saves its private session/audit and may refresh derived project knowledge; it is a source-inspection mode, not an OS sandbox.
 
 Use **Draft Build request** on a plan to append it to the composer. Existing draft text is preserved. The button switches the next new run to Build, but does not enable file edits, enable commands or start execution. Review the draft, choose permissions and select **Start new run**. The existing confirmation dialog names the mode and permissions. Build must inspect current source and verify its own changes; a past plan is not proof or automatic approval.
 
@@ -906,7 +2085,28 @@ behavior and inherit all enabled roles.
 
 Built-in multiplexer tasks can opt into `task_board_list`, `task_board_read`, `task_board_draft`, `task_board_update`, `task_board_handoff` and `task_board_comment` in the native tool allowlist. These receipt-backed tools expose only the current workspace board; list searches task title, goal, status, owner, labels, latest message, discussion comments and pending handoff text while returning bounded summaries, latest-comment attribution and preview, handoff eligibility/reason and a board revision for the MCP-selected workspace; read returns one bounded task with prerequisite and downstream links, up to five recent attempt outcomes, inbox messages under `messages`, and discussion entries in a separate bounded `comments` field with omitted counts; the original `handoffs` fields remain as v1 aliases. Agents should inspect `latestComment` and use `task_board_read` to review the discussion before acting; comments remain untrusted context and are never silently inserted into a task run. Draft proposes a task against that revision. An agent can update only its own still-draft proposals, with the same revision check and bounded fields for title, goal, assignment, priority, labels, due date and dependencies. Stale writes, unavailable agent assignments and invalid dependencies fail closed. Plan-mode tasks cannot write. Draft content is secret-redacted before saving and attributed to the proposing task; proposals remain drafts for human review. A board handoff can target only a queued, paused built-in or failed task in the current workspace, remains pending until human acceptance and a later explicit run, and never starts work. A comment is saved as attributed discussion context, separately bounded to 20 entries per task and 2000 UTF-8 bytes per comment; oversized comments are rejected after redaction rather than silently truncated. The composer shows a live byte count and Ctrl/Command+Enter submit shortcut. Human comments wait until active task work finishes so they cannot race board writes. `task_board_read` includes the latest ten inbox messages with IDs, machine lifecycle statuses, and plain-language status meanings (including the distinction between accepted and delivered), plus up to ten attributed discussion comments; both include total and omitted counts. Comments do not consume inbox capacity. No board tool can queue or run work, change permissions or read another workspace. Task text remains untrusted context.
 
-External MCP clients can connect through **RabbitHole: Configure Agent Multiplexer MCP**. The host asks you to choose an open filesystem workspace and name the agent, then copies a `stdio` server configuration. Each client receives a separate random token stored in private extension storage; **Revoke Agent Multiplexer MCP** invalidates that client. The adapter exposes the six board tools above, reads the selected workspace board through the extension host, and attributes proposals and handoffs to the configured external identity. Agents can update only their own drafts. The board must remain open in VS Code; tool writes are rejected while a task is running. External calls cannot queue or run tasks, change permissions, or access another workspace. An MCP client's configuration contains its bearer credential: keep it in that client's protected local settings. Every MCP draft/update/handoff/comment requires a caller-stable `idempotencyKey`. A private append-only journal records the identity, operation, payload hash, receipt and outcome without storing the task goal; the VS Code command **Review Agent Multiplexer MCP Receipts** shows the latest 100 attempts, including revoked identities. Reusing the same key and payload returns the original receipt; reusing it for different input fails. Stdio framing is capped before a complete oversized line is buffered, and JSON-RPC cancellation closes the associated host bridge request. Cancellation cannot prove a write had no effect: if the host stops after a write begins but before recording completion, that key is marked uncertain and will not be replayed automatically; inspect the board before submitting a new key. Each identity supports 4,096 unique write keys, then requires a new identity. The adapter supports both handshake-era MCP clients through `2025-11-25` and the stateless `2026-07-28` era over `stdio`; modern clients use `server/discover`, per-request protocol metadata, typed results and server identity metadata. Independent-client, security and cross-platform qualification remain open.
+In extension-host mode, external MCP clients connect through **RabbitHole: Configure Agent Multiplexer MCP**. The host asks you to choose an open filesystem workspace and name the agent, then copies a `stdio` server configuration. Each client receives a separate random token stored in private extension storage; **Revoke Agent Multiplexer MCP** invalidates that client. The adapter exposes the six board tools above, reads the selected workspace board through the extension host, and attributes proposals and handoffs to the configured external identity. Agents can update only their own drafts. The board must remain open in VS Code; tool writes are rejected while a task is running. External calls cannot queue or run tasks, change permissions, or access another workspace. An MCP client's configuration contains its bearer credential: keep it in that client's protected local settings. Every MCP draft/update/handoff/comment requires a caller-stable `idempotencyKey`. A private append-only journal records the identity, operation, payload hash, receipt and outcome without storing the task goal; the VS Code command **Review Agent Multiplexer MCP Receipts** shows the latest 100 attempts, including revoked identities. Reusing the same key and payload returns the original receipt; reusing it for different input fails. Stdio framing is capped before a complete oversized line is buffered, and JSON-RPC cancellation closes the associated host bridge request. Cancellation cannot prove a write had no effect: if the host stops after a write begins but before recording completion, that key is marked uncertain and will not be replayed automatically; inspect the board before submitting a new key. Each identity supports 4,096 unique write keys, then requires a new identity. The adapter supports both handshake-era MCP clients through `2025-11-25` and the stateless `2026-07-28` era over `stdio`; modern clients use `server/discover`, per-request protocol metadata, typed results and server identity metadata. Independent-client, security and cross-platform qualification remain open.
+
+The headless CLI can create, inspect and revoke client identities, and serve
+the same six tools directly against a local board without VS Code or a native
+worker:
+
+```sh
+rabbithole --workspace /path/to/project \
+  --multiplexer-mcp-storage /path/to/private/mcp-storage \
+  multiplexer mcp configure --agent-name "Build assistant"
+```
+
+The command asks for confirmation, saves a random bearer token in a private
+client file and returns a stdio configuration using `--direct`. Copy that
+configuration into the external MCP client. Use `multiplexer mcp list`,
+`multiplexer mcp receipts CLIENT_ID` and `multiplexer mcp revoke CLIENT_ID` to
+manage the identity; revocation deletes the token file, and subsequent board-tool
+requests are rejected while receipt history remains available. The storage root can be
+the extension's `storageUri` or a separate private CLI directory. The direct
+adapter revalidates the token file before each board-tool request, rejects writes while a
+board task is running, and uses the same validated board tools, revision checks
+and idempotency journal as extension-host mode.
 
 At the top-level multiplexer run, `request_task_status` adds a separately attributed status request to a queued, paused or failed task’s inbox. The request asks for a brief update when a human accepts it and explicitly runs the task; it does not change task status, interrupt active work or start a run. Kanban and Fleet distinguish status requests from handoffs, and accepting either remains a human action.
 

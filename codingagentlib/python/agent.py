@@ -55,7 +55,8 @@ class Agent:
             if status=='done':
                 result=self.dispatch({'op':'finish','session':session_id,'summary':value['summary'],'outcome':value.get('outcome','complete'),'verification':value.get('verification',[]),'expectedUserRevision':turn['userRevision']})
                 if result.get('steeringChanged'):return {'status':'retry','reason':'New instructions arrived'}
-                self.invalid[session_id]=0;return {'status':'complete','outcome':value.get('outcome','complete'),'summary':value['summary'],'sessionId':session_id}
+                completion=result.get('completion') if isinstance(result.get('completion'),dict) else {'summary':value['summary'],'outcome':value.get('outcome','complete'),'verification':value.get('verification',[])}
+                self.invalid[session_id]=0;return {'status':'complete','outcome':completion.get('outcome',value.get('outcome','complete')),'summary':completion.get('summary',value['summary']),'verification':completion.get('verification',[]),'completion':completion,'sessionId':session_id}
             observation=self.dispatch({'op':'tool','session':session_id,'tool':action['tool'],'args':action['args'],'callId':session_id+'_'+str(step),'expectedUserRevision':turn['userRevision'],**{k:action[k] for k in ('checks','taskId') if k in action}})
             self.invalid[session_id]=0;return {'status':'continue','sessionId':session_id,'observation':observation}
         except (ValueError,TypeError,KeyError) as error:

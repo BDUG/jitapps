@@ -73,6 +73,33 @@ validate endpoint/model/transport configuration at construction. Use the host
 `policy.preflight` hook for service authentication or workspace-specific checks;
 configuration checks do not establish live provider authorization.
 
+Optional `toolBudgets` (JavaScript), `tool_budgets` (Python) or
+`CoreOptions.tool_budgets` (Rust) adds soft per-tool and total call limits plus
+opt-in exact-repeat refusal. Its shared JSON shape is
+`{perTool: {tool_name: limit}, total: limit, refuseRepeats: [tool_name]}`;
+omit fields that are not needed. Tool names are the names exposed to the model,
+including any MCP server prefix. Each limit counts calls that reached dispatch;
+the existing `budgets.toolCalls` remains the hard session ceiling. A soft-limit
+or repeat refusal returns a failed `ToolResult` receipt and lets the model
+continue. Repeat refusal is opt-in per tool and only remembers successful calls
+with the same JSON arguments; a failed call can be retried. These counters and
+successful-call records persist with the session, including across compaction.
+
+```js
+const agent = createAgent({
+  model,
+  tools,
+  toolBudgets: {
+    perTool: {web_search: 3},
+    total: 20,
+    refuseRepeats: ['web_search'],
+  },
+});
+```
+
+The Python option is `tool_budgets={...}` with the same keys; Rust callers set
+`CoreOptions.tool_budgets` to the equivalent JSON value.
+
 ## Guardrails
 
 `createAgent` / `create_agent` and Rust `CoreOptions` accept host-defined,
@@ -181,6 +208,18 @@ data returned by tools; review them before sharing outside the host. Legacy suit
 chat archives are migrated by
 `fromLegacy` / `from_legacy`.
 
+Session exporters add `agent.completion/v1` interactions to assistant completion
+messages. The record distinguishes model-reported verification strings from
+runtime evidence and acceptance results. Public `reflection` fields are exported
+as `agent.reflection/v1`. These interactions are display metadata and do not
+restore or certify an agent session.
+
+The JavaScript coding loop records observation-derived evidence and any
+configured acceptance report with its final assistant message and returned
+result. Python workspace `Agent.submit` and native Rust `Agent::submit` return
+additive `completion` objects; runtime evidence is produced by each workspace
+runtime, and acceptance details are included where that runtime supports them.
+
 ## Optional extensions
 
 - **Replay:** `replay(snapshot)` runs recorded model responses against recorded
@@ -197,8 +236,23 @@ chat archives are migrated by
   `McpServer` expose registered callbacks. Explicit trust/authorization is required;
   imported tools require command permission regardless of remote annotations.
   Trust is rechecked per call. Transport failures are uncertain calls. The host's
-  MCP SDK owns authentication and remote transport. Optional JSON-RPC/stdio adapters handle initialization; the explicit `codingagentlib.rpc` stdio service and its permissions are described in [the Coding Guide](CODING_GUIDE.md).
-  An incomplete paged listing is rejected; provide a complete bounded tool page.
+  MCP client owns OAuth flows; Python `HttpMCPTransport` and JavaScript
+  `httpMcpTransport` also support explicit HTTP headers, including host-owned
+  token callbacks (synchronous in Python, synchronous or asynchronous in JS).
+  They negotiate initialization, send
+  `notifications/initialized`, accept JSON or Streamable HTTP event-stream replies,
+  reject redirects and cap response bodies at 8 MB in their built-in HTTP client.
+  An injected low-level request/fetch callback owns its own redirect and response
+  handling policy. Rust hosts implement the `McpTransport` trait. Use `prefix` in
+  JS/Python or `mcp_tools_prefixed` in Rust
+  when importing several servers; the SDK exposes namespaced tool names but sends
+  the original MCP name to the server. Optional JSON-RPC/stdio adapters handle
+  local initialization; the explicit `codingagentlib.rpc` stdio service and its
+  permissions are described in [the Coding Guide](CODING_GUIDE.md). MCP tool
+  discovery follows cursors for up to 32 pages and defaults to a 512-tool cap;
+  JS/Python accept `maxTools` / `max_tools`, and Rust exposes `mcp_tools_paged`.
+  The cap can be raised to 4096. Repeated cursors, page overflow and oversized
+  tool catalogs fail closed without returning a partial registry.
   JS/Python/Rust stdio clients share envelope-conformance tests, handle
   interleaved notifications, and return method-not-found for unsupported client
   requests. Malformed replies close the connection; normal RPC errors leave it

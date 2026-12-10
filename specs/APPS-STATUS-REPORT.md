@@ -1,3 +1,76 @@
+# RabbitHole panel permission defaults — 2026-12-10
+
+New sessions now use the manifest or active profile's permission defaults, with
+edits and commands enabled when no explicit defaults are supplied. Saved
+sessions continue to use their saved permissions.
+
+Observed verification:
+
+- `node --test test/panel.test.cjs` from `codingagentlib/vscode/` passed 37 tests.
+- `npm run verify` from `codingagentlib/vscode/` passed 504 tests: 503 passed, 0 failed, 1 skipped.
+- `node scripts/verify-suite.cjs` passed 158 checks with 0 failures.
+- `python3 scripts/configmanager.py check-inventory` checked 202 sources.
+- `git diff --check` exited 0.
+
+# Coding agent chat branches and workspace snapshots — 2026-12-10
+
+Saved sessions can now be branched into independent paused conversations with
+their own workspace snapshots. The Sessions drawer can restore a session's
+latest snapshot after confirmation and saves the current workspace as a safety
+snapshot before restoring. Branching from a branch restores that branch's
+latest snapshot first; settled branch runs capture a refreshed snapshot. The
+ConfigManager inventory now includes the headless CLI's default RAG state and
+provider credentials, with a relocated archive roundtrip test.
+
+Observed verification:
+
+- `npm run verify` from `codingagentlib/vscode/` built the native worker and passed 504 tests: 503 passed, 0 failed, 1 skipped.
+- `node --test codingagentlib/vscode/test/session-branches.test.cjs codingagentlib/vscode/test/snapshots.test.cjs codingagentlib/vscode/test/panel.test.cjs codingagentlib/vscode/test/session-summary.test.cjs` passed 45 tests.
+- `node scripts/verify-suite.cjs` passed 158 checks with 0 failures.
+- `node scripts/verify-configmanager.cjs` passed 63 tests and checked 202 sources.
+- The required Python SDK/server gate passed 51 tests; the Rust SDK core/beyond-ReAct gate passed 7 tests.
+- `python3 codingagentlib/scripts/check_docs_index.py` indexed 586 nonignored SDK files with 0 broken relative links; `git diff --check` exited 0.
+
+# SDK and VS Code CLI hardening — 2026-12-10
+
+Fixed browser flow storage initialization for installed VS Code runs, restored
+deleted files during workspace snapshot rollback, added the headless project
+knowledge CLI and revision-bound Multiplexer approvals, and included the task
+board in ConfigManager workspace archives. Added managed-script CLI lifecycle
+coverage and made script deletion require a current native hash; native tool
+failures now produce CLI failures. Fixed headless decision/judge routing for
+string instructions, explicit empty-option validation, role-specific
+environment-variable naming, and Multiplexer workspace initialization before
+the task-run preflight. Preserved native task sessions when worktree cleanup is
+refused, and added coverage for task worktree isolation and browser approval.
+Added headless task scheduling and saved-question answers, plus interactive CLI
+stop with process identity checks and termination escalation.
+
+Observed verification:
+
+- `npm run verify` from `codingagentlib/vscode/` built the native worker and passed 484 tests: 483 passed, 0 failed, 1 skipped.
+- `node scripts/verify-suite.cjs` passed 158 checks with 0 failures.
+- `node scripts/verify-configmanager.cjs` passed 60 tests; the inventory checked 197 sources. `python3 scripts/configmanager.py check-inventory` also checked 197 sources.
+- `npm run package -- --target linux-x64` produced `rabbithole-linux-x64-0.30.0.vsix` with 303 files (6.2 MB).
+- `VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code VSCODE_CLI=/snap/bin/code npm run test:installed-flow` passed 15 scenarios in VS Code 1.148.0 on Linux x64, including approval-gated browser execution in Chrome.
+- The required Python SDK/server gate passed 51 tests; the Rust SDK core/beyond-ReAct gate passed 7 tests.
+- `git diff --check` exited 0.
+
+## Unit-test follow-up — 2026-12-10
+
+Fixed the headless CLI option helper initialization so route validation no
+longer accesses it before initialization. Reviewed the current configuration
+owners and refreshed the ConfigManager source digests.
+
+Observed verification:
+
+- `npm test` from `codingagentlib/vscode/` passed 500 tests: 499 passed, 0 failed, 1 skipped.
+- `node scripts/verify-suite.cjs` passed 158 checks with 0 failures.
+- `node scripts/verify-configmanager.cjs` passed 62 tests and checked 201 sources.
+- `node --test codingagentlib/vscode/test/cli.test.cjs` passed 4 tests.
+- The required Python SDK/server gate passed 51 tests; the Rust SDK core/beyond-ReAct gate passed 7 tests.
+- `python3 codingagentlib/scripts/check_docs_index.py` indexed 584 nonignored SDK files with 0 broken links; `git diff --check` exited 0.
+
 # Independent protocol SDK interoperability — 2026-12-08
 
 Historical record: the local protocol and app-format qualification harnesses
@@ -51,6 +124,20 @@ Observed verification:
 
 A2A streaming, task listing and push notifications remain unsupported; JavaScript
 and Rust SDK helpers retain their v0.3 contracts.
+
+## VS Code native Workflow Designer — 2026-12-09
+
+RabbitHole exposes its native visual workflow editor as **Workflow Designer**
+from the More actions menu and Command Palette. The VS Code extension no longer
+contains AutomatiX-specific workflow interchange; native workflow JSON and
+Multiplexer Flow JSON remain available.
+
+Observed verification:
+
+- `node --test test/panel.test.cjs test/multiplexer-model.test.cjs` from `codingagentlib/vscode/` passed 65 tests (65 passed, 0 failed), including command-event opening, native JSON import/save, and rejection of unrelated graph formats.
+- `node --test test/multiplexer-view.test.cjs` from `codingagentlib/vscode/` passed 65 tests (65 passed, 0 failed), including native Flow JSON file actions.
+- `VSCODE_EXECUTABLE=/snap/code/current/usr/share/code/code npm run test:editor-host` from `codingagentlib/vscode/` passed in VS Code 1.148.0 on Linux x64. The development extension registered and invoked the Workflow Designer command; the host also passed activation, diagnostics/attachments, native verification, and ZIP export. This was not an installed VSIX check.
+- `node --check` passed for the changed extension, panel, Multiplexer model/view, and test files; the VS Code manifest parsed as JSON; `git diff --check` exited 0.
 
 # App format qualification progress — 2026-12-08
 
@@ -4195,3 +4282,47 @@ Observed verification:
 
 - `python3 -m unittest server.integration_test desktop-tauri/scripts/test_prepare.py` ran 4 tests and reported `OK`.
 - `node scripts/verify-suite.cjs` reported `158 checks, 1 failures.` The sole failure was `scripts/verify-configmanager.cjs`, which reported: `Configuration operation failed: Review configmanager inventory/bridges for: codingagentlib/python/a2a.py, codingagentlib/scripts/package_sdk.py, server/server.py, server/tracker_mcp_bridge.py`. The other 157 checks printed `PASS`.
+
+## VS Code Agent Resources usability and host initialization — 2026-12-10
+
+Agent Resources now opens on an **All** catalogue with cross-category search,
+live category and connection counts, category/source labels, and quick actions
+for creating resources, opening Workflow Designer and connecting MCP servers.
+The Workflow Designer production view has a dedicated browser check for
+starter workflows, dependency graphs, save routing and small-screen layout.
+Host activation also restores its chat and resource-provider state declarations,
+including the panel-ready flag used when the sidebar webview initializes.
+
+Observed verification: `npm test` reported 448 passed, 0 failed and 1 skipped
+(449 total). `test/resource-manager-browser.cjs` passed the production-webview
+search, action routing, tabs, responsive layout and 40px touch-target checks;
+`test/workflow-designer-browser.cjs` passed the production-webview starter,
+graph, save-routing, inert-editing and mobile-layout checks. Both used Chromium
+1255 from Playwright. `node --check` passed for the changed host and browser
+test scripts, and `git diff --check` was clean. The actual editor-host check
+passed on VS Code 1.148.0 Linux x64 and reported activation, commands,
+workflow-designer command, multiplexer view open without launch, diagnostics,
+attachments, native verification and ZIP export.
+# SDK and VS Code CLI hardening — 2026-12-10
+
+Fixed browser flow storage initialization for installed VS Code runs, restored
+deleted files during workspace snapshot rollback, added the headless project
+knowledge CLI with revision-bound approvals and structured query input, and
+included the CLI Multiplexer project board in ConfigManager workspace archives.
+The headless Telegram bridge now uses the archived private CLI storage root,
+keeps its bot credential in the environment, allows one verified poller per
+storage directory, and stops that poller before clearing pairing state.
+
+Observed verification:
+
+- `npm run verify` from `codingagentlib/vscode/` built the native worker and passed 500 tests: 499 passed, 0 failed, 1 skipped.
+- `node scripts/verify-suite.cjs` passed 158 checks with 0 failures.
+- `node scripts/verify-configmanager.cjs` passed 62 tests; the inventory checked 199 sources.
+- `python3 codingagentlib/scripts/check_docs_index.py` indexed 577 nonignored SDK files with 0 broken relative links.
+- `node --test codingagentlib/javascript/*-test.cjs` passed 55 tests; full Python SDK discovery passed 208 tests with 4 skipped; the required Python SDK/server gate passed 51 tests.
+- `cargo test --locked --no-default-features --manifest-path codingagentlib/rust/Cargo.toml` passed all 40 tests.
+- `npm run package -- --target linux-x64` produced `rabbithole-linux-x64-0.30.0.vsix` with 305 files (6.23 MB).
+- The installed VSIX flow passed 15 checks in VS Code 1.148.0 on Linux x64, including approval-gated browser execution in Chrome; the report records 23 deterministic provider calls.
+- `git diff --check` exited 0.
+
+## Independent protocol SDK interoperability — 2026-12-08

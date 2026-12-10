@@ -49,7 +49,13 @@ fn valid_base64(value: &str) -> bool {
             .as_bytes()
             .get(body.saturating_sub(1))
             .and_then(|c| alphabet.find(*c as char))
-            .is_some_and(|last| if padding == 1 { last % 4 == 0 } else { last % 16 == 0 })
+            .is_some_and(|last| {
+                if padding == 1 {
+                    last % 4 == 0
+                } else {
+                    last % 16 == 0
+                }
+            })
     };
     value
         .bytes()
@@ -70,7 +76,10 @@ fn timestamp(value: &str) -> bool {
     };
     let (date, time) = value.split_at(t);
     let time = &time[1..];
-    if date.len() != 10 || date.as_bytes().get(4) != Some(&b'-') || date.as_bytes().get(7) != Some(&b'-') {
+    if date.len() != 10
+        || date.as_bytes().get(4) != Some(&b'-')
+        || date.as_bytes().get(7) != Some(&b'-')
+    {
         return false;
     }
     let year = date[..4].parse::<u32>().ok();
@@ -84,7 +93,9 @@ fn timestamp(value: &str) -> bool {
     } else if time.len() >= 7 {
         let index = time.len() - 6;
         let sign = time.as_bytes().get(index);
-        if !sign.is_some_and(|c| *c == b'+' || *c == b'-') || time.as_bytes().get(index + 3) != Some(&b':') {
+        if !sign.is_some_and(|c| *c == b'+' || *c == b'-')
+            || time.as_bytes().get(index + 3) != Some(&b':')
+        {
             return false;
         }
         (&time[..index], Some(&time[index + 1..]))
@@ -93,23 +104,56 @@ fn timestamp(value: &str) -> bool {
     };
     let mut clock_parts = clock.split(':');
     let (Some(hour), Some(minute), Some(second_fraction), None) = (
-        clock_parts.next(), clock_parts.next(), clock_parts.next(), clock_parts.next(),
+        clock_parts.next(),
+        clock_parts.next(),
+        clock_parts.next(),
+        clock_parts.next(),
     ) else {
         return false;
     };
     if hour.len() != 2 || minute.len() != 2 {
         return false;
     }
-    let (second, fraction) = second_fraction.split_once('.').unwrap_or((second_fraction, ""));
-    if second.len() != 2 || (second_fraction.contains('.') && fraction.is_empty()) || !fraction.bytes().all(|c| c.is_ascii_digit()) {
+    let (second, fraction) = second_fraction
+        .split_once('.')
+        .unwrap_or((second_fraction, ""));
+    if second.len() != 2
+        || (second_fraction.contains('.') && fraction.is_empty())
+        || !fraction.bytes().all(|c| c.is_ascii_digit())
+    {
         return false;
     }
-    let (Some(hour), Some(minute), Some(second)) = (hour.parse::<u32>().ok(), minute.parse::<u32>().ok(), second.parse::<u32>().ok()) else {
+    let (Some(hour), Some(minute), Some(second)) = (
+        hour.parse::<u32>().ok(),
+        minute.parse::<u32>().ok(),
+        second.parse::<u32>().ok(),
+    ) else {
         return false;
     };
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    if year == 0 || month == 0 || month > 12 || day == 0 || day > days[(month - 1) as usize] || hour > 23 || minute > 59 || second > 59 {
+    let days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if year == 0
+        || month == 0
+        || month > 12
+        || day == 0
+        || day > days[(month - 1) as usize]
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
         return false;
     }
     offset.is_none_or(|offset| {
@@ -120,27 +164,48 @@ fn timestamp(value: &str) -> bool {
     })
 }
 fn valid_https(value: &str) -> bool {
-    let Some(rest) = value.get(..8).filter(|prefix| prefix.eq_ignore_ascii_case("https://")).map(|_| &value[8..]) else {
+    let Some(rest) = value
+        .get(..8)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("https://"))
+        .map(|_| &value[8..])
+    else {
         return false;
     };
-    if value.bytes().any(|c| c.is_ascii_whitespace() || c.is_ascii_control() || c == b'\\') {
+    if value
+        .bytes()
+        .any(|c| c.is_ascii_whitespace() || c.is_ascii_control() || c == b'\\')
+    {
         return false;
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') {
         return false;
     }
-    let port_valid = |value: &str| value.is_empty() || value.strip_prefix(':').is_some_and(|p| !p.is_empty() && p.parse::<u16>().is_ok());
+    let port_valid = |value: &str| {
+        value.is_empty()
+            || value
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.parse::<u16>().is_ok())
+    };
     let host = if authority.starts_with('[') {
-        let Some(end) = authority.find(']') else { return false };
+        let Some(end) = authority.find(']') else {
+            return false;
+        };
         let address = &authority[1..end];
-        if !address.contains(':') || !address.bytes().all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.') || !port_valid(&authority[end + 1..]) {
+        if !address.contains(':')
+            || !address
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.')
+            || !port_valid(&authority[end + 1..])
+        {
             return false;
         }
         address
     } else {
         let (host, suffix) = authority.split_once(':').unwrap_or((authority, ""));
-        if !port_valid(suffix) || host.contains(':') { return false; }
+        if !port_valid(suffix) || host.contains(':') {
+            return false;
+        }
         host
     };
     !host.is_empty()
@@ -646,6 +711,62 @@ pub fn to_transcript(document: &Value) -> Result<Vec<Value>> {
     Ok(output)
 }
 
+fn completion_data(value: &Value) -> Value {
+    let mut data = serde_json::Map::new();
+    if matches!(
+        value["outcome"].as_str(),
+        Some("complete" | "partial" | "blocked")
+    ) {
+        data.insert("outcome".into(), value["outcome"].clone());
+    }
+    if value["summary"]
+        .as_str()
+        .is_some_and(|summary| !summary.is_empty())
+    {
+        data.insert("summary".into(), value["summary"].clone());
+    }
+    if let Some(items) = value["verification"].as_array() {
+        data.insert(
+            "verification".into(),
+            Value::Array(
+                items
+                    .iter()
+                    .filter(|item| item.is_string())
+                    .cloned()
+                    .collect(),
+            ),
+        );
+    }
+    for key in ["evidence", "acceptance"] {
+        if value[key].is_object() {
+            data.insert(key.into(), value[key].clone());
+        }
+    }
+    Value::Object(data)
+}
+
+fn upsert_interaction(interactions: &mut Vec<Value>, message_id: &str, kind: &str, data: Value) {
+    let Some(fields) = data.as_object() else {
+        return;
+    };
+    if fields.is_empty() {
+        return;
+    }
+    if let Some(existing) = interactions
+        .iter_mut()
+        .find(|item| item["messageId"] == message_id && item["type"] == kind)
+    {
+        if let (Some(target), Some(source)) = (existing["data"].as_object_mut(), data.as_object()) {
+            for (key, value) in source {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    } else {
+        let safe_kind = kind.replace('.', "-").replace('/', "-");
+        interactions.push(json!({"id":format!("{}-{}", message_id, safe_kind),"messageId":message_id,"type":kind,"data":data}));
+    }
+}
+
 pub fn from_session(session: &Value, app: Option<&str>) -> Result<Value> {
     let session_id = text(&session["id"])
         .or_else(|| text(&session["sessionId"]))
@@ -655,6 +776,8 @@ pub fn from_session(session: &Value, app: Option<&str>) -> Result<Value> {
         .unwrap_or("codingagentlib");
     let mut messages = Vec::new();
     let mut events = Vec::new();
+    let mut interactions = Vec::new();
+    let mut latest_assistant: Option<String> = None;
     let mut sequence = 0usize;
     let mut turn = 0usize;
     if let Some(goal) = session["goal"].as_str().filter(|s| !s.is_empty()) {
@@ -690,6 +813,7 @@ pub fn from_session(session: &Value, app: Option<&str>) -> Result<Value> {
             if kind_value == "user" && value["text"].is_string() {
                 turn += 1;
                 messages.push(json!({"id":format!("follow-up-{turn}"),"turnId":format!("turn-{turn}"),"sequence":sequence,"role":"user","text":value["text"],"status":"complete"}));
+                latest_assistant = None;
                 sequence += 1;
             } else if kind_value == "session_status" && value["question"].is_string() {
                 messages.push(json!({"id":format!("question-{}",source.get("index").and_then(Value::as_u64).unwrap_or(sequence as u64)),"turnId":format!("turn-{}",source.get("index").and_then(Value::as_u64).unwrap_or(sequence as u64)),"sequence":sequence,"role":"assistant","text":value["question"],"status":"complete"}));
@@ -703,9 +827,71 @@ pub fn from_session(session: &Value, app: Option<&str>) -> Result<Value> {
                     .and_then(Value::as_str)
                     .is_some_and(|s| !s.is_empty())
                 {
-                    messages.push(json!({"id":format!("assistant-{}",source.get("index").and_then(Value::as_u64).unwrap_or(sequence as u64)),"turnId":format!("turn-{}",value.get("step").and_then(Value::as_u64).unwrap_or(sequence as u64)),"sequence":sequence,"role":"assistant","text":answer,"status":"complete"}));
+                    let message_id = format!(
+                        "assistant-{}",
+                        source
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(sequence as u64)
+                    );
+                    messages.push(json!({"id":message_id,"turnId":format!("turn-{}",value.get("step").and_then(Value::as_u64).unwrap_or(sequence as u64)),"sequence":sequence,"role":"assistant","text":answer,"status":"complete"}));
+                    latest_assistant = Some(message_id.clone());
+                    if value["status"] == "done" {
+                        upsert_interaction(
+                            &mut interactions,
+                            &message_id,
+                            "agent.completion/v1",
+                            completion_data(&value),
+                        );
+                    }
+                    if value["reflection"].is_object()
+                        && value["reflection"]["observation"].is_string()
+                        && value["reflection"]["adjustment"].is_string()
+                    {
+                        let reflection = &value["reflection"];
+                        let mut data = json!({"observation":reflection["observation"],"adjustment":reflection["adjustment"]});
+                        if reflection["evidenceIds"]
+                            .as_array()
+                            .is_some_and(|ids| ids.iter().all(Value::is_string))
+                        {
+                            data["evidenceIds"] = reflection["evidenceIds"].clone();
+                        }
+                        upsert_interaction(
+                            &mut interactions,
+                            &message_id,
+                            "agent.reflection/v1",
+                            data,
+                        );
+                    }
                     sequence += 1;
                 }
+            } else if kind_value == "completion" {
+                let message_id = if let Some(id) = latest_assistant.clone() {
+                    id
+                } else if let Some(summary) = value["summary"]
+                    .as_str()
+                    .filter(|summary| !summary.is_empty())
+                {
+                    let id = format!(
+                        "completion-{}",
+                        source
+                            .get("index")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(sequence as u64)
+                    );
+                    messages.push(json!({"id":id,"turnId":format!("turn-{}",source.get("index").and_then(Value::as_u64).unwrap_or(sequence as u64)),"sequence":sequence,"role":"assistant","text":summary,"status":"complete"}));
+                    sequence += 1;
+                    latest_assistant = Some(id.clone());
+                    id
+                } else {
+                    continue;
+                };
+                upsert_interaction(
+                    &mut interactions,
+                    &message_id,
+                    "agent.completion/v1",
+                    completion_data(&value),
+                );
             }
         }
     }
@@ -720,7 +906,7 @@ pub fn from_session(session: &Value, app: Option<&str>) -> Result<Value> {
         row["content"] = json!([{"type":"text","text":text_value}]);
         message_rows.push(row);
     }
-    let document = json!({"format":FORMAT,"conversationId":session_id,"app":app,"messages":message_rows,"attachments":[],"interactions":[],"agentEvents":events});
+    let document = json!({"format":FORMAT,"conversationId":session_id,"app":app,"messages":message_rows,"attachments":[],"interactions":interactions,"agentEvents":events});
     validate(&document)?;
     Ok(document)
 }

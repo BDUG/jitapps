@@ -36,6 +36,37 @@ async function initialize(transport,{signal}={}) {
   if(value?.protocolVersion!=='2025-03-26')throw Error('MCP version mismatch');
   await transport.notify?.('notifications/initialized',{});return transport;
 }
+async function responseText(reply,maxBytes=8000000) {
+  if(reply.body?.getReader) {
+    const reader=reply.body.getReader(),chunks=[];let size=0;
+    try {
+      for(;;) {
+        const {done,value}=await reader.read();if(done)break;
+        size+=value.byteLength;
+        if(size>maxBytes){await reader.cancel();throw Error('MCP HTTP response exceeds 8 MB');}
+        chunks.push(value);
+      }
+    } finally { reader.releaseLock?.(); }
+    const merged=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){merged.set(chunk,offset);offset+=chunk.byteLength;}
+    return new TextDecoder('utf-8',{fatal:true}).decode(merged);
+  }
+  const text=await reply.text();
+  if(new TextEncoder().encode(text).byteLength>maxBytes)throw Error('MCP HTTP response exceeds 8 MB');
+  return text;
+}
+function parseEventStream(text,identity) {
+  const events=[];let data=[];
+  for(const line of text.split(/\r?\n/u).concat('')) {
+    if(!line){if(data.length){events.push(data.join('\n'));data=[];}}
+    else if(line.startsWith('data:'))data.push(line.slice(5).replace(/^ /u,''));
+  }
+  for(const event of events) {
+    let frame;try{frame=JSON.parse(event);}catch{continue;}
+    if(frame?.id===identity)return frame;
+  }
+  throw Error('MCP event stream did not contain the matching response');
+}
 async function shellMcp({command,args=[],cwd,env=process.env,timeout=30000,signal}={}) {
   if(!Array.isArray(args)||args.some(v=>typeof v!=='string')||!Number.isSafeInteger(timeout)||timeout<1||timeout>600000)throw Error('Provide literal command args and a bounded timeout');
   if(signal?.aborted)throw Object.assign(Error('MCP startup cancelled'),{name:'AbortError'});
@@ -85,24 +116,32 @@ function httpMcpTransport({endpoint,headers={},protocolVersion='2025-06-18',fetc
   if((url.protocol!=='https:'&&!local)||!url.hostname||url.username||url.password||url.hash)throw Error('Invalid MCP HTTP endpoint');
   if(typeof request!=='function')throw Error('Provide a fetch function for httpMcpTransport');
   let sessionId=null,initialized=false,sequence=0;
-  const buildHeaders=()=>{
-    const h={'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':protocolVersion,...headers};
+  const buildHeaders=async()=>{
+    const supplied=typeof headers==='function'?await headers():headers;
+    if(!supplied||typeof supplied!=='object'||Array.isArray(supplied)||Object.entries(supplied).some(([k,v])=>typeof k!=='string'||typeof v!=='string'||/[\r\n]/u.test(k+v)))throw Error('MCP header callback must return string header names and values');
+    const h={'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':protocolVersion,...supplied};
     if(sessionId)h['Mcp-Session-Id']=sessionId;
     return h;
   };
   const send=async(frame,{signal}={})=>{
-    const reply=await request(url.href,{method:'POST',signal,headers:buildHeaders(),body:JSON.stringify(frame)});
+    const reply=await request(url.href,{method:'POST',signal,redirect:'manual',headers:await buildHeaders(),body:JSON.stringify(frame)});
     const sid=reply.headers?.get?.('Mcp-Session-Id')||reply.headers?.get?.('mcp-session-id');
     if(sid)sessionId=sid;
+    if(reply.status>=300&&reply.status<400)throw Error('MCP HTTP redirects are not followed');
     if(!reply.ok)throw Error('MCP HTTP request failed (HTTP '+reply.status+')');
-    const text=await reply.text();
-    return text.trim()?JSON.parse(text):{};
+    const text=await responseText(reply);
+    if(!text.trim())return {};
+    const contentType=reply.headers?.get?.('content-type')||'';
+    if(contentType.toLowerCase().includes('text/event-stream'))return parseEventStream(text,frame.id);
+    return JSON.parse(text);
   };
   const transport={
     get sessionId(){return sessionId;},
     async initialize({signal}={}) {
       const res=await transport.request('initialize',{protocolVersion,capabilities:{},clientInfo:{name:'codingagentlib',version:'1.0.0'}},{signal});
-      initialized=true;return res;
+      if(typeof res?.protocolVersion!=='string')throw Error('Invalid MCP initialization response');
+      protocolVersion=res.protocolVersion;initialized=true;
+      await transport.notify('notifications/initialized',{}, {signal});return res;
     },
     async notify(method,params={},{signal}={}) {
       const frame={jsonrpc:'2.0',method,params};frameKind(frame);

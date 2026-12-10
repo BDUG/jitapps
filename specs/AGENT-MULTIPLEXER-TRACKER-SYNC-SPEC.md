@@ -14,18 +14,24 @@ GitHub Projects, GitLab, YouTrack, Plane, OpenProject, Redmine, and Taiga.
 
 The VS Code webview sends commands to the extension host. The extension host
 calls the local Suite server at `POST /api/trackers`; the bridge launches the
-Rust MCP stdio server and forwards one tool call. Requests require a loopback
-Suite origin, same-origin request metadata, and `X-Architex-Request: 1`.
-Redirects are rejected, responses are bounded, and writes are never retried.
+Rust MCP stdio server and forwards one tool call. The headless CLI uses the
+same bridge and tracker binary. Requests require a loopback Suite origin,
+same-origin request metadata, and `X-Architex-Request: 1`. Redirects are
+rejected, responses are bounded, and writes are never retried.
 
-The workspace setting stores provider and project identifiers, API base URL,
-and Jira API selection details. It never stores credentials. The extension asks
-for a token for each explicit synchronization or publish action.
+The VS Code workspace setting stores provider and project identifiers, API
+base URL, and Jira API selection details. It never stores credentials. The
+extension asks for a token for each explicit synchronization or publish action.
+The CLI accepts the same non-secret fields in a user-selected JSON input for a
+single action; it has no tracker config file or token store. It reads the token
+through hidden terminal input for each action.
 
 ## Import and refresh
 
-- Sync is a user action. It lists at most 100 records from the selected provider
-  and adds previously unlinked records to the current workspace board as drafts.
+- Sync is a user action. It reads pages of at most 100 records, following
+  provider page/cursor metadata or splitting a single-list response for up to
+  10 pages (1000 records), and adds
+  previously unlinked records to the current workspace board as drafts.
 - Existing tasks are matched by provider, base URL, target, workspace, project,
   and provider issue ID. Sync does not delete tasks or change their Multiplexer
   status, permissions, execution settings, comments, or dependencies.
@@ -57,16 +63,24 @@ Multiplexer task action does not write those fields.
 - GitHub Projects uses a Project V2 node ID and GraphQL; issue creation also
   requires a repository. If the optional workspace repository is blank, the
   Multiplexer asks for `owner/repository` for that publish action only.
-- Imports are limited to the first 100 returned records. Pagination and live
-  provider qualification are not provided by the local bridge.
+- A sync follows provider pagination or splits single-list results for at most
+  10 pages. Provider cursors are opaque values passed back to the same tracker
+  operation; the bridge does not follow arbitrary remote URLs. The 100-task
+  local board limit still applies. Results indicate when more records remain
+  beyond the page cap. Live provider qualification is not provided by the local
+  bridge.
 
 ## Acceptance requirements
 
-- Configuration is scoped to the open workspace and contains no token.
+- VS Code configuration is scoped to the open workspace and contains no token;
+  CLI source settings are one-shot input and contain no token.
 - Sync works only through the configured same-origin local Suite service.
 - Imported records are drafts and do not inherit external lifecycle status.
 - Refresh does not replace locally edited fields and reports two-sided conflicts.
 - Publish requires a native confirmation and saves the returned issue reference.
+- Headless CLI tracker actions require the current local board revision, reject
+  active task runs, and display a confirmation before provider requests or
+  writes; `--yes` does not bypass the hidden token prompt.
 - A failed or timed-out write is never silently repeated.
 - Board state changes during a remote list request are detected before local
   writes are saved.

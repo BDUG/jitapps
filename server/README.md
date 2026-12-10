@@ -176,6 +176,10 @@ adapter requires a loopback peer, same-origin request, and
 redirects are rejected, responses are bounded, and writes are never retried.
 The Multiplexer offers explicit create/update and additive task import actions.
 Provider behavior has not been live-qualified against user instances.
+Issue listing returns pages of at most 100 records and an opaque next cursor;
+the extension and headless CLI follow at most 10 pages per sync, with bounded
+splitting for APIs that return a single list. The local task board remains
+limited to 100 tasks.
 
 ### Local model management
 

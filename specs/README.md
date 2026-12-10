@@ -25,6 +25,8 @@ This directory tracks formal specifications, acceptance criteria, and live verif
 ### Coding Agent and integrations
 
 - [CODING-AGENT-SPEC.md](CODING-AGENT-SPEC.md) — Coding Agent runtime, `ReactAgent`, `uv` Python environments, `ScriptLibrary`, `MemoryManager`, `StructMem`/`egGENT`/`A-MEM`/`MAGMA`/`GAM`, conversation compression, and SDKs.
+- [AGENT-PROFILE-SPEC.md](AGENT-PROFILE-SPEC.md) — Portable ontology, semantic workflow, constraints, optional settings snapshot, and VS Code profile editor contract for the agent harness.
+- [VSCODE-CLI-SPEC.md](VSCODE-CLI-SPEC.md) — Headless RabbitHole CLI architecture, permission invariants, parity areas and acceptance criteria.
 - [WISPER-SPEC.md](WISPER-SPEC.md) — Portable versioned conversation archives across suite chat and Coding Agent SDKs.
 - [EXT-SPEC.md](EXT-SPEC.md) — Coding Agent Extension Pack v1.2; [implementation and acceptance map](EXT-IMPLEMENTATION.md).
 - [MCP-SERVER-INTEGRATIONS-SPEC.md](MCP-SERVER-INTEGRATIONS-SPEC.md) — Boundary between local Suite MCP servers and provider-hosted integrations, security invariants, and integration acceptance criteria.
@@ -36,6 +38,7 @@ This directory tracks formal specifications, acceptance criteria, and live verif
 - [APP-FORMAT-MATRIX.md](APP-FORMAT-MATRIX.md) — Advertised app formats and open per-format import/edit/export/reopen qualification.
 - [CODING-AGENT-COMPLETION-AUDIT.md](CODING-AGENT-COMPLETION-AUDIT.md) — Requirement-by-requirement evidence and remaining production qualification.
 - [CODING-AGENT-GAPS.md](CODING-AGENT-GAPS.md) — Source-backed feature assessment, acceptance requirements and implementation ledger.
+- [COMPETITIVE-GAP-ASSESSMENT.md](COMPETITIVE-GAP-ASSESSMENT.md) — Dated qualitative gap comparison against agent frameworks, chat products and local-model tools.
 - [APPS-STATUS-REPORT.md](APPS-STATUS-REPORT.md) — Current implementation and test-verification status report for all 20 apps, server, and SDKs.
 - [AGENT-MULTIPLEXER-UX-ROADMAP.md](AGENT-MULTIPLEXER-UX-ROADMAP.md) — Product principles, reference-derived capability map, prioritized UX/MCP plan, acceptance gates, and current qualification gaps for the VS Code Agent Multiplexer.
 

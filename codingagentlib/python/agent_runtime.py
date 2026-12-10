@@ -1419,6 +1419,8 @@ class Runtime:
                     if expected is not None and expected!=current:return {'steeringChanged':True}
                 outcome=data.get('outcome','complete')
                 if outcome not in ('complete','partial','blocked'):raise ValueError('Invalid completion outcome')
+                verification=data.get('verification',[])
+                if not isinstance(verification,list) or any(not isinstance(item,str) for item in verification):raise ValueError('Verification must be a string array')
                 tasks=agent_planning.validate(agent_planning.latest(s['events']))
                 if outcome=='complete' and any(t['status']!='done' for t in tasks):raise ValueError('Complete all tasks or finish partial/blocked')
                 last_edit=-1;last_command=-1;latest_command=None
@@ -1441,7 +1443,7 @@ class Runtime:
                 jobs=list(s['jobs'].values())
                 evidence={'checksPassed':last_checks['passed'] if last_checks else None,'unresolvedChecks':check_history['unresolved'],'needsVerification':needs_verification,'commands':len(jobs),'passed':sum(j.get('exitCode')==0 and not j.get('timedOut') and not j.get('cancelled') for j in jobs),'failed':sum(j.get('exitCode')!=0 or j.get('timedOut',False) or j.get('cancelled',False) for j in jobs),'latest':{k:jobs[-1].get(k) for k in ('jobId','exitCode','timedOut','cancelled')} if jobs else None,'note':'Observed command exits, not a certification of task correctness.'}
                 agent_independent_review.require_approval(self,s,data)
-                s['status']='complete';self.event(s,'completion',{'summary':str(data.get('summary','')),'outcome':outcome,'verification':data.get('verification',[]),'evidence':evidence,'acceptance':acceptance})
+                s['status']='complete';self.event(s,'completion',{'summary':str(data.get('summary','')),'outcome':outcome,'verification':verification,'evidence':evidence,'acceptance':acceptance})
                 if s.get('rememberSessions',self.remember_sessions):
                     if self.agent_memory:
                         try:self.agent_memory.capture_session(s)
@@ -1449,7 +1451,13 @@ class Runtime:
                     if self.memory_suite:
                         try:self.memory_suite.ingest_session(s)
                         except (sqlite3.Error,OSError,ValueError):pass
-                return self.public(s)
+                return {**self.public(s), 'completion': {
+                    'summary': str(data.get('summary', '')),
+                    'outcome': outcome,
+                    'verification': verification,
+                    'evidence': evidence,
+                    'acceptance': acceptance,
+                }}
         if operation=='tool':return self.tool(s,data.get('tool'),data.get('args',{}),data.get('callId'),data.get('expectedUserRevision'),data.get('checks'),data.get('taskId'))
         if operation=='changes':return self.changes(s)
         raise ValueError('Unknown agent operation')

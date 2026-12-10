@@ -2,7 +2,7 @@
   "name": "rabbithole",
   "displayName": "RabbitHole",
   "icon": "media/icon.png",
-  "description": "RabbitHole standalone native coding agent with workspace tools, skills, agents, guardrails, model chat, live trace, sessions and result ZIPs. No Python or suite server required.",
+  "description": "RabbitHole standalone native coding agent with workspace tools, skills, agents, workflow authoring, guardrails, model chat, live trace, sessions and result ZIPs. No Python or suite server required.",
   "version": "0.30.0",
   "publisher": "bdug",
   "license": "MIT",
@@ -13,6 +13,9 @@
   },
   "engines": {
     "vscode": "^1.95.0"
+  },
+  "bin": {
+    "rabbithole": "./src/cli.cjs"
   },
   "categories": [
     "Machine Learning",
@@ -53,7 +56,13 @@
     "onView:codingagent.multiplexerView",
     "onView:codingagent.ragIntegrationsView",
     "onUri",
-    "onCommand:codingagent.inspectOutput"
+    "onCommand:codingagent.inspectOutput",
+    "onCommand:codingagent.openResourceManager",
+    "onCommand:codingagent.openWorkflowDesigner",
+    "onCommand:codingagent.openAgentProfile",
+    "onView:codingagent.resourceManagerView",
+    "onView:codingagent.workflowDesignerView",
+    "onView:codingagent.agentProfileView"
   ],
   "contributes": {
     "commands": [
@@ -68,6 +77,18 @@
       {
         "command": "codingagent.openMultiplexer",
         "title": "RabbitHole: Open Agent Multiplexer"
+      },
+      {
+        "command": "codingagent.openWorkflowDesigner",
+        "title": "RabbitHole: Open Workflow Designer"
+      },
+      {
+        "command": "codingagent.openResourceManager",
+        "title": "RabbitHole: Open Agent Resources"
+      },
+      {
+        "command": "codingagent.openAgentProfile",
+        "title": "RabbitHole: Open Agent Profile"
       },
       {
         "command": "codingagent.openRagIntegrations",
@@ -174,6 +195,16 @@
     "viewsContainers": {
       "activitybar": [
         {
+          "id": "codingagentResources",
+          "title": "Agent Resources",
+          "icon": "media/resources.svg"
+        },
+        {
+          "id": "codingagentProfile",
+          "title": "Agent Profile",
+          "icon": "media/agent-profile.svg"
+        },
+        {
           "id": "codingagentMultiplexer",
           "title": "Agent Multiplexer",
           "icon": "media/multiplexer.svg"
@@ -210,6 +241,27 @@
           "type": "webview",
           "id": "codingagent.chatView",
           "name": "RabbitHole"
+        }
+      ],
+      "codingagentResources": [
+        {
+          "type": "webview",
+          "id": "codingagent.resourceManagerView",
+          "name": "Skills, Agents, Workflows & Tools",
+          "when": "codingagent.resourceSection == resources"
+        },
+        {
+          "type": "webview",
+          "id": "codingagent.workflowDesignerView",
+          "name": "Workflow Designer",
+          "when": "codingagent.resourceSection == workflow"
+        }
+      ],
+      "codingagentProfile": [
+        {
+          "type": "webview",
+          "id": "codingagent.agentProfileView",
+          "name": "Ontology & Harness Profile"
         }
       ]
     },
@@ -363,13 +415,13 @@
         },
         "codingagent.allowEdits": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "machine",
           "description": "Allow file edits in new runs (requires confirmation at run start)."
         },
         "codingagent.allowCommands": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "machine",
           "description": "Allow commands from codingagent.allowedCommands in new runs (requires confirmation at run start)."
         },
@@ -379,6 +431,7 @@
             "type": "string"
           },
           "default": [
+            "node",
             "npm",
             "bash",
             "sh",
@@ -1060,6 +1113,7 @@
     }
   },
   "scripts": {
+    "cli": "node src/cli.cjs",
     "build:native": "node scripts/build-native.cjs",
     "test": "node scripts/run-tests.cjs",
     "verify": "npm run build:native && npm test",

@@ -17,8 +17,15 @@ async function waitFor(check, message, timeout = 30000) {
 }
 async function panel(page) {
   return waitFor(async () => {
-    for (const frame of page.frames()) {try {if (await frame.locator('#goal').count() && await frame.frameElement().then(element => element.isVisible())) return frame;} catch {}}
-  }, 'RabbitHole webview did not open');
+    for (const frame of page.frames()) {
+      try {
+        if (!(await frame.locator('#goal').count()) || !(await frame.frameElement().then(element => element.isVisible()))) continue;
+        const title = await frame.locator('#mode-pill').getAttribute('title');
+        const workspace = (await frame.locator('#workspace').textContent() || '').trim();
+        if (title && title !== 'Switch to read-only Plan mode' && workspace && workspace !== 'RabbitHole') return frame;
+      } catch {}
+    }
+  }, 'RabbitHole webview did not finish its initial state');
 }
 async function multiplexerFrame(page) {
   return waitFor(async () => {

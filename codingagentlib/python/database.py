@@ -57,7 +57,13 @@ class Database:
         else:
             os.close(fd)
         with closing(self._connect()) as db:
-            self._validate_schema(db, allow_empty=True)
+            # Serialize schema validation before changing journal mode. A
+            # concurrent constructor must not inspect another constructor's
+            # partially initialized schema, and invalid existing files must
+            # remain untouched.
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                self._validate_schema(db, allow_empty=True)
             db.execute('PRAGMA journal_mode=WAL')
             # Initialization is atomic. Concurrent starters serialize before
             # creating tables; an interrupted initialization leaves an empty file.

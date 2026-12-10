@@ -197,7 +197,7 @@ async function pullRequestTrailFacts(root, pullRequestNumber, {execFile = execFi
   } catch { return unavailable; }
 }
 
-async function repositoryFacts(root, {execFile = execFileAsync, env = process.env, pullRequestNumber} = {}) {
+async function repositoryFacts(root, {execFile = execFileAsync, env = process.env, pullRequestNumber, includePullRequest = true} = {}) {
   if (typeof root !== 'string' || !root) return {available:false, reason:'workspace unavailable'};
   const raw = await git(root, ['status', '--porcelain=v1', '-b', '--untracked-files=normal']);
   if (raw === null) return {available:false, reason:'Git status unavailable'};
@@ -205,7 +205,9 @@ async function repositoryFacts(root, {execFile = execFileAsync, env = process.en
   const changed = lines.filter(line => !line.startsWith('## '));
   const defaultBranch = await git(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
   const paths = changed.slice(0, 40).map(line => safeText(line.slice(3), 240)).filter(Boolean);
-  const hosting = await pullRequestFacts(root, pullRequestNumber, {execFile, env});
+  const hosting = includePullRequest
+    ? await pullRequestFacts(root, pullRequestNumber, {execFile, env})
+    : {pullRequest:'not checked', pullRequestUrl:null, ci:'not checked'};
   return {
     available:true,
     branch:safeText(header.slice(3).split('...')[0], 120) || '(detached HEAD)',

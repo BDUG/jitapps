@@ -33,6 +33,33 @@ explicit because filesystem discovery cannot identify their logical state.
   origin in SecretStorage. The archive follows the extension's registered
   secret-key inventory and round-trips these credentials without placing key
   values in settings or workspace files.
+- Agent Resources MCP endpoint, header and stdio configurations use UUID-scoped
+  VS Code SecretStorage entries and are eligible for the same explicit portable
+  configuration exchange. The archive is plain ZIP, so it may contain MCP
+  tokens and local command configuration. Restoring connection metadata does
+  not start servers or discover tools; the user must choose **Refresh tools**
+  before a restored connection becomes available. A stdio server starts only
+  during an explicit connect/refresh action or after per-call approval.
+- Headless CLI MCP connections default to
+  `${XDG_CONFIG_HOME:-~/.config}/rabbithole/mcp`: connection metadata is in
+  `connections.json` and UUID-scoped command, endpoint and credential values are
+  in private `secrets/*.json` files. Both files are captured by the user-config
+  inventory pattern and restore as inert data; restoring them never starts a
+  server. The archive is plain ZIP and may contain their credentials. A custom
+  `--mcp-storage` location is outside default discovery and must be selected
+  explicitly with `--include` when it should be backed up.
+- Headless CLI RAG integrations default to
+  `${XDG_CONFIG_HOME:-~/.config}/rabbithole/rag`. Settings, provider/workspace
+  state and private `secrets/*.json` credentials are included by the user-config
+  inventory. The archive is plain ZIP and may contain provider credentials.
+  Restored state is inert until the CLI uses it; a custom `--rag-storage` path
+  is outside default discovery and must be selected explicitly with `--include`.
+  The default n8n API key variable is included in the environment archive;
+  credentials under caller-selected variable names require explicit `--env`.
+- The headless CLI Multiplexer stores project task definitions at
+  `.codingagentlib/multiplexer/board-v1.json`; the workspace inventory includes
+  that file in portable archives. Lock files and temporary atomic-write files
+  are transient and are not captured.
 - Missing optional surfaces are reported in archive coverage; files-only backup
   must not be presented as a browser/SecretStorage backup.
 - Tests exercise relocated file/key roundtrips, SQLite/WAL, tampering, traversal,
@@ -135,3 +162,11 @@ the existing `tlal-muxix-v1` board value, captured through the generic
 origin-scoped localStorage bridge. A disposable Chrome collect/restore fixture
 covers preservation of the scheduled task fields; no new browser key, IndexedDB
 store, credential, or archive mapping was introduced.
+
+RabbitHole Agent Harness Profiles store the active portable profile under the
+existing `agent-harness-profile` VS Code `workspaceState` key. The generic
+memento archive already captures/restores it. Profile files are user-selected
+JSON documents; there is no new managed persistence directory, secret namespace,
+or configuration-source inventory entry. Optional profile settings omit
+credentials, permission grants, command allowlists, approval mode and shared
+store settings.

@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 import warnings
 import subprocess
 
@@ -13,6 +14,14 @@ from .routing import Routing
 from .verification import Verification, source_digest
 
 HERE = Path(__file__).resolve().parent
+
+
+def _default_mcp_prefix(server_id):
+    value = re.sub(r'[^A-Za-z0-9_-]+', '_', str(server_id), flags=re.ASCII)
+    value = re.sub(r'_+', '_', value, flags=re.ASCII).strip('_-') or 'mcp'
+    if not value[0].isalpha():
+        value = 'mcp_' + value
+    return value[:39] + '_'
 
 
 class ExtensionPack:
@@ -160,8 +169,18 @@ class ExtensionPack:
         tools = list(options.get('tools', ()))
         if self.mcp_servers:
             from ..python.extensions import mcp_tools
-            for server in self.mcp_servers.values():
-                tools.extend(mcp_tools(transport=server['transport'], trust=server['trust']))
+            server_items = list(self.mcp_servers.items())
+            prefixes = set()
+            for server_id, server in server_items:
+                prefix = server.get('prefix')
+                if prefix is None:
+                    prefix = _default_mcp_prefix(server_id) if len(server_items) > 1 else ''
+                if not isinstance(prefix, str):
+                    raise ValueError('MCP server prefix must be a string')
+                if prefix in prefixes:
+                    raise ValueError('MCP server prefixes must be unique')
+                prefixes.add(prefix)
+                tools.extend(mcp_tools(transport=server['transport'], trust=server['trust'], prefix=prefix))
         permissions = {tool['name']: tool['permission'] for tool in tools}
         result['tools'] = [self.gateway.wrap_tool(tool) for tool in tools]
         user_policy = options.get('policy', {})

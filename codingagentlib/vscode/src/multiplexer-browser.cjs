@@ -186,11 +186,12 @@ function validateFlowArgs(name, args) {
 }
 
 class MultiplexerBrowser {
-  constructor({ playwright, launchOptions = {}, artifactRoot = '', workflowRoot = '' } = {}) {
+  constructor({ playwright, launchOptions = {}, artifactRoot = '', workflowRoot = '', retainArtifacts = false } = {}) {
     this.playwright = playwright || require('playwright');
     this.launchOptions = { headless: true, ...launchOptions };
     this.artifactRoot = artifactRoot;
     this.workflowRoot = workflowRoot;
+    this.retainArtifacts = retainArtifacts === true;
     this.contexts = new Map();
     this.retiredContexts = new Set();
     this.recordings = new Map();
@@ -341,7 +342,7 @@ class MultiplexerBrowser {
     }
     const retired = [...this.retiredContexts].filter(item => item.taskId === taskId);
     await Promise.allSettled(retired.map(item => item.busy));
-    if (this.artifactRoot && /^[A-Za-z0-9_-]{1,100}$/.test(taskId)) await fs.rm(path.join(this.artifactRoot, taskId), { recursive: true, force: true });
+    if (!this.retainArtifacts && this.artifactRoot && /^[A-Za-z0-9_-]{1,100}$/.test(taskId)) await fs.rm(path.join(this.artifactRoot, taskId), { recursive: true, force: true });
     return !!entry || retired.length > 0;
   }
 
@@ -367,4 +368,4 @@ class MultiplexerBrowser {
   }
 }
 
-module.exports = { MultiplexerBrowser, TOOL_NAMES, TOOL_DEFINITIONS, validateAction, validateUrl, validateFlowArgs, validateFlowArchive, readSavedFlows, replaceSavedFlows, createFlowArchiveHooks };
+module.exports = { MultiplexerBrowser, TOOL_NAMES, TOOL_DEFINITIONS, validateAction, validateUrl, validateFlowArgs, normalizeFlow, validateFlowArchive, readSavedFlows, replaceSavedFlows, createFlowArchiveHooks };

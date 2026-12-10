@@ -27,12 +27,9 @@ fn provider_adapters_and_retry() {
     .unwrap();
     assert_eq!(ant(&json!({"step":1})).unwrap(), "{\"ok\":2}");
 
-    let mut gem = gemini_model(
-        None,
-        "gemini-2.5-flash",
-        "gk",
-        |_url, _body, _headers| Ok(json!({"candidates":[{"content":{"parts":[{"text":"{\"ok\":3}"}]}}]})),
-    )
+    let mut gem = gemini_model(None, "gemini-2.5-flash", "gk", |_url, _body, _headers| {
+        Ok(json!({"candidates":[{"content":{"parts":[{"text":"{\"ok\":3}"}]}}]}))
+    })
     .unwrap();
     assert_eq!(gem(&json!({"step":1})).unwrap(), "{\"ok\":3}");
 
@@ -42,13 +39,7 @@ fn provider_adapters_and_retry() {
     .unwrap();
     assert_eq!(oll(&json!({"step":1})).unwrap(), "{\"ok\":4}");
 
-    assert!(openai_model(
-        "http://remote.invalid/v1",
-        "m",
-        "",
-        |_, _, _| Ok(json!({})),
-    )
-    .is_err());
+    assert!(openai_model("http://remote.invalid/v1", "m", "", |_, _, _| Ok(json!({})),).is_err());
 
     let mut attempts = 0usize;
     let mut slept = Vec::new();
@@ -80,7 +71,10 @@ fn tool_schemas_parse_and_react_bridge() {
         "arguments": { "path": "Workspace path", "limit": "Optional integer max lines" }
     })];
     let oa_tools = tool_schemas(&tools, "openai").unwrap();
-    assert_eq!(oa_tools[0]["function"]["parameters"]["properties"]["limit"]["type"], "integer");
+    assert_eq!(
+        oa_tools[0]["function"]["parameters"]["properties"]["limit"]["type"],
+        "integer"
+    );
 
     let gem_tools = tool_schemas(&tools, "gemini").unwrap();
     assert_eq!(gem_tools[0]["functionDeclarations"][0]["name"], "read_file");
@@ -120,23 +114,35 @@ fn tool_schemas_parse_and_react_bridge() {
     )
     .unwrap();
     let mut bridge = tool_use_to_react_model(|msgs| oa_tm(msgs, None, "auto"));
-    let react_json: Value = serde_json::from_str(
-        &bridge(&json!({"sessionId": "s1", "step": 1})).unwrap(),
-    )
-    .unwrap();
+    let react_json: Value =
+        serde_json::from_str(&bridge(&json!({"sessionId": "s1", "step": 1})).unwrap()).unwrap();
     assert_eq!(react_json["status"], "act");
     assert_eq!(react_json["action"]["tool"], "read_file");
     assert_eq!(react_json["action"]["args"]["path"], "a.txt");
 
-    let mut ant_tm = anthropic_tool_model(None, "claude-sonnet", "", tools.clone(), 512, None, |_, _, _| {
-        Ok(json!({"stop_reason":"end_turn","content":[{"type":"text","text":"All done"}]}))
-    })
+    let mut ant_tm = anthropic_tool_model(
+        None,
+        "claude-sonnet",
+        "",
+        tools.clone(),
+        512,
+        None,
+        |_, _, _| {
+            Ok(json!({"stop_reason":"end_turn","content":[{"type":"text","text":"All done"}]}))
+        },
+    )
     .unwrap();
-    assert_eq!(ant_tm(&[json!({"role":"user","content":"hi"})], None).unwrap()["stop_reason"], "end_turn");
+    assert_eq!(
+        ant_tm(&[json!({"role":"user","content":"hi"})], None).unwrap()["stop_reason"],
+        "end_turn"
+    );
 
     let mut gem_tm = gemini_tool_model(None, "gemini-2.5-flash", "", tools, |_, _, _| {
         Ok(json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"functionCall":{"name":"read_file","args":{"path":"b.txt"}}}]}}]}))
     })
     .unwrap();
-    assert_eq!(gem_tm(&[json!({"role":"user","parts":[{"text":"hi"}]})], None).unwrap()["stop_reason"], "tool_use");
+    assert_eq!(
+        gem_tm(&[json!({"role":"user","parts":[{"text":"hi"}]})], None).unwrap()["stop_reason"],
+        "tool_use"
+    );
 }

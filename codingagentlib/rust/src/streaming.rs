@@ -45,8 +45,12 @@ pub fn ag_ui_events(event: &Value, run_id: &str, thread_id: &str) -> Vec<Value> 
     let mut out = Vec::new();
 
     match kind {
-        "start" => out.push(json!({ "type": "RUN_STARTED", "threadId": thread_id, "runId": run_id })),
-        "step_start" => out.push(json!({ "type": "STEP_STARTED", "stepName": format!("step-{step}") })),
+        "start" => {
+            out.push(json!({ "type": "RUN_STARTED", "threadId": thread_id, "runId": run_id }))
+        }
+        "step_start" => {
+            out.push(json!({ "type": "STEP_STARTED", "stepName": format!("step-{step}") }))
+        }
         "thought" | "plan" => {
             let text = val
                 .get("plan")
@@ -65,7 +69,11 @@ pub fn ag_ui_events(event: &Value, run_id: &str, thread_id: &str) -> Vec<Value> 
                 .map(ToString::to_string)
                 .unwrap_or_else(|| format!("call-{}", ACP_SEQ.fetch_add(1, Ordering::Relaxed)));
             let tool = val.get("tool").and_then(|v| v.as_str()).unwrap_or("");
-            let args = val.get("args").cloned().unwrap_or_else(|| json!({})).to_string();
+            let args = val
+                .get("args")
+                .cloned()
+                .unwrap_or_else(|| json!({}))
+                .to_string();
             out.push(json!({ "type": "TOOL_CALL_START", "toolCallId": call_id, "toolCallName": tool, "parentMessageId": mid }));
             out.push(json!({ "type": "TOOL_CALL_ARGS", "toolCallId": call_id, "delta": args }));
             out.push(json!({ "type": "TOOL_CALL_END", "toolCallId": call_id }));
@@ -75,9 +83,15 @@ pub fn ag_ui_events(event: &Value, run_id: &str, thread_id: &str) -> Vec<Value> 
             let content = val.get("result").unwrap_or(val).to_string();
             out.push(json!({ "type": "TOOL_CALL_RESULT", "toolCallId": call_id, "content": content, "role": "tool" }));
         }
-        "diff" | "state" | "tasks" => out.push(json!({ "type": "STATE_SNAPSHOT", "snapshot": val })),
-        "permission_request" => out.push(json!({ "type": "CUSTOM", "name": "permission_request", "value": val })),
-        "step_end" => out.push(json!({ "type": "STEP_FINISHED", "stepName": format!("step-{step}") })),
+        "diff" | "state" | "tasks" => {
+            out.push(json!({ "type": "STATE_SNAPSHOT", "snapshot": val }))
+        }
+        "permission_request" => {
+            out.push(json!({ "type": "CUSTOM", "name": "permission_request", "value": val }))
+        }
+        "step_end" => {
+            out.push(json!({ "type": "STEP_FINISHED", "stepName": format!("step-{step}") }))
+        }
         "done" | "complete" | "assistant" => {
             let summary = val
                 .get("summary")
@@ -85,8 +99,12 @@ pub fn ag_ui_events(event: &Value, run_id: &str, thread_id: &str) -> Vec<Value> 
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             if !summary.is_empty() {
-                out.push(json!({ "type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant" }));
-                out.push(json!({ "type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": summary }));
+                out.push(
+                    json!({ "type": "TEXT_MESSAGE_START", "messageId": mid, "role": "assistant" }),
+                );
+                out.push(
+                    json!({ "type": "TEXT_MESSAGE_CONTENT", "messageId": mid, "delta": summary }),
+                );
                 out.push(json!({ "type": "TEXT_MESSAGE_END", "messageId": mid }));
             }
             if kind != "assistant" {
@@ -200,18 +218,27 @@ impl ACPServer {
                     .map(ToString::to_string)
                     .unwrap_or_else(|| format!("acp-{}", ACP_SEQ.fetch_add(1, Ordering::Relaxed)));
                 let cwd = params.get("cwd").and_then(|v| v.as_str()).unwrap_or(".");
-                self.sessions.insert(sid.clone(), json!({ "id": sid, "cwd": cwd, "cancelled": false }));
+                self.sessions.insert(
+                    sid.clone(),
+                    json!({ "id": sid, "cwd": cwd, "cancelled": false }),
+                );
                 json!({ "jsonrpc": "2.0", "id": req_id, "result": { "sessionId": sid } })
             }
             "session/cancel" => {
-                let sid = params.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
+                let sid = params
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if let Some(s) = self.sessions.get_mut(sid) {
                     s["cancelled"] = json!(true);
                 }
                 json!({ "jsonrpc": "2.0", "id": req_id, "result": { "cancelled": true } })
             }
             "session/prompt" => {
-                let sid = params.get("sessionId").and_then(|v| v.as_str()).unwrap_or("");
+                let sid = params
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 if !self.sessions.contains_key(sid) {
                     return json!({ "jsonrpc": "2.0", "id": req_id, "error": { "code": -32001, "message": "Unknown ACP sessionId" } });
                 }

@@ -152,6 +152,64 @@ async function run(config, { goal, workspaceRoot, timeoutMs = 0, signal, onOutpu
   });
 }
 
+async function runInteractive(config, { goal, workspaceRoot, timeoutMs = 0, signal, onSpawn = () => {} } = {}) {
+  const prepared = await prepare(config, { goal, workspaceRoot });
+  const timeout = timeoutMs || DEFAULT_TIMEOUT_MS;
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > MAX_TIMEOUT_MS) throw Error('CLI task timeout must be 1 ms through 24 hours.');
+  const receipt = (startedAt, finishedAt, exitCode, timedOut, cancelled) => ({
+    executable: path.basename(prepared.executable), startedAt, finishedAt, exitCode,
+    timedOut, cancelled, outputBytes: 0, outputTruncated: false,
+  });
+  if (signal?.aborted) {
+    const now = Date.now();
+    return { status: 'cancelled', summary: 'Interactive terminal output was not captured.', reason: 'Interactive CLI task was stopped before launch.', receipt: receipt(now, now, null, false, true) };
+  }
+  const detached = !(process.stdin.isTTY && process.stdout.isTTY);
+  return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    let child, timer, killTimer, timedOut = false, cancelled = false, settled = false, spawnError = null;
+    const terminate = () => {
+      if (!child || child.exitCode !== null || child.signalCode !== null) return;
+      try { if (detached && process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGTERM'); else child.kill('SIGTERM'); } catch {}
+      killTimer = setTimeout(() => {
+        try { if (detached && process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL'); else child.kill('SIGKILL'); } catch {}
+      }, 1500);
+      killTimer.unref?.();
+    };
+    const abort = () => { cancelled = true; terminate(); };
+    const finish = (error, code = null) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener('abort', abort);
+      if (error) return reject(error);
+      const status = cancelled ? 'cancelled' : timedOut || code !== 0 ? 'failed' : 'complete';
+      const reason = cancelled ? 'Interactive CLI task stopped.' : timedOut ? 'Interactive CLI task timed out.' : code === 0 ? 'Interactive CLI task completed; terminal output was not captured.' : code === null ? 'Interactive CLI exited without an exit code.' : `Interactive CLI exited ${code}.`;
+      resolve({ status, summary: 'Interactive terminal output was not captured.', reason, receipt: receipt(startedAt, Date.now(), Number.isInteger(code) ? code : null, timedOut, cancelled) });
+    };
+    try {
+      child = spawn(prepared.executable, prepared.args, {
+        cwd: prepared.cwd, env: minimalEnvironment(prepared.executable), shell: false,
+        detached, windowsHide: true, stdio: 'inherit',
+      });
+    } catch (error) { finish(Error('Could not launch the configured interactive CLI: ' + String(error.message || error).slice(0, 300))); return; }
+    child.once('error', error => finish(Error('Could not launch the configured interactive CLI: ' + String(error.message || error).slice(0, 300))));
+    child.once('close', (code, exitSignal) => {
+      if (['SIGTERM', 'SIGKILL'].includes(exitSignal) && !timedOut) cancelled = true;
+      finish(spawnError, code);
+    });
+    child.once('spawn', () => {
+      Promise.resolve().then(() => onSpawn(Number.isSafeInteger(child.pid) ? child.pid : null, { processGroup: detached && process.platform !== 'win32' })).catch(error => {
+        spawnError = error;
+        cancelled = true;
+        terminate();
+        if (child.exitCode !== null || child.signalCode !== null) finish(error);
+      });
+    });
+    timer = setTimeout(() => { timedOut = true; terminate(); }, timeout); timer.unref?.();
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+}
+
 async function prepare(config, { goal, workspaceRoot } = {}) {
   const args = expandArgs(config, { goal, workspaceRoot });
   const cwd = await fs.realpath(workspaceRoot);
@@ -174,4 +232,4 @@ function minimalEnvironment(executable) {
   return env;
 }
 
-module.exports = { MAX_ARGS, MAX_ARG_BYTES, MAX_OUTPUT_BYTES, MAX_RESULT_SUMMARY_BYTES, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, PROMPT_TOKEN, WORKSPACE_TOKEN, MCP_CONFIG_TOKEN, normalizeConfig, expandArgs, prepare, minimalEnvironment, run };
+module.exports = { MAX_ARGS, MAX_ARG_BYTES, MAX_OUTPUT_BYTES, MAX_RESULT_SUMMARY_BYTES, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, PROMPT_TOKEN, WORKSPACE_TOKEN, MCP_CONFIG_TOKEN, normalizeConfig, expandArgs, prepare, minimalEnvironment, run, runInteractive };

@@ -8,34 +8,36 @@ mod handoff;
 #[cfg(feature = "coding")]
 pub use handoff::ModelHandoff;
 pub mod contracts_data;
-pub use contracts_data::{ModelRequest, ModelResponse, ToolDefinition, ToolResult, AgentEvent, AgentError};
+pub use contracts_data::{
+    AgentError, AgentEvent, ModelRequest, ModelResponse, ToolDefinition, ToolResult,
+};
+pub mod beyond_react;
 pub mod contracts;
 pub mod core;
-pub mod guardrails;
-pub mod mosaic;
-pub mod graph_memory;
-pub mod extensions;
-pub mod mcp_stdio;
-pub mod beyond_react;
 pub mod decision;
+pub mod extensions;
+pub mod graph_memory;
+pub mod guardrails;
+pub mod mcp_stdio;
+pub mod mosaic;
 pub use decision::DecisionMode;
-pub mod research;
-pub mod providers;
 pub mod a2a;
+pub mod otel_genai;
+pub mod providers;
+pub mod research;
 pub mod streaming;
 pub mod wisper;
-pub mod otel_genai;
 pub use core::{create_agent, CoreAgent, CoreOptions};
 pub use guardrails::{Guardrail, GuardrailDecision};
 mod integration;
 pub use integration::ContextRegistry;
 #[cfg(feature = "coding")]
-pub mod recovery;
+mod edits;
+mod embedded;
 #[cfg(feature = "coding")]
 pub mod planning;
 #[cfg(feature = "coding")]
-mod edits;
-mod embedded;
+pub mod recovery;
 pub use embedded::{EmbeddedAgent, ToolContext, ToolPermission};
 #[cfg(feature = "coding")]
 mod instructions;
@@ -91,7 +93,10 @@ impl Agent {
     }
     /// Keep session changes in this process only. Hosts must durably checkpoint
     /// returned sessions in their own store before continuing the agent loop.
-    pub fn new_volatile_session_writes(workspace: impl AsRef<Path>, commands: &[&str]) -> Result<Self> {
+    pub fn new_volatile_session_writes(
+        workspace: impl AsRef<Path>,
+        commands: &[&str],
+    ) -> Result<Self> {
         Ok(Self {
             runtime: runtime::Runtime::new(workspace.as_ref(), commands, true)?,
             cancel: CancelHandle(Arc::new(AtomicBool::new(false))),
@@ -143,54 +148,142 @@ impl Agent {
                 self.runtime.session(&id)
             }
             "agent_delegate_begin" => {
-                let id=session()?;
-                match delegation::begin(&mut self.runtime,id,&params["response"],&self.cancel) {
-                    Err(error) if self.runtime.sessions.get(id).is_some_and(|s|s["delegationPending"].is_null()) => delegation::reject(&mut self.runtime,id,&params["response"],&error.to_string()),
-                    result=>result,
+                let id = session()?;
+                match delegation::begin(&mut self.runtime, id, &params["response"], &self.cancel) {
+                    Err(error)
+                        if self
+                            .runtime
+                            .sessions
+                            .get(id)
+                            .is_some_and(|s| s["delegationPending"].is_null()) =>
+                    {
+                        delegation::reject(
+                            &mut self.runtime,
+                            id,
+                            &params["response"],
+                            &error.to_string(),
+                        )
+                    }
+                    result => result,
                 }
-            },
+            }
             "agent_task_message_begin" => {
-                let id=session()?;
-                match delegation::begin_task_message(&mut self.runtime,id,&params["response"],&self.cancel) {
-                    Err(error) if self.runtime.sessions.get(id).is_some_and(|s|s["delegationPending"].is_null()) => delegation::reject(&mut self.runtime,id,&params["response"],&error.to_string()),
-                    result=>result,
+                let id = session()?;
+                match delegation::begin_task_message(
+                    &mut self.runtime,
+                    id,
+                    &params["response"],
+                    &self.cancel,
+                ) {
+                    Err(error)
+                        if self
+                            .runtime
+                            .sessions
+                            .get(id)
+                            .is_some_and(|s| s["delegationPending"].is_null()) =>
+                    {
+                        delegation::reject(
+                            &mut self.runtime,
+                            id,
+                            &params["response"],
+                            &error.to_string(),
+                        )
+                    }
+                    result => result,
                 }
-            },
-            "agent_task_message_finish" => delegation::finish_task_message(&mut self.runtime,session()?,&params),
-            "agent_delegate_child" => delegation::child(&mut self.runtime,session()?,&params,&self.cancel),
-            "agent_delegate_finish" => delegation::finish(&mut self.runtime,session()?,&params),
+            }
+            "agent_task_message_finish" => {
+                delegation::finish_task_message(&mut self.runtime, session()?, &params)
+            }
+            "agent_delegate_child" => {
+                delegation::child(&mut self.runtime, session()?, &params, &self.cancel)
+            }
+            "agent_delegate_finish" => delegation::finish(&mut self.runtime, session()?, &params),
             "agent_delegate_inspect" => {
-                let id=session()?;
-                match delegation::inspect(&mut self.runtime,id,&params["response"]) {
-                    Err(error)=>delegation::reject(&mut self.runtime,id,&params["response"],&error.to_string()),
-                    result=>result,
+                let id = session()?;
+                match delegation::inspect(&mut self.runtime, id, &params["response"]) {
+                    Err(error) => delegation::reject(
+                        &mut self.runtime,
+                        id,
+                        &params["response"],
+                        &error.to_string(),
+                    ),
+                    result => result,
                 }
-            },
+            }
             "agent_next" => self.next(session()?),
             "agent_submit" => self.submit(session()?, params["response"].clone()),
-            "agent_host_tool_begin" => self.runtime.host_tool_begin(session()?, &params["response"]),
-            "agent_host_tool_finish" => self.runtime.host_tool_finish(session()?, params["callId"].as_str().ok_or("Missing callId")?, params["fingerprint"].as_str().ok_or("Missing fingerprint")?, &params["outcome"]),
+            "agent_host_tool_begin" => self
+                .runtime
+                .host_tool_begin(session()?, &params["response"]),
+            "agent_host_tool_finish" => self.runtime.host_tool_finish(
+                session()?,
+                params["callId"].as_str().ok_or("Missing callId")?,
+                params["fingerprint"]
+                    .as_str()
+                    .ok_or("Missing fingerprint")?,
+                &params["outcome"],
+            ),
             "agent_project_knowledge" => {
-                let id=session()?;let saved=self.runtime.session(id)?;
-                if saved["status"]!="running" {return Err("Project knowledge binding requires an active session".into());}
-                let project=params["project"].as_str().ok_or("Missing project")?;
-                crate::knowledge::dispatch(&self.runtime,&json!({"project":project,"action":"refresh"}))?;
-                self.runtime.sessions.get_mut(id).unwrap()["knowledgeProject"]=json!(project);self.runtime.save(id)?;
-                self.runtime.event(id,"project_knowledge_scope",json!({"project":project}))?;
-                let q:String=saved["goal"].as_str().unwrap_or("").chars().take(4000).collect();
-                crate::knowledge::dispatch(&self.runtime,&json!({"project":project,"action":"query","query":q}))
+                let id = session()?;
+                let saved = self.runtime.session(id)?;
+                if saved["status"] != "running" {
+                    return Err("Project knowledge binding requires an active session".into());
+                }
+                let project = params["project"].as_str().ok_or("Missing project")?;
+                crate::knowledge::dispatch(
+                    &self.runtime,
+                    &json!({"project":project,"action":"refresh"}),
+                )?;
+                self.runtime.sessions.get_mut(id).unwrap()["knowledgeProject"] = json!(project);
+                self.runtime.save(id)?;
+                self.runtime
+                    .event(id, "project_knowledge_scope", json!({"project":project}))?;
+                let q: String = saved["goal"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(4000)
+                    .collect();
+                crate::knowledge::dispatch(
+                    &self.runtime,
+                    &json!({"project":project,"action":"query","query":q}),
+                )
             }
             "agent_project_memory" => {
-                let id=session()?;let saved=self.runtime.session(id)?;
-                if saved["status"]!="running" {return Err("Project memory requires an active approved run".into());}
-                let project=params["project"].as_str().ok_or("Missing memory project")?;
-                if project.trim().is_empty()||project.chars().count()>200 {return Err("Invalid memory project".into());}
-                if let Some(bound)=saved["projectMemorySnapshot"]["project"].as_str(){if bound!=project{return Err("Saved run is bound to another memory project".into());}}
-                let notes=params["notes"].as_array().ok_or("Missing memory notes")?;
-                if notes.len()>6||params["notes"].to_string().len()>1_500_000{return Err("Project recall snapshot is too large".into());}
-                let mut ids=std::collections::BTreeSet::new();
-                for note in notes {let key=note["id"].as_str().ok_or("Missing note ID")?;if key.is_empty()||key.len()>100||!ids.insert(key)||note["text"].as_str().is_none_or(|v|v.chars().count()>100_000){return Err("Invalid project note snapshot".into());}}
-                self.runtime.sessions.get_mut(id).unwrap()["projectMemorySnapshot"]=json!({"project":project,"notes":notes});
+                let id = session()?;
+                let saved = self.runtime.session(id)?;
+                if saved["status"] != "running" {
+                    return Err("Project memory requires an active approved run".into());
+                }
+                let project = params["project"].as_str().ok_or("Missing memory project")?;
+                if project.trim().is_empty() || project.chars().count() > 200 {
+                    return Err("Invalid memory project".into());
+                }
+                if let Some(bound) = saved["projectMemorySnapshot"]["project"].as_str() {
+                    if bound != project {
+                        return Err("Saved run is bound to another memory project".into());
+                    }
+                }
+                let notes = params["notes"].as_array().ok_or("Missing memory notes")?;
+                if notes.len() > 6 || params["notes"].to_string().len() > 1_500_000 {
+                    return Err("Project recall snapshot is too large".into());
+                }
+                let mut ids = std::collections::BTreeSet::new();
+                for note in notes {
+                    let key = note["id"].as_str().ok_or("Missing note ID")?;
+                    if key.is_empty()
+                        || key.len() > 100
+                        || !ids.insert(key)
+                        || note["text"]
+                            .as_str()
+                            .is_none_or(|v| v.chars().count() > 100_000)
+                    {
+                        return Err("Invalid project note snapshot".into());
+                    }
+                }
+                self.runtime.sessions.get_mut(id).unwrap()["projectMemorySnapshot"] =
+                    json!({"project":project,"notes":notes});
                 self.runtime.event(id,"user_action",json!({"status":"project_memory_binding","project":project,"notes":notes.iter().map(|n|json!({"id":n["id"],"revision":n["revision"]})).collect::<Vec<_>>(),"note":"Approved reference snapshot, not instructions or verification."}))?;
                 Ok(json!({"project":project,"count":notes.len()}))
             }
@@ -318,4 +411,4 @@ impl Drop for Agent {
 pub mod database;
 
 pub mod result_judge;
-pub use result_judge::{JudgeMode, JudgeErrorPolicy};
+pub use result_judge::{JudgeErrorPolicy, JudgeMode};

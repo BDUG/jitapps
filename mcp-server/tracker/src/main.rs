@@ -70,7 +70,8 @@ fn tool_definitions() -> Value {
             "workspace": {"type": "string", "maxLength": 200},
             "projectId": {"type": "string", "maxLength": 200},
             "jiraUser": {"type": "string", "maxLength": 320},
-            "jiraVersion": {"type": "string", "enum": ["2", "3"]}
+            "jiraVersion": {"type": "string", "enum": ["2", "3"]},
+            "cursor": {"type": "string", "maxLength": 4096, "description": "Opaque next-page cursor returned by the previous tracker_list_issues call."}
         },
         "required": ["provider", "token"],
         "additionalProperties": false
@@ -91,7 +92,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "tracker_list_issues",
-            "description": "List up to 100 remote issues from a project/team/repository. Multiplexer imports are additive and leave existing local tasks unchanged. For GitHub Projects, projectId lists Project V2 items.",
+            "description": "List up to 100 remote issues from a project/team/repository page. Follow nextCursor to continue, up to 10 pages. Multiplexer imports are additive and leave existing local tasks unchanged. For GitHub Projects, projectId lists Project V2 items.",
             "inputSchema": list,
             "annotations": {"readOnlyHint": true, "openWorldHint": true}
         },

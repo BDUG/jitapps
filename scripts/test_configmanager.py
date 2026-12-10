@@ -24,6 +24,8 @@ class ConfigManagerTests(unittest.TestCase):
         self.archive = self.base/'private.config.zip'
         self.env = {'PATH': os.environ['PATH'], 'HOME': str(self.home),
                     'OPENAI_API_KEY': "test-key-$(`touch DO_NOT_RUN`)'\nnext", 'HF_TOKEN': 'test-hf-key'}
+        self.env['RABBITHOLE_SHARED_STORAGE'] = str(self.home/'.config/rabbithole-cli/shared')
+        self.env['RABBITHOLE_SHARED_API_KEY'] = 'fixture-shared-secret'
     def run_cli(self, *args, home=None, root=None, ok=True):
         result = subprocess.run([str(cm.ROOT/'configmanager.sh'), *map(str,args), '--root',str(root or self.root), '--home',str(home or self.home)],
                                 env=self.env, text=True, capture_output=True)
@@ -66,6 +68,125 @@ class ConfigManagerTests(unittest.TestCase):
         self.assertFalse((self.base/'DO_NOT_RUN').exists())
         self.run_cli('restore',self.archive,home=home,root=root,ok=False)
         self.run_cli('restore',self.archive,'--overwrite',home=home,root=root)
+    def test_headless_mcp_connections_and_private_credentials_roundtrip(self):
+        root=self.home/'.config/rabbithole/mcp'
+        connection=root/'connections.json'
+        secret=root/'secrets/12345678-1234-1234-1234-123456789abc.json'
+        connection.parent.mkdir(parents=True)
+        secret.parent.mkdir()
+        connection.write_text(json.dumps([{'id':'12345678-1234-1234-1234-123456789abc','name':'Local test','transport':'stdio','enabled':True}]))
+        secret.write_text(json.dumps({'transport':'stdio','command':'node','args':[],'env':{'MCP_ACCESS_TOKEN':'fixture-secret'}}))
+
+        self.run_cli('collect',self.archive)
+        _,payloads=cm.read_archive(self.archive)
+        connection_member='files/user-config/rabbithole/mcp/connections.json'
+        secret_member='files/user-config/rabbithole/mcp/secrets/12345678-1234-1234-1234-123456789abc.json'
+        self.assertIn(connection_member,payloads)
+        self.assertIn(secret_member,payloads)
+        self.assertIn(b'fixture-secret',payloads[secret_member])
+
+        home,root2=self.base/'mcp-home',self.base/'mcp-repo';home.mkdir();root2.mkdir()
+        self.run_cli('restore',self.archive,home=home,root=root2)
+        restored_connection=home/'.config/rabbithole/mcp/connections.json'
+        restored_secret=home/'.config/rabbithole/mcp/secrets/12345678-1234-1234-1234-123456789abc.json'
+        self.assertEqual(restored_connection.read_bytes(),connection.read_bytes())
+        self.assertEqual(restored_secret.read_bytes(),secret.read_bytes())
+        self.assertEqual(restored_connection.stat().st_mode&0o777,0o600)
+        self.assertEqual(restored_secret.stat().st_mode&0o777,0o600)
+    def test_headless_rag_cli_settings_profiles_and_credentials_roundtrip(self):
+        root=self.home/'.config/rabbithole/rag'
+        settings=root/'settings.json'
+        global_state=root/'global-state.json'
+        workspace_state=root/'workspaces'/('a'*64+'.json')
+        secret=root/'secrets'/('b'*64+'.json')
+        settings.parent.mkdir(parents=True)
+        workspace_state.parent.mkdir(parents=True)
+        secret.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({'codingagent.researchEnabled':True}))
+        global_state.write_text(json.dumps({'activeProvider':'local-test'}))
+        workspace_state.write_text(json.dumps({'providerProfiles':{'local-test':{'collection':'workspace'}}}))
+        secret.write_text('fixture-rag-credential')
+
+        self.run_cli('collect',self.archive)
+        _,payloads=cm.read_archive(self.archive)
+        members=[
+            'files/user-config/rabbithole/rag/settings.json',
+            'files/user-config/rabbithole/rag/global-state.json',
+            'files/user-config/rabbithole/rag/workspaces/'+('a'*64)+'.json',
+            'files/user-config/rabbithole/rag/secrets/'+('b'*64)+'.json',
+        ]
+        for member in members:self.assertIn(member,payloads)
+        self.assertEqual(payloads[members[-1]],b'fixture-rag-credential')
+
+        home,root2=self.base/'rag-home',self.base/'rag-repo';home.mkdir();root2.mkdir()
+        self.run_cli('restore',self.archive,home=home,root=root2)
+        restored=[home/'.config/rabbithole/rag/settings.json',home/'.config/rabbithole/rag/global-state.json',
+                  home/'.config/rabbithole/rag/workspaces'/('a'*64+'.json'),home/'.config/rabbithole/rag/secrets'/('b'*64+'.json')]
+        self.assertEqual([path.read_bytes() for path in restored],[payloads[member] for member in members])
+        self.assertTrue(all(path.stat().st_mode&0o777==0o600 for path in restored))
+    def test_headless_shared_cli_config_and_sync_state_roundtrip(self):
+        root=self.home/'.config/rabbithole-cli/shared'
+        config=root/'config.json'
+        state=root/'state'/(64*'a'+'.json')
+        lock=root/'state'/(64*'a'+'.json.lock')
+        config.parent.mkdir(parents=True)
+        state.parent.mkdir(parents=True)
+        config.write_text(json.dumps({'provider':'local-test','endpoint':'https://example.invalid','collection':'workspace-files','tenantId':'tenant','workspaceId':'project','apiKeyEnv':'RABBITHOLE_SHARED_API_KEY'}))
+        state.write_text(json.dumps({'workspace-file-map':{'README.md':{'revision':'b'*24,'contentHash':'c'*64,'deleted':False,'mode':420}}}))
+        lock.write_text('transient lock')
+
+        self.run_cli('collect',self.archive)
+        _,payloads=cm.read_archive(self.archive)
+        config_member='files/user-config/rabbithole-cli/shared/config.json'
+        state_member='files/user-config/rabbithole-cli/shared/state/'+64*'a'+'.json'
+        environment=json.loads(payloads['environment.json'])
+        self.assertIn(config_member,payloads)
+        self.assertIn(state_member,payloads)
+        self.assertEqual(environment['RABBITHOLE_SHARED_STORAGE'],self.env['RABBITHOLE_SHARED_STORAGE'])
+        self.assertEqual(environment['RABBITHOLE_SHARED_API_KEY'],self.env['RABBITHOLE_SHARED_API_KEY'])
+        self.assertNotIn('files/user-config/rabbithole-cli/shared/state/'+64*'a'+'.json.lock',payloads)
+
+        home,root2=self.base/'shared-home',self.base/'shared-repo';home.mkdir();root2.mkdir()
+        self.run_cli('restore',self.archive,home=home,root=root2)
+        restored_config=home/'.config/rabbithole-cli/shared/config.json'
+        restored_state=home/'.config/rabbithole-cli/shared/state'/(64*'a'+'.json')
+        self.assertEqual(restored_config.read_bytes(),config.read_bytes())
+        self.assertEqual(restored_state.read_bytes(),state.read_bytes())
+        self.assertEqual(restored_config.stat().st_mode&0o777,0o600)
+        self.assertEqual(restored_state.stat().st_mode&0o777,0o600)
+    def test_windows_shared_cli_local_appdata_storage_roundtrip(self):
+        root=self.home/'.local/share/RabbitHole/shared'
+        config=root/'config.json'
+        state=root/'state'/(64*'d'+'.json')
+        config.parent.mkdir(parents=True)
+        state.parent.mkdir(parents=True)
+        config.write_text(json.dumps({'provider':'local-test','endpoint':'https://example.invalid','collection':'workspace-files','tenantId':'tenant','workspaceId':'project','apiKeyEnv':'RABBITHOLE_SHARED_API_KEY'}))
+        state.write_text(json.dumps({'workspace-file-map':{'README.md':{'revision':'e'*24,'contentHash':'f'*64,'deleted':False,'mode':420}}}))
+        self.run_cli('collect',self.archive)
+        _,payloads=cm.read_archive(self.archive)
+        config_member='files/user-local/RabbitHole/shared/config.json'
+        state_member='files/user-local/RabbitHole/shared/state/'+64*'d'+'.json'
+        self.assertIn(config_member,payloads)
+        self.assertIn(state_member,payloads)
+        home,repo=self.base/'windows-shared-home',self.base/'windows-shared-repo';home.mkdir();repo.mkdir()
+        self.run_cli('restore',self.archive,home=home,root=repo)
+        self.assertEqual((home/'.local/share/RabbitHole/shared/config.json').read_bytes(),config.read_bytes())
+        self.assertEqual((home/'.local/share/RabbitHole/shared/state'/(64*'d'+'.json')).read_bytes(),state.read_bytes())
+    def test_rabbithole_cli_multiplexer_board_roundtrip(self):
+        board=self.root/'.codingagentlib/multiplexer/board-v1.json'
+        board.parent.mkdir(parents=True)
+        board.write_text(json.dumps([{'id':'task-1','title':'Local task','goal':'Keep this project task'}]))
+        self.run_cli('collect',self.archive)
+        _,payloads=cm.read_archive(self.archive)
+        member='files/repo/.codingagentlib/multiplexer/board-v1.json'
+        self.assertIn(member,payloads)
+        self.assertEqual(json.loads(payloads[member])[0]['title'],'Local task')
+
+        home,root2=self.base/'board-home',self.base/'board-repo';home.mkdir();root2.mkdir()
+        self.run_cli('restore',self.archive,home=home,root=root2)
+        restored=root2/'.codingagentlib/multiplexer/board-v1.json'
+        self.assertEqual(json.loads(restored.read_text())[0]['goal'],'Keep this project task')
+        self.assertEqual(restored.stat().st_mode&0o777,0o600)
     def test_sqlite_committed_wal_snapshot(self):
         path=self.root/'.suite-agent/skills.sqlite3';path.parent.mkdir()
         with closing(sqlite3.connect(path)) as db:

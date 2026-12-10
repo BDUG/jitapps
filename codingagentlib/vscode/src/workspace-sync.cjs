@@ -396,9 +396,10 @@ class WorkspaceSync {
     return [...groups.values()].map(versions => ({ versions, branches: heads(versions) })).filter(item => item.branches.length > 1).map(item => ({ path: this.localRelative(item.branches[0].payload.path), branches: item.branches })).filter(item => item.path && (!this.includePaths || this.includePaths.has(item.path)));
   }
 
-  async resolveConflict(relative, choiceRevision = 'local') {
+  async resolveConflict(relative, choiceRevision = 'local', expectedBranchRevisions = null) {
     const safe = safeRelative(relative), versions = await this.recordsFor(safe), branches = heads(versions);
     if (branches.length < 2) throw Error('This workspace file no longer has a remote conflict. Refresh and retry.');
+    if (expectedBranchRevisions && (!Array.isArray(expectedBranchRevisions) || JSON.stringify(branches.map(item => item.revision).sort()) !== JSON.stringify([...expectedBranchRevisions].sort()))) throw Error('The shared conflict changed after review. Both current revisions remain stored; inspect it again before resolving.');
     if (choiceRevision !== 'local') {
       const selected = branches.find(item => item.revision === choiceRevision);
       if (!selected) throw Error('Choose a current shared revision for this file.');

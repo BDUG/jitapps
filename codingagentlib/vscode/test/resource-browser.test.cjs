@@ -62,3 +62,17 @@ test('resource browser toggles disable and applies per-session edits across memo
   assert.equal(catalog.workflows[0].expectedHash, 'hash');
   assert.equal(catalog.workflows[0].visual, true);
 });
+
+test('resource catalog preserves the label and source for saved RAG database tools', () => {
+  const catalog = RB.buildCatalog({
+    tools: [{
+      name: 'rag_search_qdrant', title: 'Qdrant · handbook', source: 'rag-integration',
+      description: 'Read-only profile search.', parameters: { type: 'object', additionalProperties: false },
+    }],
+    globalDisabled: { tools: ['rag_search_qdrant'] },
+  });
+  assert.equal(catalog.tools[0].id, 'rag_search_qdrant');
+  assert.equal(catalog.tools[0].title, 'Qdrant · handbook');
+  assert.equal(catalog.tools[0].source, 'rag-integration');
+  assert.equal(catalog.tools[0].globallyDisabled, true);
+});

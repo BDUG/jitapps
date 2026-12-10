@@ -30,7 +30,7 @@ exports.run = async () => {
   } finally { await new Promise(resolve => relay.close(resolve)); }
 
   const commands = await vscode.commands.getCommands(true);
-  for (const command of ['open', 'revealChat', 'openMultiplexer', 'attachFile', 'attachSelection', 'reviewChanges', 'stop']) {
+  for (const command of ['open', 'revealChat', 'openMultiplexer', 'openWorkflowDesigner', 'openAgentProfile', 'openResourceManager', 'attachFile', 'attachSelection', 'reviewChanges', 'stop']) {
     assert.ok(commands.includes('codingagent.' + command));
   }
   await vscode.commands.executeCommand('codingagent.revealChat');
@@ -38,6 +38,15 @@ exports.run = async () => {
   const chatView = vscode.window.visibleTextEditors;
   assert.ok(chatView, 'VS Code window API remained available after revealing RabbitHole');
   console.log('Revealed RabbitHole Chat through its registered VS Code view command.');
+  await vscode.commands.executeCommand('codingagent.openWorkflowDesigner');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  console.log('Opened the native Workflow Designer through its Command Palette command.');
+  await vscode.commands.executeCommand('codingagent.openAgentProfile');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  console.log('Opened Agent Profile through its registered VS Code view command.');
+  await vscode.commands.executeCommand('codingagent.openResourceManager');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  console.log('Opened Agent Resources through its registered VS Code view command.');
   await vscode.commands.executeCommand('codingagent.openMultiplexer');
   console.log('Opened dedicated Agent Multiplexer view without starting a task.');
   const uri = vscode.Uri.file(path.join(root, 'source.js'));
@@ -82,7 +91,7 @@ exports.run = async () => {
     assert.equal((await fs.readFile(archive.path)).subarray(0, 2).toString(), 'PK');
     await fs.writeFile(process.env.CODINGAGENT_HOST_TEST_RESULT, JSON.stringify({passed: true,
       vscode: vscode.version, platform: process.platform, arch: process.arch,
-      checks: ['activation', 'commands', 'multiplexer-view-open-no-launch', 'diagnostics', 'attachments', 'native-verification', 'zip-export']}));
+      checks: ['activation', 'commands', 'workflow-designer-command', 'agent-profile-view', 'agent-resources-view', 'multiplexer-view-open-no-launch', 'diagnostics', 'attachments', 'native-verification', 'zip-export']}));
     console.log('PASS actual VS Code host: activation, commands, editor selection/diagnostics, attachment commands, native verified execution and ZIP export.');
   } finally {
     diagnostics.dispose();

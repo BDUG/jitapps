@@ -538,6 +538,31 @@ test('dirty base worktrees require a separate confirmation and remain rooted at 
   h.dispose();
 });
 
+test('worktree teardown is required before merge and before closing a merged branch', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-worktree-teardown-gate-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dialogs = { warningCalls: [] };
+  const h = host(root, new Map(), undefined, [], dialogs);
+  await h.provider.load();
+  const queued = Model.queueTask(Model.createTask({
+    title: 'Environment task', goal: 'Run an environment teardown before cleanup.',
+    setup: { executable: process.execPath, args: ['-e', 'process.exit(0)'] },
+    teardown: { executable: process.execPath, args: ['-e', 'process.exit(0)'] },
+  }, 'mux_teardown_gate'));
+  const completed = Model.transition(Model.transition(queued, 'running', { sessionId: 'session_teardown_gate' }), 'completed');
+  const ready = Model.setWorktree(completed, {
+    branch: 'rabbithole/mux_teardown_gate', baseCommit: 'a'.repeat(40), baseBranch: 'main', status: 'ready', createdAt: Date.now(),
+  });
+  h.provider.tasks = [ready];
+  await assert.rejects(h.provider.mergeWorktree(ready.id), /before merging/);
+  assert.equal(dialogs.warningCalls.length, 0, 'merge is blocked before its approval modal');
+
+  h.provider.tasks = [Model.setWorktree(ready, { ...ready.worktree, status: 'merged' })];
+  await assert.rejects(h.provider.closeWorktree(ready.id), /before merging, closing/);
+  assert.equal(dialogs.warningCalls.length, 0, 'a merged worktree still needs teardown before close');
+  h.dispose();
+});
+
 test('wmux-style task hunk review publishes current worktree diffs and applies only confirmed selection', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-diff-review-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

@@ -50,6 +50,51 @@ async function repository(root) {
   return realTop;
 }
 
+async function ignorePrivateRuntimeState(root) {
+  const repo = await repository(root), common = await git(repo, ['rev-parse', '--git-common-dir']);
+  const commonDir = await fs.realpath(path.resolve(repo, common));
+  const infoDir = path.join(commonDir, 'info'), excludeFile = path.join(infoDir, 'exclude');
+  const infoStat = await fs.lstat(infoDir);
+  if (!infoStat.isDirectory() || infoStat.isSymbolicLink()) throw Error('Git common info directory must be a real directory.');
+  let contents = '';
+  try {
+    const stat = await fs.lstat(excludeFile);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) throw Error('Git exclude file must be a regular file smaller than 1 MiB.');
+    contents = await fs.readFile(excludeFile, 'utf8');
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const pattern = '/.codingagentlib-rust/';
+  if (contents.split(/\r?\n/).some(line => line.trim() === pattern)) return { file: excludeFile, pattern, added: false };
+  const handle = await fs.open(excludeFile, 'a', 0o600);
+  try {
+    await handle.writeFile((contents && !contents.endsWith('\n') ? '\n' : '') + pattern + '\n', 'utf8');
+    if (process.platform !== 'win32') await handle.chmod(0o600);
+  } finally { await handle.close(); }
+  return { file: excludeFile, pattern, added: true };
+}
+
+async function privateRuntimeFiles(root) {
+  const stateRoot = path.join(await fs.realpath(root), '.codingagentlib-rust');
+  let state;
+  try { state = await fs.lstat(stateRoot); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  if (state.isSymbolicLink() || !state.isDirectory()) throw Error('RabbitHole private runtime state must be a real directory before closing a task worktree.');
+  const pending = [stateRoot], found = [];
+  let inspected = 0;
+  while (pending.length) {
+    const directory = pending.pop();
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      if (++inspected > 5000) throw Error('RabbitHole private runtime state exceeds the close inspection limit; preserve it before closing this worktree.');
+      const absolute = path.join(directory, entry.name), relative = path.relative(stateRoot, absolute);
+      const stat = await fs.lstat(absolute);
+      if (stat.isSymbolicLink()) throw Error('RabbitHole private runtime state contains a symlink; inspect it before closing this worktree.');
+      if (stat.isDirectory()) pending.push(absolute);
+      else if (stat.isFile() && relative !== 'lock') found.push(relative.split(path.sep).join('/'));
+      else throw Error('RabbitHole private runtime state contains a non-regular file; inspect it before closing this worktree.');
+    }
+  }
+  return found;
+}
+
 function worktreePath(repo, id) {
   const digest = crypto.createHash('sha256').update(repo).digest('hex').slice(0, 16);
   return path.join(path.dirname(repo), '.rabbithole-worktrees', digest, safeId(id));
@@ -635,10 +680,12 @@ async function merge(root, id, metadata, { beforeMerge } = {}) {
 async function close(root, id, metadata) {
   const repo = await repository(root), info = await inspect(repo, id, metadata);
   if (info.dirty) throw Error('Worktree has uncommitted changes. Commit or preserve them before closing; forced removal is disabled.');
+  const runtimeFiles = await privateRuntimeFiles(info.path);
+  if (runtimeFiles.length) throw Error('Worktree contains private RabbitHole runtime data (' + runtimeFiles.slice(0, 5).join(', ') + (runtimeFiles.length > 5 ? ', …' : '') + '). Preserve or remove it explicitly before closing; the worktree and saved sessions remain intact.');
   await git(repo, ['worktree', 'remove', info.path]);
   // Keep the prepared-base contract on closed records: callers still normalize
   // the lifecycle metadata after the worktree directory has been removed.
   return { ...metadata, ...info, status: 'closed', closedAt: Date.now() };
 }
 
-module.exports = { prepare, prepareFromOrigin, prepareFromPullRequest, inspect, diff, listFiles, listWorkspaceFiles, resolveTaskFile, resolveWorkspaceFile, searchTaskFiles, searchWorkspaceFiles, parseHunks, selectPatch, applySelected, merge, close, repository, worktreePath, cliStagePathForTask, prepareCliStage, removeCliStage, MAX_TASK_FILES, MAX_TASK_FILE_SCAN, MAX_TASK_FILE_BYTES, MAX_TASK_SEARCH_QUERY_BYTES, MAX_TASK_SEARCH_FILE_BYTES, MAX_TASK_SEARCH_BYTES, MAX_TASK_SEARCH_RESULTS };
+module.exports = { prepare, prepareFromOrigin, prepareFromPullRequest, inspect, diff, listFiles, listWorkspaceFiles, resolveTaskFile, resolveWorkspaceFile, searchTaskFiles, searchWorkspaceFiles, parseHunks, selectPatch, applySelected, merge, close, repository, worktreePath, ignorePrivateRuntimeState, cliStagePathForTask, prepareCliStage, removeCliStage, MAX_TASK_FILES, MAX_TASK_FILE_SCAN, MAX_TASK_FILE_BYTES, MAX_TASK_SEARCH_QUERY_BYTES, MAX_TASK_SEARCH_FILE_BYTES, MAX_TASK_SEARCH_BYTES, MAX_TASK_SEARCH_RESULTS };

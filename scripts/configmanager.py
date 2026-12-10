@@ -70,6 +70,7 @@ def discover(args, inventory):
     desktop = args.desktop_dir or (home/'Library/Application Support/com.bdug.tlalos' if sys.platform == 'darwin' else data/'com.bdug.tlalos')
     scopes = {'repo': args.root.expanduser().absolute(), 'user-config': config, 'desktop': Path(desktop).expanduser().absolute(),
               'editor-user': (args.vscode_user_dir or (editor_user(home) if own_home else config/'Code/User')).absolute()}
+    scopes['user-local'] = data
     cache = Path(os.environ.get('XDG_CACHE_HOME', str(home/'.cache')) if own_home else home/'.cache')
     scopes['huggingface'] = (args.hf_home or Path(os.environ.get('HF_HOME', str(cache/'huggingface')) if own_home else cache/'huggingface')).expanduser().absolute()
     found = {}
@@ -108,6 +109,7 @@ def discover(args, inventory):
         scopes[scope] = workspace.expanduser().absolute()
         patterns(scope, inventory['workspacePatterns'])
     patterns('user-config', inventory['configPatterns'])
+    patterns('user-local', inventory['localDataPatterns'])
     patterns('desktop', inventory['desktopPatterns'])
     patterns('editor-user', inventory['editorPatterns'])
     patterns('huggingface', inventory['huggingfacePatterns'])
@@ -463,6 +465,7 @@ def restore(args, inventory):
         scope, name = parts[1], relative.as_posix()
         patterns = (inventory['workspacePatterns'] if scope == 'repo' or scope.startswith('workspace-') else
                     inventory['configPatterns'] if scope == 'user-config' else
+                    inventory['localDataPatterns'] if scope == 'user-local' else
                     inventory['desktopPatterns'] if scope == 'desktop' else
                     inventory['editorPatterns'] if scope == 'editor-user' else
                     inventory['huggingfacePatterns'] if scope == 'huggingface' else

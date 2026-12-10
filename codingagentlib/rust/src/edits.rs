@@ -201,7 +201,10 @@ pub(crate) fn apply_hunks(source: &str, hunks: &[Vec<(char, String)>]) -> Result
         return Err("apply_patch needs a UTF-8 text file under 2 MB".into());
     }
     let had_trailing_nl = source.ends_with('\n');
-    let mut lines: Vec<String> = source.lines().map(|l| l.trim_end_matches('\r').to_owned()).collect();
+    let mut lines: Vec<String> = source
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_owned())
+        .collect();
     let mut cursor = 0usize;
     for (hi, hunk) in hunks.iter().enumerate() {
         let old_lines: Vec<&str> = hunk

@@ -20,7 +20,9 @@ runtime while adding:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import re
 import time
 
 from .agent import Agent
@@ -52,19 +54,105 @@ def _failed(obs):
             or (isinstance(res.get('exitCode'), int) and res['exitCode'] != 0))
 
 
+_VOLATILE_RESULT_FIELDS = {'jobId', 'finishedAt', 'durationMs', 'stdoutNextOffset', 'stderrNextOffset'}
+_PERMISSION_ERROR = re.compile(r'permission|not allowed|not permitted|allowlist|disabled|denied|approval', re.I)
+
+
+def _observation_fingerprint(value):
+    raw_result = value.get('result')
+    result = ({key: item for key, item in raw_result.items() if key not in _VOLATILE_RESULT_FIELDS}
+              if isinstance(raw_result, dict) else raw_result)
+    stable = {
+        'ok': value.get('ok'),
+        'error': value.get('error'),
+        'code': value.get('code'),
+        'checks': value.get('checks'),
+        'result': result,
+    }
+    encoded = json.dumps(_canonical(stable), ensure_ascii=False, sort_keys=True, separators=(',', ':'), default=str)
+    return hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+
+
+def _action_failure_budget(events, action, *, limit=3):
+    """Count unresolved failures for the exact tool/arguments since the last success."""
+    signature = _signature(action)
+    boundary = 0
+    for index in range(len(events) - 1, -1, -1):
+        event = events[index]
+        if event.get('kind') == 'user' and (event.get('value') or {}).get('status') == 'follow_up':
+            boundary = index + 1
+            break
+    actions = {}
+    failures = 0
+    permission_denied = False
+    for event in events[boundary:]:
+        value = event.get('value') or {}
+        if event.get('kind') == 'user_action' and value.get('operation') in {'script_write', 'script_delete', 'restore_file'}:
+            failures = 0
+            continue
+        if event.get('kind') == 'action' and value.get('id'):
+            actions[value['id']] = value
+        elif event.get('kind') == 'observation' and not value.get('parentCallId'):
+            if value.get('ok') is True and value.get('tool') in EDIT_TOOLS:
+                failures = 0
+            previous = actions.get(value.get('id'))
+            if not previous or _signature(previous) != signature:
+                continue
+            if _failed(value):
+                failures += 1
+                message = str(value.get('error') or value.get('code') or '')
+                permission_denied = permission_denied or bool(_PERMISSION_ERROR.search(message))
+            else:
+                failures = 0
+                permission_denied = False
+    return {'failures': failures, 'limit': limit, 'permissionDenied': permission_denied,
+            'blocked': permission_denied or failures >= limit}
+
+
 def _working_brief(events):
-    actions, files, commands = {}, {}, []
+    actions, files, commands, recent_actions = {}, {}, [], []
     last_edit, latest_instruction = -1, None
+    latest_observation, task_progress, latest_reflection = None, None, None
     for index, event in enumerate(events):
         val = event.get('value') or {}
         kind = event.get('kind')
         if kind == 'user' and val.get('status') == 'follow_up':
             latest_instruction = {'eventIndex': event.get('index', index), 'text': str(val.get('text', ''))[:500]}
+        elif kind == 'assistant':
+            if isinstance(val.get('tasks'), list):
+                declared = [task for task in val['tasks'] if isinstance(task, dict) and isinstance(task.get('id'), str) and isinstance(task.get('status'), str)]
+                task_progress = {
+                    'items': [{'id': task['id'][:80], 'title': str(task.get('title', ''))[:200], 'status': task['status'][:24]} for task in declared[:30]],
+                    'remaining': sum(task['status'] != 'done' for task in declared),
+                    'note': 'Model-reported task state; not verification evidence.',
+                }
+            reflection = val.get('reflection')
+            if isinstance(reflection, dict):
+                latest_reflection = {
+                    key: str(reflection[key])[:500]
+                    for key in ('observation', 'adjustment') if isinstance(reflection.get(key), str)
+                }
+                if isinstance(reflection.get('evidenceIds'), list):
+                    latest_reflection['evidenceIds'] = [item for item in reflection['evidenceIds'] if isinstance(item, str)][:8]
         elif kind == 'action' and val.get('id'):
             actions[val['id']] = val
         elif kind == 'observation' and not val.get('parentCallId'):
             tool = val.get('tool')
             args = (actions.get(val.get('id')) or {}).get('args') or {}
+            result = val.get('result') or {}
+            latest_observation = {
+                'callId': val.get('id'), 'tool': tool, 'ok': val.get('ok') is True,
+                'code': val.get('code'),
+                'exitCode': result.get('exitCode'), 'timedOut': bool(result.get('timedOut')),
+                'cancelled': bool(result.get('cancelled')),
+                'checksPassed': (val.get('checks') or {}).get('passed'),
+                'jobId': result.get('jobId'),
+            }
+            recent_actions.append({
+                'callId': val.get('id'), 'tool': tool,
+                'ok': val.get('ok') is True, 'failed': _failed(val),
+                'exitCode': result.get('exitCode'), 'jobId': result.get('jobId'),
+            })
             if val.get('ok') and tool in EDIT_TOOLS:
                 last_edit = index
                 path = args.get('path') or (val.get('result') or {}).get('path')
@@ -79,6 +167,10 @@ def _working_brief(events):
         'changedFiles': list(files.values())[-20:],
         'changedFileCount': len(files),
         'latestInstruction': latest_instruction,
+        'latestObservation': latest_observation,
+        'recentActions': recent_actions[-8:],
+        'taskProgress': task_progress,
+        'latestPublicReflection': latest_reflection,
         'latestCommand': ({k: v for k, v in latest.items() if k != 'index'} | {'afterLatestEdit': latest['index'] > last_edit}) if latest else None,
         'verificationPending': last_edit >= 0 and (latest is None or not latest['passed'] or latest['index'] < last_edit),
     }
@@ -104,11 +196,7 @@ def _detect_loop(events, *, window=24):
                 tail_obs.pop(0)
     history = []
     for action, val in tail_obs:
-        res = dict(val.get('result') or {})
-        res.pop('jobId', None)
-        res.pop('finishedAt', None)
-        res.pop('durationMs', None)
-        history.append((_signature(action), json.dumps(_canonical({'ok': val.get('ok'), 'error': val.get('error'), 'exitCode': res.get('exitCode')}), sort_keys=True)))
+        history.append((_signature(action), _observation_fingerprint(val)))
     for period in range(1, 5):
         if len(history) >= period * 3:
             tail = history[-period * 3:]
@@ -155,7 +243,13 @@ def _decision_guidance(brief, events, loop_info):
     if loop_info:
         return {'phase': 'adapt', 'reason': loop_info['note']}
     if last_obs and _failed(last_obs):
-        return {'phase': 'adapt', 'reason': 'The latest action failed (%s). Diagnose the error or read retained logs before retrying.' % (last_obs.get('error') or last_obs.get('tool'))}
+        failure_text = str(last_obs.get('error') or last_obs.get('code') or '')
+        if _PERMISSION_ERROR.search(failure_text):
+            return {'phase': 'adapt', 'reason': 'The latest action was denied. Do not retry it unchanged; choose a permitted alternative or ask for the restriction to be resolved.'}
+        result = last_obs.get('result') or {}
+        if result.get('jobId') and (result.get('outputPaged') or result.get('outputLimited')):
+            return {'phase': 'inspect_output', 'reason': 'The failed command output is incomplete. Read the retained stdout/stderr pages for this job before choosing a repair or retry.'}
+        return {'phase': 'adapt', 'reason': 'The latest %s action failed. Diagnose the recorded observation or read retained logs before retrying.' % (last_obs.get('tool') or 'tool')}
     if brief.get('verificationPending'):
         return {'phase': 'verify', 'reason': 'Edits were made after the last passing command. Run verification (run_command, run_script, or script_run) before completing.'}
     if not last_obs:
@@ -379,6 +473,32 @@ class ReactAgent:
         judge_cache = {}
         last_judgment = None
 
+        def pause_for_repeated_action(action, step):
+            if not isinstance(action, dict):
+                return None
+            budget = _action_failure_budget(self.runtime.get(session_id).get('events', []), action)
+            if not budget['blocked']:
+                return None
+            if budget['permissionDenied']:
+                question = ('This exact action was denied by the current permission or allowlist policy. '
+                            'It was not retried. Resolve the restriction or choose a permitted alternative.')
+                reason = 'permission_denied'
+            else:
+                question = ('This exact action failed three times without a successful retry. Inspect the recorded '
+                            'failures and choose a different approach, correct the environment, or provide follow-up instructions.')
+                reason = 'repeated_action_failure'
+            result = self.agent.submit(session_id, {
+                'sessionId': session_id,
+                'step': step,
+                'status': 'ask',
+                'plan': 'Paused an unchanged action after repeated failures.',
+                'action': None,
+                'question': question,
+            })
+            self._emit(on_event, 'recovery', sessionId=session_id, step=step, reason=reason, budget=budget)
+            self._emit(on_event, 'observe', sessionId=session_id, step=step, result=result)
+            return {**result, 'reason': reason, 'modelCalls': model_calls, 'steps': steps_taken}
+
         while steps_taken < max_steps and model_calls < max_model_calls:
             if cancel_event and cancel_event.is_set():
                 self.runtime.cancel(self.runtime.get(session_id))
@@ -441,6 +561,11 @@ class ReactAgent:
             gate_rejections = 0
 
             # Support optional multi-action batching: `actions: [...]`
+            proposed_batch = parsed.get('actions')
+            first_action = proposed_batch[0] if parsed.get('status') == 'act' and isinstance(proposed_batch, list) and proposed_batch else parsed.get('action')
+            repeated = pause_for_repeated_action(first_action, request['step']) if parsed.get('status') == 'act' else None
+            if repeated is not None:
+                return repeated
             batch = parsed.pop('actions', None)
             if parsed.get('status') == 'act' and isinstance(batch, list) and batch:
                 if len(batch) > self.max_actions_per_turn:
@@ -461,6 +586,9 @@ class ReactAgent:
                     if steps_taken >= max_steps or (cancel_event and cancel_event.is_set()):
                         break
                     next_turn = self.agent.next(session_id)
+                    repeated = pause_for_repeated_action(extra_action, next_turn['step'])
+                    if repeated is not None:
+                        return repeated
                     step_payload = {
                         'sessionId': session_id,
                         'step': next_turn['step'],

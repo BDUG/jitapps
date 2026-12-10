@@ -17,7 +17,10 @@ fn validates_projects_and_migrates_archives() {
     assert_eq!(transcript[1]["text"], "I found one unclear sentence.");
     assert_eq!(transcript[1]["media"][0]["name"], "review.png");
     assert_eq!(transcript[1]["media"][0]["id"], "image-1");
-    assert_eq!(transcript[0]["contentBlocks"], document["messages"][0]["content"]);
+    assert_eq!(
+        transcript[0]["contentBlocks"],
+        document["messages"][0]["content"]
+    );
     assert_eq!(transcript[1]["interactions"].as_array().unwrap().len(), 2);
     let old = fixture("suite-conversation-v1.json");
     let migrated = wisper::from_legacy(&old, "textiX").unwrap();

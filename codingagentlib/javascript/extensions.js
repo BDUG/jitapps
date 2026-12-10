@@ -4,20 +4,36 @@ const {checkSchema,validate} = require('./contracts.js');
 const copy=value=>JSON.parse(JSON.stringify(value));
 
 // Transport is supplied by an MCP SDK client: no implicit server trust or network.
-async function mcpTools({transport,trust,names}={}) {
+async function mcpTools({transport,trust,names,prefix='',maxTools=512}={}) {
   if(typeof transport?.request!=='function'||typeof trust!=='function')throw Error('Provide an MCP transport and explicit trust callback');
-  const listing=await transport.request('tools/list',{});
-  if(!Array.isArray(listing?.tools)||listing.nextCursor)throw Error('Provide one complete, bounded MCP tool page');
-  const result=[];
-  for(const definition of listing.tools) {
+  if(typeof prefix!=='string'||prefix&&!/^[A-Za-z][A-Za-z0-9_-]{0,38}_$/.test(prefix))throw Error('MCP tool prefix must be empty or a short identifier ending in _');
+  if(!Number.isSafeInteger(maxTools)||maxTools<1||maxTools>4096)throw Error('maxTools must be 1..4096');
+  const definitions=[],cursors=new Set();let cursor=null,complete=false;
+  for(let page=0;page<32;page++) {
+    const listing=await transport.request('tools/list',cursor===null?{}:{cursor});
+    if(!Array.isArray(listing?.tools))throw Error('Invalid MCP tools/list response');
+    if(listing.tools.length>maxTools-definitions.length)throw Error('MCP tool listing exceeds maxTools');
+    definitions.push(...listing.tools);
+    const nextCursor=listing.nextCursor;
+    if(nextCursor===undefined||nextCursor===null||nextCursor===''){complete=true;break;}
+    if(typeof nextCursor!=='string'||cursors.has(nextCursor))throw Error('MCP tools/list returned an invalid or repeated cursor');
+    cursors.add(nextCursor);cursor=nextCursor;
+  }
+  if(!complete)throw Error('MCP tool listing exceeds 32 pages');
+  const result=[],exposedNames=new Set();
+  for(const definition of definitions) {
     const tool=copy(definition);
     if(names&&!names.includes(tool.name))continue;
     if(await trust(copy(tool))!==true)continue;
     checkSchema(tool.inputSchema);
-    result.push({name:tool.name,version:1,description:tool.description||'',parameters:copy(tool.inputSchema),permission:'commands',execute:async(args,context)=> {
+    const remoteName=tool.name,name=prefix+remoteName;
+    if(!/^[A-Za-z][\w.-]{0,99}$/.test(name))throw Error('Prefixed MCP tool name is invalid or too long');
+    if(exposedNames.has(name))throw Error('Duplicate MCP tool after applying its prefix');
+    exposedNames.add(name);
+    result.push({name,version:1,description:tool.description||'',parameters:copy(tool.inputSchema),permission:'commands',execute:async(args,context)=> {
       validate(tool.inputSchema,args);
       if(await trust(copy(tool),context)!==true)throw Error('MCP trust revoked');
-      let reply;try{reply=await transport.request('tools/call',{name:tool.name,arguments:args},{signal:context.signal});}catch(e){e.uncertain=true;throw e;}
+      let reply;try{reply=await transport.request('tools/call',{name:remoteName,arguments:args},{signal:context.signal});}catch(e){e.uncertain=true;throw e;}
       if(!reply||typeof reply!=='object'||!Array.isArray(reply.content)||reply.isError!==undefined&&typeof reply.isError!=='boolean')throw Object.assign(Error('Invalid MCP tool result; outcome may be uncertain'),{uncertain:true});
       if(reply?.isError)throw Error('MCP tool failed: '+JSON.stringify(reply.content));
       return reply;

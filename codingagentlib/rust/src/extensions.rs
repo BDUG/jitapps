@@ -15,29 +15,110 @@ pub fn mcp_tools(
     trust: McpTrust,
     cancel: &CancelHandle,
 ) -> Result<Vec<CoreTool>> {
-    let listing = transport
-        .lock()
-        .map_err(|_| "MCP transport lock poisoned")?
-        .request("tools/list", json!({}), cancel)?;
-    if listing
-        .get("nextCursor")
-        .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+    mcp_tools_prefixed(transport, trust, cancel, "")
+}
+pub fn mcp_tools_prefixed(
+    transport: Arc<Mutex<dyn McpTransport>>,
+    trust: McpTrust,
+    cancel: &CancelHandle,
+    prefix: &str,
+) -> Result<Vec<CoreTool>> {
+    mcp_tools_paged(transport, trust, cancel, prefix, 512)
+}
+pub fn mcp_tools_paged(
+    transport: Arc<Mutex<dyn McpTransport>>,
+    trust: McpTrust,
+    cancel: &CancelHandle,
+    prefix: &str,
+    max_tools: usize,
+) -> Result<Vec<CoreTool>> {
+    if !(1..=4096).contains(&max_tools) {
+        return Err("max_tools must be 1..4096".into());
+    }
+    if !prefix.is_empty()
+        && (!prefix.ends_with('_')
+            || prefix.len() > 40
+            || !prefix.chars().enumerate().all(|(index, ch)| {
+                if index == 0 {
+                    ch.is_ascii_alphabetic()
+                } else {
+                    ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+                }
+            }))
     {
-        return Err("Provide one complete bounded MCP tool page".into());
+        return Err("MCP tool prefix must be empty or a short identifier ending in _".into());
+    }
+    let mut definitions = Vec::new();
+    let mut cursors = std::collections::BTreeSet::new();
+    let mut cursor: Option<String> = None;
+    let mut complete = false;
+    for _ in 0..32 {
+        let params = cursor
+            .as_ref()
+            .map(|value| json!({"cursor":value}))
+            .unwrap_or_else(|| json!({}));
+        let listing = transport
+            .lock()
+            .map_err(|_| "MCP transport lock poisoned")?
+            .request("tools/list", params, cancel)?;
+        let page = listing["tools"]
+            .as_array()
+            .ok_or("Invalid MCP tools/list response")?;
+        if page.len() > max_tools - definitions.len() {
+            return Err("MCP tool listing exceeds max_tools".into());
+        }
+        definitions.extend(page.iter().cloned());
+        match listing.get("nextCursor") {
+            None | Some(Value::Null) => {
+                complete = true;
+                break;
+            }
+            Some(Value::String(next)) if next.is_empty() => {
+                complete = true;
+                break;
+            }
+            Some(Value::String(next)) if cursors.insert(next.clone()) => {
+                cursor = Some(next.clone())
+            }
+            _ => return Err("MCP tools/list returned an invalid or repeated cursor".into()),
+        }
+    }
+    if !complete {
+        return Err("MCP tool listing exceeds 32 pages".into());
     }
     let mut tools = vec![];
-    for definition in listing["tools"].as_array().ok_or("Invalid MCP listing")? {
+    let mut exposed_names = std::collections::BTreeSet::new();
+    for definition in &definitions {
         if !trust.lock().map_err(|_| "MCP trust lock poisoned")?(definition, &Value::Null)? {
             continue;
         }
         contracts::check_schema(&definition["inputSchema"])?;
         let source = definition.clone();
+        let remote_name = source["name"]
+            .as_str()
+            .ok_or("Invalid MCP tool name")?
+            .to_owned();
+        let exposed_name = format!("{prefix}{remote_name}");
+        if exposed_name.len() > 100
+            || !exposed_name.chars().enumerate().all(|(index, ch)| {
+                if index == 0 {
+                    ch.is_ascii_alphabetic()
+                } else {
+                    ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' || ch == '-'
+                }
+            })
+        {
+            return Err("Prefixed MCP tool name is invalid or too long".into());
+        }
+        if !exposed_names.insert(exposed_name.clone()) {
+            return Err("Duplicate MCP tool after applying its prefix".into());
+        }
         let transport = transport.clone();
         let trust = trust.clone();
-        tools.push(CoreTool::new(json!({"name":source["name"],"version":1,"description":source["description"].as_str().unwrap_or(""),"parameters":source["inputSchema"],"permission":"commands"}),move|args,ctx,cancel|{
+        tools.push(CoreTool::new(json!({"name":exposed_name,"version":1,"description":source["description"].as_str().unwrap_or(""),"parameters":source["inputSchema"],"permission":"commands"}),move|args,ctx,cancel|{
             contracts::validate(&source["inputSchema"],args)?;
             if !trust.lock().map_err(|_|"MCP trust lock poisoned")?(&source,ctx)?{return Err("MCP trust revoked".into());}
-            let reply=transport.lock().map_err(|_|"MCP transport lock poisoned")?.request("tools/call",json!({"name":source["name"],"arguments":args}),cancel).map_err(|e|Box::new(UncertainToolCall(e.to_string()))as Box<dyn std::error::Error+Send+Sync>)?;
+            let reply=transport.lock().map_err(|_|"MCP transport lock poisoned")?.request("tools/call",json!({"name":remote_name,"arguments":args}),cancel).map_err(|e|Box::new(UncertainToolCall(e.to_string()))as Box<dyn std::error::Error+Send+Sync>)?;
             if !reply.is_object() || !reply["content"].is_array() || reply.get("isError").is_some_and(|v| !v.is_boolean()) {
                 return Err(Box::new(UncertainToolCall("Invalid MCP tool result; outcome may be uncertain".to_owned())) as Box<dyn std::error::Error+Send+Sync>);
             }

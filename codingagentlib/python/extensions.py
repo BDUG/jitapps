@@ -1,27 +1,55 @@
 """Optional MCP transport and scoped delegation adapters; no network dependency."""
 import copy
 import json
+import re
 from .core import create_agent
 from .contracts import check_schema, validate
 
 
-def mcp_tools(*, transport, trust, names=None):
+def mcp_tools(*, transport, trust, names=None, prefix='', max_tools=512):
     if not callable(getattr(transport,'request',None)) or not callable(trust):
         raise ValueError('Provide an MCP transport and explicit trust callback')
-    listing = transport.request('tools/list',{})
-    if not isinstance(listing.get('tools'),list) or listing.get('nextCursor'):
-        raise ValueError('Provide one complete, bounded MCP tool page')
+    if not isinstance(prefix,str) or prefix and not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,38}_',prefix,re.ASCII):
+        raise ValueError('MCP tool prefix must be empty or a short identifier ending in _')
+    if type(max_tools) is not int or not 1 <= max_tools <= 4096:
+        raise ValueError('max_tools must be 1..4096')
+    definitions, cursors, cursor = [], set(), None
+    for _ in range(32):
+        params = {} if cursor is None else {'cursor': cursor}
+        listing = transport.request('tools/list', params)
+        if not isinstance(listing,dict) or not isinstance(listing.get('tools'),list):
+            raise ValueError('Invalid MCP tools/list response')
+        if len(listing['tools']) > max_tools - len(definitions):
+            raise ValueError('MCP tool listing exceeds max_tools')
+        definitions.extend(listing['tools'])
+        next_cursor = listing.get('nextCursor')
+        if next_cursor is None or next_cursor == '':
+            break
+        if not isinstance(next_cursor,str) or next_cursor in cursors:
+            raise ValueError('MCP tools/list returned an invalid or repeated cursor')
+        cursors.add(next_cursor)
+        cursor = next_cursor
+    else:
+        raise ValueError('MCP tool listing exceeds 32 pages')
     tools = []
-    for tool in listing['tools']:
+    exposed_names = set()
+    for tool in definitions:
         if names is not None and tool['name'] not in names or trust(copy.deepcopy(tool)) is not True:
             continue
         check_schema(tool['inputSchema'])
-        def execute(args, context, tool=copy.deepcopy(tool)):
+        remote_name = tool['name']
+        name = prefix + remote_name
+        if not re.fullmatch(r'[A-Za-z][\w.-]{0,99}',name,re.ASCII):
+            raise ValueError('Prefixed MCP tool name is invalid or too long')
+        if name in exposed_names:
+            raise ValueError('Duplicate MCP tool after applying its prefix')
+        exposed_names.add(name)
+        def execute(args, context, tool=copy.deepcopy(tool), remote_name=remote_name):
             validate(tool['inputSchema'],args)
             if trust(copy.deepcopy(tool),context) is not True:
                 raise PermissionError('MCP trust revoked')
             try:
-                reply = transport.request('tools/call',dict(name=tool['name'],arguments=args))
+                reply = transport.request('tools/call',dict(name=remote_name,arguments=args))
             except Exception as error:
                 error.uncertain = True
                 raise
@@ -30,7 +58,7 @@ def mcp_tools(*, transport, trust, names=None):
             if reply.get('isError'):
                 raise RuntimeError('MCP tool failed: '+json.dumps(reply.get('content')))
             return reply
-        tools.append(dict(name=tool['name'],version=1,description=tool.get('description',''),parameters=copy.deepcopy(tool['inputSchema']),permission='commands',execute=execute))
+        tools.append(dict(name=name,version=1,description=tool.get('description',''),parameters=copy.deepcopy(tool['inputSchema']),permission='commands',execute=execute))
     return tools
 
 

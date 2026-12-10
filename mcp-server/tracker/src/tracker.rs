@@ -1279,6 +1279,76 @@ fn normalize(
     }))
 }
 
+const TRACKER_PAGE_SIZE: usize = 100;
+const TRACKER_MAX_PAGES: u32 = 10;
+
+fn tracker_cursor(args: &Value) -> Result<&str, String> {
+    let Some(value) = args.get("cursor") else {
+        return Ok("");
+    };
+    let cursor = value
+        .as_str()
+        .ok_or_else(|| "Tracker pagination cursor must be text.".to_owned())?;
+    if cursor.len() > 4096 || cursor.chars().any(char::is_control) {
+        return Err("Tracker pagination cursor is invalid or too long.".into());
+    }
+    Ok(cursor)
+}
+
+fn page_number(args: &Value, provider: &str) -> Result<u32, String> {
+    let cursor = tracker_cursor(args)?;
+    if cursor.is_empty() {
+        return Ok(1);
+    }
+    let prefix = format!("{provider}:page:");
+    let page = cursor
+        .strip_prefix(&prefix)
+        .ok_or_else(|| "This tracker expects the nextCursor returned by its previous list call.".to_owned())?
+        .parse::<u32>()
+        .map_err(|_| "Tracker pagination cursor is invalid.".to_owned())?;
+    if !(2..=TRACKER_MAX_PAGES).contains(&page) {
+        return Err(format!("Tracker pagination is limited to {TRACKER_MAX_PAGES} pages."));
+    }
+    Ok(page)
+}
+
+fn opaque_page<'a>(args: &'a Value, provider: &str) -> Result<(u32, Option<&'a str>), String> {
+    let cursor = tracker_cursor(args)?;
+    if cursor.is_empty() {
+        return Ok((1, None));
+    }
+    let prefix = format!("{provider}:");
+    let rest = cursor
+        .strip_prefix(&prefix)
+        .ok_or_else(|| "This tracker expects the nextCursor returned by its previous list call.".to_owned())?;
+    let (page, token) = rest
+        .split_once(':')
+        .ok_or_else(|| "Tracker pagination cursor is invalid.".to_owned())?;
+    let page = page
+        .parse::<u32>()
+        .map_err(|_| "Tracker pagination cursor is invalid.".to_owned())?;
+    if !(2..=TRACKER_MAX_PAGES).contains(&page) || token.is_empty() {
+        return Err(format!("Tracker pagination is limited to {TRACKER_MAX_PAGES} pages."));
+    }
+    Ok((page, Some(token)))
+}
+
+fn page_offset(page: u32) -> usize {
+    (page as usize - 1) * TRACKER_PAGE_SIZE
+}
+
+fn next_page_cursor(provider: &str, page: u32, has_more: bool) -> Option<String> {
+    (has_more && page < TRACKER_MAX_PAGES).then(|| format!("{provider}:page:{}", page + 1))
+}
+
+fn opaque_next_cursor(provider: &str, page: u32, token: Option<&str>) -> Option<String> {
+    let token = token?.trim();
+    if token.is_empty() || page >= TRACKER_MAX_PAGES || token.len() > 4000 || token.chars().any(char::is_control) {
+        return None;
+    }
+    Some(format!("{provider}:{}:{token}", page + 1))
+}
+
 fn list_issues(args: &Value) -> Result<Value, String> {
     let provider = field(args, "provider", "Tracker provider", 40)?;
     let base = base_url(provider, args)?;
@@ -1291,6 +1361,9 @@ fn list_issues(args: &Value) -> Result<Value, String> {
     let mut body = None;
     let mut content_type = None;
     let mut values: Vec<Value> = Vec::new();
+    let page;
+    let mut next_cursor = None;
+    let mut has_more = false;
     let jira_version = if str_value(args, "jiraVersion").is_empty() {
         "3".to_owned()
     } else {
@@ -1322,17 +1395,34 @@ fn list_issues(args: &Value) -> Result<Value, String> {
             } else {
                 "/search"
             };
+            let jira_cursor = if jira_version == "3" {
+                let (cursor_page, token) = opaque_page(args, "jira")?;
+                page = cursor_page;
+                token
+            } else {
+                page = page_number(args, "jira")?;
+                None
+            };
             request_url = url(&base, &format!("/rest/api/{jira_version}{search_path}"));
             let jql = format!(
                 "project = \"{}\" ORDER BY created DESC",
                 target.replace('"', "\\\"")
             );
-            body = Some(
-                json!({"jql":jql,"maxResults":100,"fields":["summary","description","status","priority","issuetype","assignee","labels"]}),
-            );
+            let mut query = json!({
+                "jql": jql,
+                "maxResults": TRACKER_PAGE_SIZE,
+                "fields": ["summary", "description", "status", "priority", "issuetype", "assignee", "labels"],
+            });
+            if jira_version == "2" {
+                query["startAt"] = json!(page_offset(page));
+            } else if let Some(token) = jira_cursor {
+                query["nextPageToken"] = json!(token);
+            }
+            body = Some(query);
             content_type = Some("application/json");
         }
         "github" => {
+            page = page_number(args, "github")?;
             target = field(args, "target", "GitHub repository", 500)?.to_owned();
             github_repo(&target)?;
             headers = vec![
@@ -1342,12 +1432,14 @@ fn list_issues(args: &Value) -> Result<Value, String> {
             ];
             request_url = url(
                 &base,
-                &format!("/repos/{target}/issues?state=all&per_page=100"),
+                &format!("/repos/{target}/issues?state=all&per_page={TRACKER_PAGE_SIZE}&page={page}"),
             );
         }
         "github_projects" => {
+            let (cursor_page, after) = opaque_page(args, "github_projects")?;
+            page = cursor_page;
             let project = field(args, "projectId", "GitHub Project V2 node ID", 200)?;
-            let result=graphql(&base,token,"query ProjectItems($id: ID!) { node(id: $id) { ... on ProjectV2 { items(first: 100) { nodes { id content { __typename ... on Issue { id number title body url state repository { nameWithOwner } } ... on PullRequest { id number title body url state repository { nameWithOwner } } } fieldValues(first: 20) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2SingleSelectField { name } } } } } } } } } }",json!({"id":project}))?;
+            let result=graphql(&base,token,"query ProjectItems($id: ID!, $after: String) { node(id: $id) { ... on ProjectV2 { items(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id content { __typename ... on Issue { id number title body url state repository { nameWithOwner } } ... on PullRequest { id number title body url state repository { nameWithOwner } } } fieldValues(first: 20) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2SingleSelectField { name } } } } } } } } } }",json!({"id":project,"after":after}))?;
             let items = result
                 .pointer("/data/node/items/nodes")
                 .and_then(Value::as_array)
@@ -1355,6 +1447,17 @@ fn list_issues(args: &Value) -> Result<Value, String> {
                     "GitHub Project was not found or returned no item list.".to_owned()
                 })?;
             values = items.clone();
+            let page_info = result.pointer("/data/node/items/pageInfo");
+            has_more = page_info
+                .and_then(|info| info.get("hasNextPage").and_then(Value::as_bool))
+                == Some(true);
+            next_cursor = page_info
+                .filter(|_| has_more)
+                .and_then(|info| info.get("endCursor").and_then(Value::as_str))
+                .and_then(|token| opaque_next_cursor("github_projects", page, Some(token)));
+            if has_more && page < TRACKER_MAX_PAGES && next_cursor.is_none() {
+                return Err("GitHub Projects indicated another page without a usable cursor.".into());
+            }
             target = str_value(args, "target").trim().to_owned();
             return normalize_list(
                 provider,
@@ -1365,24 +1468,40 @@ fn list_issues(args: &Value) -> Result<Value, String> {
                 project,
                 &jira_version,
                 jira_user,
+                next_cursor,
+                has_more,
             );
         }
         "gitlab" => {
+            page = page_number(args, "gitlab")?;
             target = field(args, "target", "GitLab project", 500)?.to_owned();
             headers.push(("PRIVATE-TOKEN", token.to_owned()));
             request_url = url(
                 &base,
                 &format!(
-                    "/api/v4/projects/{}/issues?state=all&per_page=100",
-                    path_segment(&target)
+                    "/api/v4/projects/{}/issues?state=all&per_page={TRACKER_PAGE_SIZE}&page={page}",
+                    path_segment(&target),
                 ),
             );
         }
         "linear" => {
+            let (cursor_page, after) = opaque_page(args, "linear")?;
+            page = cursor_page;
             target = field(args, "target", "Linear team ID", 500)?.to_owned();
             headers.push(("Authorization", token.to_owned()));
-            let result=graphql(&base,token,"query Issues($teamId: String!) { team(id: $teamId) { issues(first: 100) { nodes { id identifier url title description priority state { name } labels { nodes { name } } assignee { name } } } } }",json!({"teamId":target}))?;
+            let result=graphql(&base,token,"query Issues($teamId: String!, $after: String) { team(id: $teamId) { issues(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id identifier url title description priority state { name } labels { nodes { name } } assignee { name } } } } }",json!({"teamId":target,"after":after}))?;
             values=result.pointer("/data/team/issues/nodes").and_then(Value::as_array).cloned().ok_or_else(||"Linear could not list issues for this team. Check the team ID and read permission.".to_owned())?;
+            let page_info = result.pointer("/data/team/issues/pageInfo");
+            has_more = page_info
+                .and_then(|info| info.get("hasNextPage").and_then(Value::as_bool))
+                == Some(true);
+            next_cursor = page_info
+                .filter(|_| has_more)
+                .and_then(|info| info.get("endCursor").and_then(Value::as_str))
+                .and_then(|token| opaque_next_cursor("linear", page, Some(token)));
+            if has_more && page < TRACKER_MAX_PAGES && next_cursor.is_none() {
+                return Err("Linear indicated another page without a usable cursor.".into());
+            }
             return normalize_list(
                 provider,
                 values,
@@ -1392,9 +1511,12 @@ fn list_issues(args: &Value) -> Result<Value, String> {
                 project_id,
                 &jira_version,
                 jira_user,
+                next_cursor,
+                has_more,
             );
         }
         "shortcut" => {
+            page = page_number(args, "shortcut")?;
             target = field(args, "target", "Shortcut project ID", 200)?.to_owned();
             if !target.bytes().all(|b| b.is_ascii_digit()) {
                 return Err("Shortcut project ID must be numeric.".into());
@@ -1406,11 +1528,16 @@ fn list_issues(args: &Value) -> Result<Value, String> {
             );
         }
         "azure_devops" => {
+            page = page_number(args, "azure_devops")?;
             target = field(args, "target", "Azure DevOps project", 200)?.to_owned();
             headers.push(("Authorization", basic_header("", token)));
             request_url = url(
                 &base,
-                &format!("/{}/_apis/wit/wiql?api-version=7.1", path_segment(&target)),
+                &format!(
+                    "/{}/_apis/wit/wiql?$top={}&api-version=7.1",
+                    path_segment(&target),
+                    TRACKER_PAGE_SIZE * TRACKER_MAX_PAGES as usize + 1,
+                ),
             );
             body = Some(
                 json!({"query":"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.ChangedDate] DESC"}),
@@ -1418,24 +1545,31 @@ fn list_issues(args: &Value) -> Result<Value, String> {
             content_type = Some("application/json");
         }
         "youtrack" => {
+            page = page_number(args, "youtrack")?;
             let project = field(args, "projectId", "YouTrack project ID", 200)?;
             headers = json_headers(token);
-            request_url=url(&base,&format!("/api/admin/projects/{}/issues?fields=id,idReadable,summary,description,url,customFields(name,value(name)),tags(name)&$top=100",path_segment(project)));
+            request_url=url(&base,&format!("/api/admin/projects/{}/issues?fields=id,idReadable,summary,description,url,customFields(name,value(name)),tags(name)&$top={TRACKER_PAGE_SIZE}&$skip={}",path_segment(project),page_offset(page)));
         }
         "plane" => {
+            let (cursor_page, plane_cursor) = opaque_page(args, "plane")?;
+            page = cursor_page;
             target = field(args, "target", "Plane project ID", 200)?.to_owned();
             let workspace = field(args, "workspace", "Plane workspace slug", 200)?;
             headers.push(("X-API-Key", token.to_owned()));
+            let cursor_query = plane_cursor
+                .map(|cursor| format!("&cursor={}", path_segment(cursor)))
+                .unwrap_or_default();
             request_url = url(
                 &base,
                 &format!(
-                    "/api/v1/workspaces/{}/projects/{}/work-items/?per_page=100",
+                    "/api/v1/workspaces/{}/projects/{}/work-items/?per_page={TRACKER_PAGE_SIZE}{cursor_query}",
                     path_segment(workspace),
                     path_segment(&target)
                 ),
             );
         }
         "openproject" => {
+            page = page_number(args, "openproject")?;
             let project = field(args, "projectId", "OpenProject project ID", 200)?;
             headers = vec![
                 ("Authorization", basic_header("apikey", token)),
@@ -1444,30 +1578,33 @@ fn list_issues(args: &Value) -> Result<Value, String> {
             request_url = url(
                 &base,
                 &format!(
-                    "/api/v3/projects/{}/work_packages?limit=100",
-                    path_segment(project)
+                    "/api/v3/projects/{}/work_packages?offset={page}&pageSize={TRACKER_PAGE_SIZE}",
+                    path_segment(project),
                 ),
             );
         }
         "redmine" => {
+            page = page_number(args, "redmine")?;
             target = field(args, "target", "Redmine project ID", 500)?.to_owned();
             headers.push(("X-Redmine-API-Key", token.to_owned()));
             request_url = url(
                 &base,
                 &format!(
-                    "/issues.json?project_id={}&status_id=*&limit=100",
-                    path_segment(&target)
+                    "/issues.json?project_id={}&status_id=*&limit={TRACKER_PAGE_SIZE}&offset={}",
+                    path_segment(&target),
+                    page_offset(page),
                 ),
             );
         }
         "taiga" => {
+            page = page_number(args, "taiga")?;
             let project = field(args, "projectId", "Taiga project ID", 200)?
                 .parse::<u64>()
                 .map_err(|_| "Taiga project ID must be numeric.")?;
             headers = json_headers(token);
             request_url = url(
                 &base,
-                &format!("/api/v1/issues?project={project}&page_size=100"),
+                &format!("/api/v1/issues?project={project}&page_size={TRACKER_PAGE_SIZE}&page={page}"),
             );
         }
         _ => return Err("Choose a supported tracker.".into()),
@@ -1480,17 +1617,25 @@ fn list_issues(args: &Value) -> Result<Value, String> {
         content_type,
     )?;
     if provider == "azure_devops" {
-        let ids = result
+        let all_ids = result
             .get("workItems")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default()
             .into_iter()
             .filter_map(|item| item.get("id").and_then(Value::as_i64))
-            .take(100)
+            .collect::<Vec<_>>();
+        let start = page_offset(page);
+        let end = start + TRACKER_PAGE_SIZE;
+        has_more = all_ids.len() > end;
+        next_cursor = next_page_cursor("azure_devops", page, has_more);
+        let ids = all_ids
+            .into_iter()
+            .skip(start)
+            .take(TRACKER_PAGE_SIZE)
             .collect::<Vec<_>>();
         if ids.is_empty() {
-            return Ok(json!({"provider":provider,"issues":[]}));
+            return Ok(json!({"provider":provider,"issues":[],"nextCursor":next_cursor,"hasMore":has_more}));
         }
         let id_query = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
         let fields="System.Id,System.Title,System.Description,System.State,System.WorkItemType,System.AssignedTo,System.Tags,Microsoft.VSTS.Common.Priority";
@@ -1510,30 +1655,83 @@ fn list_issues(args: &Value) -> Result<Value, String> {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if jira_version == "3" {
+            let token = result
+                .get("nextPageToken")
+                .and_then(Value::as_str);
+            has_more = token.is_some_and(|token| !token.is_empty());
+            next_cursor = opaque_next_cursor("jira", page, token);
+            if has_more && page < TRACKER_MAX_PAGES && next_cursor.is_none() {
+                return Err("Jira indicated another page without a usable cursor.".into());
+            }
+        } else {
+            let total = result.get("total").and_then(Value::as_u64).map(|total| total as usize);
+            has_more = total
+                .map(|total| total > page_offset(page) + values.len())
+                .unwrap_or(values.len() == TRACKER_PAGE_SIZE);
+            next_cursor = next_page_cursor("jira", page, has_more);
+        }
     } else if provider == "github" || provider == "gitlab" {
         values = result.as_array().cloned().unwrap_or_default();
+        has_more = values.len() == TRACKER_PAGE_SIZE;
+        next_cursor = next_page_cursor(provider, page, has_more);
     } else if provider == "shortcut" {
-        values = result.as_array().cloned().unwrap_or_default();
+        let all = result.as_array().cloned().unwrap_or_default();
+        let start = page_offset(page);
+        let end = start + TRACKER_PAGE_SIZE;
+        has_more = all.len() > end;
+        next_cursor = next_page_cursor("shortcut", page, has_more);
+        values = all
+            .into_iter()
+            .skip(start)
+            .take(TRACKER_PAGE_SIZE)
+            .collect();
     } else if provider == "youtrack" {
         values = result.as_array().cloned().unwrap_or_default();
+        has_more = values.len() == TRACKER_PAGE_SIZE;
+        next_cursor = next_page_cursor("youtrack", page, has_more);
     } else if provider == "plane" {
         values = result
             .get("results")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        has_more = result
+            .get("next_page_results")
+            .and_then(Value::as_bool)
+            .unwrap_or(values.len() == TRACKER_PAGE_SIZE);
+        if has_more {
+            next_cursor = result
+                .get("next_cursor")
+                .and_then(Value::as_str)
+                .and_then(|token| opaque_next_cursor("plane", page, Some(token)));
+            if page < TRACKER_MAX_PAGES && next_cursor.is_none() {
+                return Err("Plane indicated another page without a usable cursor.".into());
+            }
+        }
     } else if provider == "openproject" {
         values = result
             .pointer("/_embedded/elements")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        has_more = result.pointer("/_links/next").is_some()
+            || values.len() == TRACKER_PAGE_SIZE;
+        next_cursor = next_page_cursor("openproject", page, has_more);
     } else if provider == "redmine" {
         values = result
             .get("issues")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let total = result
+            .get("total_count")
+            .and_then(Value::as_u64)
+            .map(|total| total as usize);
+        has_more = total
+            .map(|total| total > page_offset(page) + values.len())
+            .unwrap_or(values.len() == TRACKER_PAGE_SIZE);
+        next_cursor = next_page_cursor("redmine", page, has_more);
     } else if provider == "taiga" {
         values = result
             .get("results")
@@ -1541,6 +1739,11 @@ fn list_issues(args: &Value) -> Result<Value, String> {
             .cloned()
             .or_else(|| result.as_array().cloned())
             .unwrap_or_default();
+        has_more = result
+            .get("next")
+            .is_some_and(|next| !next.is_null() && next.as_str() != Some(""))
+            || values.len() == TRACKER_PAGE_SIZE;
+        next_cursor = next_page_cursor("taiga", page, has_more);
     }
     normalize_list(
         provider,
@@ -1551,6 +1754,8 @@ fn list_issues(args: &Value) -> Result<Value, String> {
         project_id,
         &jira_version,
         jira_user,
+        next_cursor,
+        has_more,
     )
 }
 
@@ -1563,10 +1768,12 @@ fn normalize_list(
     project_id: &str,
     jira_version: &str,
     jira_user: &str,
+    next_cursor: Option<String>,
+    has_more: bool,
 ) -> Result<Value, String> {
     let issues: Vec<Value> = values
         .into_iter()
-        .take(100)
+        .take(TRACKER_PAGE_SIZE)
         .filter_map(|item| {
             normalize(
                 provider,
@@ -1580,7 +1787,7 @@ fn normalize_list(
             )
         })
         .collect();
-    Ok(json!({"provider":provider,"issues":issues}))
+    Ok(json!({"provider":provider,"issues":issues,"nextCursor":next_cursor,"hasMore":has_more}))
 }
 
 fn github_project_add(args: &Value) -> Result<Value, String> {

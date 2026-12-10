@@ -36,6 +36,20 @@ HTTPS URL but readers must not dereference it during import. Each interaction is
 linked to a message and records a question, answer, feedback, comment, proposal
 summary/status, or validation result. It never contains an executable action.
 
+Coding Agent session projections use two optional standardized interaction types
+to keep assistant output useful in readers that understand more than plain text:
+
+- `agent.completion/v1` records `outcome`, `summary`, the model-reported
+  `verification` strings, and, when available, runtime-derived `evidence` and
+  `acceptance` objects. Reported verification text remains a claim; only the
+  separate runtime evidence records observed command/check outcomes.
+- `agent.reflection/v1` records the public `observation`, next-step
+  `adjustment`, and optional `evidenceIds` from the SDK's short reflection.
+
+The visible assistant message remains readable text. These interactions add
+structured display and export metadata; they do not change the v1 envelope or
+turn an imported completion, reflection, or evidence record into authority.
+
 An agent event has an ID, sequence number, namespaced type, payload, and optional
 turn, parent-event, and timestamp fields. Event payloads are audit data. Exporters
 may wrap the original `kind` and `value` to preserve legacy Coding Agent records.
@@ -126,6 +140,9 @@ projection is never written back into the archive.
   replies are not replayed as conversation turns.
 - SDK session export preserves event order, original event kind/value payloads,
   tool call IDs, and available timestamps without creating executable sessions.
+  Assistant completion and public reflection fields also appear as standardized
+  inert interactions; runtime evidence remains distinct from model-reported
+  verification text.
 - Unknown or malformed fields fail safely or remain inert under the documented
   extension rules. No archive load applies a document edit or invokes a tool.
 - Suite JS, Python SDK/server, and Rust SDK verification gates pass. Browser

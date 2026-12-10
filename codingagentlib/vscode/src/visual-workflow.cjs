@@ -258,8 +258,12 @@ function moveNode(wf, id, delta) {
 }
 
 function fromSuiteWorkflow(raw) {
-  if (!raw || typeof raw !== 'object') return emptyWorkflow();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Expected a native workflow JSON object.');
+  if (raw.format !== undefined && raw.format !== 'suite-tool-workflow/v2') throw Error('This workflow uses another format. Recreate it in the native designer with connected tools.');
+  if (raw.format === 'suite-tool-workflow/v2' && !Array.isArray(raw.steps)) throw Error('suite-tool-workflow/v2 workflows need a steps array.');
+  if (raw.inputs !== undefined && (!raw.inputs || typeof raw.inputs !== 'object' || Array.isArray(raw.inputs))) throw Error('Workflow inputs must be a JSON object.');
   const steps = Array.isArray(raw.steps) ? raw.steps : [];
+  if (steps.some(step => !step || typeof step !== 'object' || Array.isArray(step) || !ALLOWED_KINDS.includes(step.kind) || !String(step.ref || step.tool || '').trim() || step.args !== undefined && (!step.args || typeof step.args !== 'object' || Array.isArray(step.args)) || step.dependsOn !== undefined && (!Array.isArray(step.dependsOn) || step.dependsOn.some(id => typeof id !== 'string')) || step.onFailure !== undefined && !ON_FAILURE_MODES.includes(step.onFailure) || step.timeoutMs !== undefined && (!Number.isInteger(step.timeoutMs) || step.timeoutMs < 1 || step.timeoutMs > 600000) || step.condition !== undefined && typeof step.condition !== 'string')) throw Error('Native workflow steps need a supported kind, target ref and valid settings.');
   return {
     id: String(raw.id || 'visual-workflow'),
     name: String(raw.name || raw.id || 'Visual Workflow'),

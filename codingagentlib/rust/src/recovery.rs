@@ -10,7 +10,9 @@ pub fn policy() -> Value {
 
 pub fn terminal_retry(events: &Value, candidate: &Value) -> Option<Value> {
     let tool = candidate["tool"].as_str()?;
-    if !["run_command", "run_script"].contains(&tool) { return None; }
+    if !["run_command", "run_script"].contains(&tool) {
+        return None;
+    }
     let args = candidate.get("args")?;
     let mut pending = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -18,28 +20,66 @@ pub fn terminal_retry(events: &Value, candidate: &Value) -> Option<Value> {
     for (index, event) in events.as_array()?.iter().enumerate() {
         let value = &event["value"];
         if event["kind"] == "user" && value["status"] == "follow_up" {
-            pending.clear();seen.clear();failures.clear();continue;
+            pending.clear();
+            seen.clear();
+            failures.clear();
+            continue;
         }
         if event["kind"] == "assistant" && value["status"] == "act" {
-            if let (Some(session), Some(step)) = (value["sessionId"].as_str(), value["step"].as_u64()) {
+            if let (Some(session), Some(step)) =
+                (value["sessionId"].as_str(), value["step"].as_u64())
+            {
                 pending.insert(format!("{session}_{step}"), &value["action"]);
             }
         }
-        if event["kind"] != "observation" { continue; }
-        let Some(id) = value["id"].as_str() else { continue; };
-        if !seen.insert(id) { continue; }
-        let Some(action) = pending.remove(id) else { continue; };
-        if action["tool"] != value["tool"] { continue; }
-        if value["ok"] == true && ["write_file", "replace_text", "apply_edits", "delete_file", "restore_file", "write_script", "delete_script"].iter().any(|t| value["tool"] == *t) {
+        if event["kind"] != "observation" {
+            continue;
+        }
+        let Some(id) = value["id"].as_str() else {
+            continue;
+        };
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(action) = pending.remove(id) else {
+            continue;
+        };
+        if action["tool"] != value["tool"] {
+            continue;
+        }
+        if value["ok"] == true
+            && [
+                "write_file",
+                "replace_text",
+                "apply_edits",
+                "delete_file",
+                "restore_file",
+                "write_script",
+                "delete_script",
+            ]
+            .iter()
+            .any(|t| value["tool"] == *t)
+        {
             failures.clear();
         }
-        if action["tool"] != tool || action.get("args") != Some(args) { continue; }
+        if action["tool"] != tool || action.get("args") != Some(args) {
+            continue;
+        }
         let result = &value["result"];
-        let failed = value["ok"] == false || value["checks"]["passed"] == false || result["timedOut"] == true || result["cancelled"] == true || result["exitCode"].as_i64().map(|c| c != 0).unwrap_or(false);
-        if failed { failures.push((id,index)); }
-        else if value["ok"] == true && result["exitCode"].as_i64() == Some(0) { failures.clear(); }
+        let failed = value["ok"] == false
+            || value["checks"]["passed"] == false
+            || result["timedOut"] == true
+            || result["cancelled"] == true
+            || result["exitCode"].as_i64().map(|c| c != 0).unwrap_or(false);
+        if failed {
+            failures.push((id, index));
+        } else if value["ok"] == true && result["exitCode"].as_i64() == Some(0) {
+            failures.clear();
+        }
     }
-    if failures.len() < TERMINAL_FAILURE_LIMIT { return None; }
+    if failures.len() < TERMINAL_FAILURE_LIMIT {
+        return None;
+    }
     Some(json!({
         "format":"codingagentlib/terminal-recovery/v1",
         "code":"repeated_terminal_failure",

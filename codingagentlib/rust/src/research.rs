@@ -37,6 +37,7 @@ pub fn default_research_config() -> Value {
             "collection": "default",
             "namespace": "",
             "apiKey": "",
+            "embeddingApiKey": "",
             "searchMode": "hybrid",
             "topK": 5,
             "minScore": 0.0,
@@ -45,18 +46,32 @@ pub fn default_research_config() -> Value {
             "allowLocalhost": true,
             "timeoutMs": 5000,
             "headers": {},
-            "ragOnly": false
+            "ragOnly": false,
+            "profiles": {}
         }
     })
 }
 
 pub fn normalize_research_config(config: &Value) -> Result<Value> {
-    let raw = if config.is_object() { config.clone() } else { json!({}) };
+    let raw = if config.is_object() {
+        config.clone()
+    } else {
+        json!({})
+    };
     let raw_rag = if raw["rag"].is_object() {
         raw["rag"].clone()
-    } else if ["provider", "endpoint", "collection", "searchMode", "search_mode", "topK", "top_k"]
-        .iter()
-        .any(|k| !raw[k].is_null())
+    } else if [
+        "provider",
+        "endpoint",
+        "collection",
+        "searchMode",
+        "search_mode",
+        "topK",
+        "top_k",
+        "profiles",
+    ]
+    .iter()
+    .any(|k| !raw[k].is_null())
     {
         raw.clone()
     } else {
@@ -113,6 +128,87 @@ pub fn normalize_research_config(config: &Value) -> Result<Value> {
     } else {
         json!({})
     };
+    let raw_profiles = raw_rag["profiles"].as_object().cloned().unwrap_or_default();
+    if raw_profiles.len() > RAG_PROVIDERS.len() {
+        return Err("Too many configured RAG database profiles".into());
+    }
+    let mut profiles = serde_json::Map::new();
+    for (profile_provider, profile) in raw_profiles {
+        let provider = profile_provider.trim().to_ascii_lowercase();
+        if !RAG_PROVIDERS.contains(&provider.as_str()) || !profile.is_object() {
+            return Err(format!("Invalid RAG profile {profile_provider}").into());
+        }
+        if profile["provider"]
+            .as_str()
+            .is_some_and(|value| value.trim().to_ascii_lowercase() != provider)
+        {
+            return Err(format!("RAG profile provider does not match {provider}").into());
+        }
+        let endpoint = profile["endpoint"].as_str().unwrap_or("").trim();
+        if endpoint.is_empty() || endpoint.len() > 2048 {
+            return Err(format!("RAG profile {provider} has an invalid endpoint").into());
+        }
+        let profile_search_mode = profile["searchMode"]
+            .as_str()
+            .unwrap_or("hybrid")
+            .trim()
+            .to_ascii_lowercase();
+        if !RAG_SEARCH_MODES.contains(&profile_search_mode.as_str()) {
+            return Err(format!("Unsupported RAG searchMode for {provider}").into());
+        }
+        let profile_timeout = profile["timeoutMs"]
+            .as_u64()
+            .unwrap_or(timeout_ms)
+            .clamp(500, 30_000);
+        let profile_headers = if let Some(map) = profile["headers"].as_object() {
+            Value::Object(
+                map.iter()
+                    .map(|(key, value)| {
+                        (
+                            key.clone(),
+                            json!(value.as_str().unwrap_or(&value.to_string())),
+                        )
+                    })
+                    .collect(),
+            )
+        } else {
+            json!({})
+        };
+        let collection = profile["collection"]
+            .as_str()
+            .or_else(|| profile["index"].as_str())
+            .unwrap_or("default")
+            .trim()
+            .chars()
+            .take(200)
+            .collect::<String>();
+        let namespace = profile["namespace"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(200)
+            .collect::<String>();
+        profiles.insert(
+            provider.clone(),
+            json!({
+            "provider": provider,
+            "endpoint": endpoint,
+            "collection": collection,
+            "namespace": namespace,
+            "searchMode": profile_search_mode,
+            "topK": profile["topK"].as_u64().or_else(|| profile["top_k"].as_u64()).unwrap_or(top_k).clamp(1, 50),
+            "minScore": profile["minScore"].as_f64().or_else(|| profile["min_score"].as_f64()).unwrap_or(min_score).clamp(0.0, 1.0),
+            "apiKey": profile["apiKey"].as_str().or_else(|| profile["api_key"].as_str()).unwrap_or("").trim(),
+            "embeddingApiKey": profile["embeddingApiKey"].as_str().or_else(|| profile["embedding_api_key"].as_str()).unwrap_or("").trim(),
+            "embeddingEndpoint": profile["embeddingEndpoint"].as_str().or_else(|| profile["embedding_endpoint"].as_str()).unwrap_or("").trim(),
+            "embeddingModel": profile["embeddingModel"].as_str().or_else(|| profile["embedding_model"].as_str()).unwrap_or("").trim(),
+            "allowLocalhost": profile["allowLocalhost"].as_bool().or_else(|| profile["allow_localhost"].as_bool()).unwrap_or(true),
+            "timeoutMs": profile_timeout,
+            "headers": profile_headers
+            }),
+        );
+    }
     Ok(json!({
         "enabled": raw["enabled"].as_bool().unwrap_or(true),
         "maxToolCalls": max_calls,
@@ -125,6 +221,7 @@ pub fn normalize_research_config(config: &Value) -> Result<Value> {
             "collection": raw_rag["collection"].as_str().or_else(|| raw_rag["index"].as_str()).unwrap_or("default").trim(),
             "namespace": raw_rag["namespace"].as_str().unwrap_or("").trim(),
             "apiKey": raw_rag["apiKey"].as_str().or_else(|| raw_rag["api_key"].as_str()).unwrap_or("").trim(),
+            "embeddingApiKey": raw_rag["embeddingApiKey"].as_str().or_else(|| raw_rag["embedding_api_key"].as_str()).unwrap_or("").trim(),
             "searchMode": search_mode,
             "topK": top_k,
             "minScore": min_score,
@@ -133,16 +230,58 @@ pub fn normalize_research_config(config: &Value) -> Result<Value> {
             "allowLocalhost": raw_rag["allowLocalhost"].as_bool().or_else(|| raw_rag["allow_localhost"].as_bool()).unwrap_or(true),
             "timeoutMs": timeout_ms,
             "headers": headers,
-            "ragOnly": raw_rag["ragOnly"].as_bool().or_else(|| raw_rag["rag_only"].as_bool()).unwrap_or(false)
+            "ragOnly": raw_rag["ragOnly"].as_bool().or_else(|| raw_rag["rag_only"].as_bool()).unwrap_or(false),
+            "profiles": Value::Object(profiles)
         }
     }))
 }
 
+fn redact_secret_headers(headers: &mut Value) {
+    if let Some(headers) = headers.as_object_mut() {
+        for (name, value) in headers {
+            let normalized = name.to_ascii_lowercase();
+            if normalized
+                .split(|character: char| !character.is_ascii_alphanumeric())
+                .any(|part| {
+                    [
+                        "authorization",
+                        "apikey",
+                        "key",
+                        "token",
+                        "secret",
+                        "password",
+                    ]
+                    .contains(&part)
+                })
+            {
+                *value = json!("***");
+            }
+        }
+    }
+}
+
 pub fn redact_research_config(config: &Value) -> Result<Value> {
     let mut cfg = normalize_research_config(config)?;
-    if let Some(key) = cfg["rag"]["apiKey"].as_str() {
-        if !key.is_empty() {
-            cfg["rag"]["apiKey"] = json!("***");
+    for key_name in ["apiKey", "embeddingApiKey"] {
+        if cfg["rag"][key_name]
+            .as_str()
+            .is_some_and(|key| !key.is_empty())
+        {
+            cfg["rag"][key_name] = json!("***");
+        }
+    }
+    redact_secret_headers(&mut cfg["rag"]["headers"]);
+    if let Some(profiles) = cfg["rag"]["profiles"].as_object_mut() {
+        for profile in profiles.values_mut() {
+            for key_name in ["apiKey", "embeddingApiKey"] {
+                if profile[key_name]
+                    .as_str()
+                    .is_some_and(|key| !key.is_empty())
+                {
+                    profile[key_name] = json!("***");
+                }
+            }
+            redact_secret_headers(&mut profile["headers"]);
         }
     }
     Ok(cfg)
@@ -152,9 +291,7 @@ fn is_always_blocked_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_multicast(),
         IpAddr::V6(v6) => {
-            v6.is_unspecified()
-                || v6.is_multicast()
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
+            v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -173,7 +310,11 @@ pub fn validate_rag_url(url: &str, allow_localhost: bool) -> Result<String> {
         return Err("ERR_BLOCKED_URL: Invalid RAG URL authority".into());
     }
     let host_port = if authority.starts_with('[') {
-        authority.split(']').next().unwrap_or("").trim_start_matches('[')
+        authority
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
     } else {
         authority.split(':').next().unwrap_or("")
     };
@@ -195,7 +336,10 @@ pub fn validate_rag_url(url: &str, allow_localhost: bool) -> Result<String> {
         for addr in addrs {
             let ip = addr.ip();
             if is_always_blocked_ip(ip) || (!allow_localhost && is_blocked_ip(ip)) {
-                return Err(format!("ERR_BLOCKED_URL: RAG host {lower} resolved to blocked IP {ip}").into());
+                return Err(format!(
+                    "ERR_BLOCKED_URL: RAG host {lower} resolved to blocked IP {ip}"
+                )
+                .into());
             }
         }
     }
@@ -240,13 +384,21 @@ pub fn build_rag_request(
             if let Some(f) = filter {
                 payload["filter"] = f.clone();
             }
-            (format!("{base}/collections/{collection}/points/query"), payload, headers)
+            (
+                format!("{base}/collections/{collection}/points/query"),
+                payload,
+                headers,
+            )
         }
         "pinecone" => {
             if !api_key.is_empty() && !headers.contains_key("Api-Key") {
                 headers.insert("Api-Key".into(), json!(api_key));
             }
-            let url = if base.ends_with("/query") { base.to_owned() } else { format!("{base}/query") };
+            let url = if base.ends_with("/query") {
+                base.to_owned()
+            } else {
+                format!("{base}/query")
+            };
             let mut payload = json!({"topK": top_k, "includeMetadata": true});
             if !namespace.is_empty() {
                 payload["namespace"] = json!(namespace);
@@ -265,9 +417,20 @@ pub fn build_rag_request(
             if !api_key.is_empty() && !headers.contains_key("Authorization") {
                 headers.insert("Authorization".into(), json!(format!("Bearer {api_key}")));
             }
-            let url = if base.ends_with("/v1/graphql") { base.to_owned() } else { format!("{base}/v1/graphql") };
-            let cls: String = collection.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-            let cls_name = if cls.is_empty() { "Document" } else { cls.as_str() };
+            let url = if base.ends_with("/v1/graphql") {
+                base.to_owned()
+            } else {
+                format!("{base}/v1/graphql")
+            };
+            let cls: String = collection
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            let cls_name = if cls.is_empty() {
+                "Document"
+            } else {
+                cls.as_str()
+            };
             let q_json = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".into());
             let clause = if search_mode == "sparse" {
                 format!("bm25: {{ query: {q_json} }}")
@@ -289,7 +452,8 @@ pub fn build_rag_request(
             if !api_key.is_empty() && !headers.contains_key("Authorization") {
                 headers.insert("Authorization".into(), json!(format!("Bearer {api_key}")));
             }
-            let mut payload = json!({"n_results": top_k, "include": ["documents", "metadatas", "distances"]});
+            let mut payload =
+                json!({"n_results": top_k, "include": ["documents", "metadatas", "distances"]});
             if let Some(f) = filter {
                 payload["where"] = f.clone();
             }
@@ -298,13 +462,21 @@ pub fn build_rag_request(
             } else {
                 payload["query_texts"] = json!([query]);
             }
-            (format!("{base}/api/v1/collections/{collection}/query"), payload, headers)
+            (
+                format!("{base}/api/v1/collections/{collection}/query"),
+                payload,
+                headers,
+            )
         }
         "milvus" => {
             if !api_key.is_empty() && !headers.contains_key("Authorization") {
                 headers.insert("Authorization".into(), json!(format!("Bearer {api_key}")));
             }
-            let url = if base.contains("/entities/search") { base.to_owned() } else { format!("{base}/v2/vectordb/entities/search") };
+            let url = if base.contains("/entities/search") {
+                base.to_owned()
+            } else {
+                format!("{base}/v2/vectordb/entities/search")
+            };
             let mut payload = json!({"collectionName": collection, "limit": top_k, "outputFields": ["*"], "data": [q_or_vec]});
             if !namespace.is_empty() {
                 payload["partitionNames"] = json!([namespace]);
@@ -316,10 +488,18 @@ pub fn build_rag_request(
         }
         "elasticsearch" | "opensearch" => {
             if !api_key.is_empty() && !headers.contains_key("Authorization") {
-                let auth = if provider == "elasticsearch" { format!("ApiKey {api_key}") } else { format!("Bearer {api_key}") };
+                let auth = if provider == "elasticsearch" {
+                    format!("ApiKey {api_key}")
+                } else {
+                    format!("Bearer {api_key}")
+                };
                 headers.insert("Authorization".into(), json!(auth));
             }
-            let url = if base.ends_with("/_search") { base.to_owned() } else { format!("{base}/{collection}/_search") };
+            let url = if base.ends_with("/_search") {
+                base.to_owned()
+            } else {
+                format!("{base}/{collection}/_search")
+            };
             let mut payload = json!({"size": top_k});
             if let Some(v) = vector {
                 if matches!(search_mode, "dense" | "hybrid" | "rerank") {
@@ -342,7 +522,11 @@ pub fn build_rag_request(
             if let Some(f) = filter {
                 payload["filter"] = f.clone();
             }
-            (format!("{base}/v1/table/{collection}/query"), payload, headers)
+            (
+                format!("{base}/v1/table/{collection}/query"),
+                payload,
+                headers,
+            )
         }
         _ => {
             if !api_key.is_empty() && !headers.contains_key("Authorization") {
@@ -363,31 +547,63 @@ pub fn build_rag_request(
     }
 }
 
-pub fn parse_rag_response(provider: &str, data: &Value, collection: &str, top_k: usize, min_score: f64) -> Vec<Value> {
+pub fn parse_rag_response(
+    provider: &str,
+    data: &Value,
+    collection: &str,
+    top_k: usize,
+    min_score: f64,
+) -> Vec<Value> {
     let mut items: Vec<(f64, Value)> = vec![];
-    let mut push_item = |id: String, title: String, source: String, content: String, score: f64, metadata: Value| {
+    let mut push_item = |id: String,
+                         title: String,
+                         source: String,
+                         content: String,
+                         score: f64,
+                         metadata: Value| {
         if content.trim().is_empty() || score < min_score {
             return;
         }
-        items.push((score, json!({
-            "id": id,
-            "title": title,
-            "source": source,
-            "url": source,
-            "content": content,
-            "score": score,
-            "metadata": metadata,
-        })));
+        items.push((
+            score,
+            json!({
+                "id": id,
+                "title": title,
+                "source": source,
+                "url": source,
+                "content": content,
+                "score": score,
+                "metadata": metadata,
+            }),
+        ));
     };
     match provider {
         "qdrant" => {
-            let arr = data["result"].as_array().or_else(|| data["result"]["points"].as_array());
+            let arr = data["result"]
+                .as_array()
+                .or_else(|| data["result"]["points"].as_array());
             for hit in arr.into_iter().flatten() {
                 let pl = &hit["payload"];
-                let id = hit["id"].as_str().map(str::to_owned).unwrap_or_else(|| hit["id"].to_string());
-                let title = pl["title"].as_str().or_else(|| pl["name"].as_str()).unwrap_or("").to_owned();
-                let source = pl["source"].as_str().or_else(|| pl["url"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("rag://qdrant/{collection}/{id}"));
-                let content = pl["text"].as_str().or_else(|| pl["content"].as_str()).or_else(|| pl["page_content"].as_str()).unwrap_or("").to_owned();
+                let id = hit["id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| hit["id"].to_string());
+                let title = pl["title"]
+                    .as_str()
+                    .or_else(|| pl["name"].as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                let source = pl["source"]
+                    .as_str()
+                    .or_else(|| pl["url"].as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("rag://qdrant/{collection}/{id}"));
+                let content = pl["text"]
+                    .as_str()
+                    .or_else(|| pl["content"].as_str())
+                    .or_else(|| pl["page_content"].as_str())
+                    .unwrap_or("")
+                    .to_owned();
                 let score = hit["score"].as_f64().unwrap_or(0.0);
                 push_item(id, title, source, content, score, pl.clone());
             }
@@ -397,8 +613,17 @@ pub fn parse_rag_response(provider: &str, data: &Value, collection: &str, top_k:
                 let md = &m["metadata"];
                 let id = m["id"].as_str().unwrap_or("").to_owned();
                 let title = md["title"].as_str().unwrap_or("").to_owned();
-                let source = md["source"].as_str().or_else(|| md["url"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("rag://pinecone/{collection}/{id}"));
-                let content = md["text"].as_str().or_else(|| md["content"].as_str()).or_else(|| md["chunk"].as_str()).unwrap_or("").to_owned();
+                let source = md["source"]
+                    .as_str()
+                    .or_else(|| md["url"].as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("rag://pinecone/{collection}/{id}"));
+                let content = md["text"]
+                    .as_str()
+                    .or_else(|| md["content"].as_str())
+                    .or_else(|| md["chunk"].as_str())
+                    .unwrap_or("")
+                    .to_owned();
                 let score = m["score"].as_f64().unwrap_or(0.0);
                 push_item(id, title, source, content, score, md.clone());
             }
@@ -409,10 +634,22 @@ pub fn parse_rag_response(provider: &str, data: &Value, collection: &str, top_k:
                     for hit in cls_hits.as_array().into_iter().flatten() {
                         let add = &hit["_additional"];
                         let id = add["id"].as_str().unwrap_or("").to_owned();
-                        let score = add["score"].as_f64().or_else(|| add["certainty"].as_f64()).or_else(|| add["distance"].as_f64().map(|d| (1.0 - d).max(0.0))).unwrap_or(0.0);
+                        let score = add["score"]
+                            .as_f64()
+                            .or_else(|| add["certainty"].as_f64())
+                            .or_else(|| add["distance"].as_f64().map(|d| (1.0 - d).max(0.0)))
+                            .unwrap_or(0.0);
                         let title = hit["title"].as_str().unwrap_or("").to_owned();
-                        let source = hit["source"].as_str().or_else(|| hit["url"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("rag://weaviate/{collection}/{id}"));
-                        let content = hit["text"].as_str().or_else(|| hit["content"].as_str()).unwrap_or("").to_owned();
+                        let source = hit["source"]
+                            .as_str()
+                            .or_else(|| hit["url"].as_str())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("rag://weaviate/{collection}/{id}"));
+                        let content = hit["text"]
+                            .as_str()
+                            .or_else(|| hit["content"].as_str())
+                            .unwrap_or("")
+                            .to_owned();
                         push_item(id, title, source, content, score, hit.clone());
                     }
                 }
@@ -425,11 +662,26 @@ pub fn parse_rag_response(provider: &str, data: &Value, collection: &str, top_k:
             let ids = data["ids"][0].as_array();
             if let Some(docs_arr) = docs {
                 for (i, doc) in docs_arr.iter().enumerate() {
-                    let md = metas.and_then(|m| m.get(i)).cloned().unwrap_or_else(|| json!({}));
-                    let id = ids.and_then(|a| a.get(i)).and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| i.to_string());
-                    let score = dists.and_then(|d| d.get(i)).and_then(Value::as_f64).map(|d| (1.0 - d).max(0.0)).unwrap_or(1.0);
+                    let md = metas
+                        .and_then(|m| m.get(i))
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    let id = ids
+                        .and_then(|a| a.get(i))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| i.to_string());
+                    let score = dists
+                        .and_then(|d| d.get(i))
+                        .and_then(Value::as_f64)
+                        .map(|d| (1.0 - d).max(0.0))
+                        .unwrap_or(1.0);
                     let title = md["title"].as_str().unwrap_or("").to_owned();
-                    let source = md["source"].as_str().or_else(|| md["url"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("rag://chroma/{collection}/{id}"));
+                    let source = md["source"]
+                        .as_str()
+                        .or_else(|| md["url"].as_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("rag://chroma/{collection}/{id}"));
                     let content = doc.as_str().unwrap_or("").to_owned();
                     push_item(id, title, source, content, score, md);
                 }
@@ -437,11 +689,25 @@ pub fn parse_rag_response(provider: &str, data: &Value, collection: &str, top_k:
         }
         "milvus" => {
             for hit in data["data"].as_array().into_iter().flatten() {
-                let id = hit["id"].as_str().map(str::to_owned).unwrap_or_else(|| hit["id"].to_string());
-                let score = hit["score"].as_f64().or_else(|| hit["distance"].as_f64().map(|d| (1.0 - d).max(0.0))).unwrap_or(0.0);
+                let id = hit["id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| hit["id"].to_string());
+                let score = hit["score"]
+                    .as_f64()
+                    .or_else(|| hit["distance"].as_f64().map(|d| (1.0 - d).max(0.0)))
+                    .unwrap_or(0.0);
                 let title = hit["title"].as_str().unwrap_or("").to_owned();
-                let source = hit["source"].as_str().or_else(|| hit["url"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("rag://milvus/{collection}/{id}"));
-                let content = hit["text"].as_str().or_else(|| hit["content"].as_str()).unwrap_or("").to_owned();
+                let source = hit["source"]
+                    .as_str()
+                    .or_else(|| hit["url"].as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("rag://milvus/{collection}/{id}"));
+                let content = hit["text"]
+                    .as_str()
+                    .or_else(|| hit["content"].as_str())
+                    .unwrap_or("")
+                    .to_owned();
                 push_item(id, title, source, content, score, hit.clone());
             }
         }
@@ -450,8 +716,16 @@ pub fn parse_rag_response(provider: &str, data: &Value, collection: &str, top_k:
                 let src = &hit["_source"];
                 let id = hit["_id"].as_str().unwrap_or("").to_owned();
                 let title = src["title"].as_str().unwrap_or("").to_owned();
-                let source = src["source"].as_str().or_else(|| src["url"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("rag://{provider}/{collection}/{id}"));
-                let content = src["text"].as_str().or_else(|| src["content"].as_str()).unwrap_or("").to_owned();
+                let source = src["source"]
+                    .as_str()
+                    .or_else(|| src["url"].as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("rag://{provider}/{collection}/{id}"));
+                let content = src["text"]
+                    .as_str()
+                    .or_else(|| src["content"].as_str())
+                    .unwrap_or("")
+                    .to_owned();
                 let score = hit["_score"].as_f64().unwrap_or(0.0);
                 push_item(id, title, source, content, score, src.clone());
             }
@@ -466,21 +740,41 @@ pub fn parse_rag_response(provider: &str, data: &Value, collection: &str, top_k:
             .or_else(|| data["hits"].as_array());
         for (i, hit) in arr.into_iter().flatten().enumerate() {
             let md = &hit["metadata"];
-            let id = hit["id"].as_str().map(str::to_owned).unwrap_or_else(|| i.to_string());
-            let title = hit["title"].as_str().or_else(|| md["title"].as_str()).unwrap_or("").to_owned();
-            let source = hit["source"].as_str().or_else(|| hit["url"].as_str()).or_else(|| md["source"].as_str()).map(str::to_owned).unwrap_or_else(|| format!("rag://{provider}/{collection}/{id}"));
-            let content = hit["content"].as_str().or_else(|| hit["text"].as_str()).or_else(|| hit["document"].as_str()).unwrap_or("").to_owned();
+            let id = hit["id"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| i.to_string());
+            let title = hit["title"]
+                .as_str()
+                .or_else(|| md["title"].as_str())
+                .unwrap_or("")
+                .to_owned();
+            let source = hit["source"]
+                .as_str()
+                .or_else(|| hit["url"].as_str())
+                .or_else(|| md["source"].as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("rag://{provider}/{collection}/{id}"));
+            let content = hit["content"]
+                .as_str()
+                .or_else(|| hit["text"].as_str())
+                .or_else(|| hit["document"].as_str())
+                .unwrap_or("")
+                .to_owned();
             let score = hit["score"].as_f64().unwrap_or(1.0);
             if !content.trim().is_empty() && score >= min_score {
-                items.push((score, json!({
-                    "id": id,
-                    "title": title,
-                    "source": source,
-                    "url": source,
-                    "content": content,
-                    "score": score,
-                    "metadata": md.clone(),
-                })));
+                items.push((
+                    score,
+                    json!({
+                        "id": id,
+                        "title": title,
+                        "source": source,
+                        "url": source,
+                        "content": content,
+                        "score": score,
+                        "metadata": md.clone(),
+                    }),
+                ));
             }
         }
     }
@@ -532,7 +826,11 @@ pub fn validate_public_url(url: &str, allow_http: bool) -> Result<String> {
     if let Ok(addrs) = (host_port, port).to_socket_addrs() {
         for addr in addrs {
             if is_blocked_ip(addr.ip()) {
-                return Err(format!("ERR_BLOCKED_URL: Host {lower} resolved to blocked IP {}", addr.ip()).into());
+                return Err(format!(
+                    "ERR_BLOCKED_URL: Host {lower} resolved to blocked IP {}",
+                    addr.ip()
+                )
+                .into());
             }
         }
     }
@@ -622,14 +920,20 @@ fn strip_html_to_markdown(html: &str) -> String {
     let mut last_ws = false;
     while i < bytes.len() {
         if bytes[i] == b'<' {
-            let close = html[i..].find('>').map(|p| i + p).unwrap_or(bytes.len() - 1);
+            let close = html[i..]
+                .find('>')
+                .map(|p| i + p)
+                .unwrap_or(bytes.len() - 1);
             let tag = html[i + 1..close].trim().to_ascii_lowercase();
             let name = tag.split_whitespace().next().unwrap_or("");
             if let Some(sk) = skip_tag {
                 if name == format!("/{sk}") {
                     skip_tag = None;
                 }
-            } else if matches!(name, "script" | "style" | "nav" | "footer" | "aside" | "noscript" | "svg") {
+            } else if matches!(
+                name,
+                "script" | "style" | "nav" | "footer" | "aside" | "noscript" | "svg"
+            ) {
                 skip_tag = Some(match name {
                     "script" => "script",
                     "style" => "style",
@@ -653,7 +957,10 @@ fn strip_html_to_markdown(html: &str) -> String {
             } else if name == "/pre" {
                 out.push_str("\n```\n");
                 last_ws = true;
-            } else if matches!(name, "p" | "div" | "br" | "li" | "tr" | "/h1" | "/h2" | "/h3" | "/p") {
+            } else if matches!(
+                name,
+                "p" | "div" | "br" | "li" | "tr" | "/h1" | "/h2" | "/h3" | "/p"
+            ) {
                 out.push('\n');
                 last_ws = true;
             }
@@ -970,7 +1277,12 @@ where
         }));
     }
     let slice_len = fetched.len().min(5);
-    summarize_research(&fetched[..slice_len], objective, target_stack, budget_exhausted)
+    summarize_research(
+        &fetched[..slice_len],
+        objective,
+        target_stack,
+        budget_exhausted,
+    )
 }
 
 pub fn run_research_with_rag<R, S, F>(
@@ -1008,9 +1320,15 @@ where
                 calls += 1;
                 if let Ok(rag_res) = rf(objective, &request["rag"]) {
                     for item in rag_res["results"].as_array().into_iter().flatten() {
-                        let txt = item["content"].as_str().or_else(|| item["text"].as_str()).unwrap_or("");
+                        let txt = item["content"]
+                            .as_str()
+                            .or_else(|| item["text"].as_str())
+                            .unwrap_or("");
                         if !txt.is_empty() {
-                            let url = item["source"].as_str().or_else(|| item["url"].as_str()).unwrap_or("rag://default");
+                            let url = item["source"]
+                                .as_str()
+                                .or_else(|| item["url"].as_str())
+                                .unwrap_or("rag://default");
                             fetched.push(json!({"url": url, "text": txt}));
                         }
                     }
@@ -1065,5 +1383,10 @@ where
         }));
     }
     let slice_len = fetched.len().min(5);
-    summarize_research(&fetched[..slice_len], objective, target_stack, budget_exhausted)
+    summarize_research(
+        &fetched[..slice_len],
+        objective,
+        target_stack,
+        budget_exhausted,
+    )
 }

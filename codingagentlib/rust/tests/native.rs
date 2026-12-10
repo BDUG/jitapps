@@ -42,27 +42,47 @@ fn host_browser_tool_receipts_are_correlated_and_never_replayed_after_interrupt(
     let session = start(&mut agent, false, false)?;
     let request = agent.dispatch(json!({"op":"turn","session":session}))?;
     let response = json!({"sessionId":session,"step":request["step"],"status":"act","plan":"Inspect the page","action":{"tool":"browser_navigate","args":{"url":"https://example.test/"}}});
-    let started = agent.request("agent_host_tool_begin", json!({"session_id":session,"response":response}))?;
+    let started = agent.request(
+        "agent_host_tool_begin",
+        json!({"session_id":session,"response":response}),
+    )?;
     assert_eq!(started["state"], "started");
     let finished = agent.request("agent_host_tool_finish", json!({"session_id":session,"callId":started["callId"],"fingerprint":started["fingerprint"],"outcome":{"ok":true,"result":{"url":"https://example.test/","title":"Example"}}}))?;
     assert_eq!(finished["observation"]["ok"], true);
     let saved = agent.dispatch(json!({"op":"session","session":session}))?;
     assert_eq!(saved["pending"], Value::Null);
-    assert_eq!(saved["receipts"][started["callId"].as_str().unwrap()]["state"], "complete");
-    assert!(saved["events"].as_array().unwrap().iter().any(|e| e["kind"] == "observation" && e["value"]["tool"] == "browser_navigate"));
+    assert_eq!(
+        saved["receipts"][started["callId"].as_str().unwrap()]["state"],
+        "complete"
+    );
+    assert!(saved["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "observation" && e["value"]["tool"] == "browser_navigate"));
 
     let next = agent.dispatch(json!({"op":"turn","session":session}))?;
     let interrupted = json!({"sessionId":session,"step":next["step"],"status":"act","plan":"Click the page control","action":{"tool":"browser_click","args":{"selector":"button"}}});
-    let pending = agent.request("agent_host_tool_begin", json!({"session_id":session,"response":interrupted}))?;
+    let pending = agent.request(
+        "agent_host_tool_begin",
+        json!({"session_id":session,"response":interrupted}),
+    )?;
     assert_eq!(pending["state"], "started");
     drop(agent);
     let mut recovered = Agent::new(&w.0, &[])?;
     recovered.dispatch(json!({"op":"resume","session":session}))?;
     let saved = recovered.dispatch(json!({"op":"session","session":session}))?;
-    assert_eq!(saved["receipts"][pending["callId"].as_str().unwrap()]["state"], "interrupted");
+    assert_eq!(
+        saved["receipts"][pending["callId"].as_str().unwrap()]["state"],
+        "interrupted"
+    );
     let observation = saved["receipts"][pending["callId"].as_str().unwrap()]["observation"].clone();
     assert_eq!(observation["code"], "uncertain_host_action");
-    assert!(saved["events"].as_array().unwrap().iter().any(|e| e["kind"] == "observation" && e["value"]["code"] == "uncertain_host_action"));
+    assert!(saved["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "observation" && e["value"]["code"] == "uncertain_host_action"));
     Ok(())
 }
 #[test]
@@ -147,7 +167,10 @@ fn task_message_action_records_a_host_delivery_receipt_without_starting_a_child(
             "message": "Please inspect the API migration edge cases."
         }}
     });
-    let ticket = agent.request("agent_task_message_begin", json!({ "session_id": session, "response": response }))?;
+    let ticket = agent.request(
+        "agent_task_message_begin",
+        json!({ "session_id": session, "response": response }),
+    )?;
     assert!(ticket["callId"].as_str().is_some());
     let observation = agent.request("agent_task_message_finish", json!({
         "session_id": session,
@@ -155,11 +178,21 @@ fn task_message_action_records_a_host_delivery_receipt_without_starting_a_child(
         "result": { "messageId": "msg_fixture", "targetTaskId": "mux_review_1", "targetTitle": "Review API", "status": "delivered" }
     }))?;
     assert_eq!(observation["ok"], true);
-    assert_eq!(observation["result"]["format"], "codingagentlib/task-message-receipt/v1");
+    assert_eq!(
+        observation["result"]["format"],
+        "codingagentlib/task-message-receipt/v1"
+    );
     assert_eq!(observation["result"]["status"], "delivered");
-    assert_eq!(agent.dispatch(json!({ "op": "session", "session": session }))?["delegationPending"], Value::Null);
+    assert_eq!(
+        agent.dispatch(json!({ "op": "session", "session": session }))?["delegationPending"],
+        Value::Null
+    );
     let call_id = ticket["callId"].as_str().unwrap();
-    assert_eq!(agent.dispatch(json!({ "op": "session", "session": session }))?["receipts"][call_id]["state"], "complete");
+    assert_eq!(
+        agent.dispatch(json!({ "op": "session", "session": session }))?["receipts"][call_id]
+            ["state"],
+        "complete"
+    );
     Ok(())
 }
 #[test]
@@ -468,9 +501,6 @@ fn scoped_project_guidance_refreshes_without_granting_permissions() -> Result<()
     Ok(())
 }
 
-
-
-
 #[test]
 fn instruction_budget_and_symlinks_are_explicit() -> Result<()> {
     let w = Workspace::new()?;
@@ -496,9 +526,6 @@ fn instruction_budget_and_symlinks_are_explicit() -> Result<()> {
     agent.close()?;
     Ok(())
 }
-
-
-
 
 #[test]
 #[cfg(unix)]
@@ -544,9 +571,6 @@ fn verification_binds_source_and_blocks_changes_after_planning() -> Result<()> {
     Ok(())
 }
 
-
-
-
 #[test]
 #[cfg(unix)]
 fn mutating_commands_and_unavailable_inputs_cannot_certify_completion() -> Result<()> {
@@ -581,9 +605,6 @@ fn mutating_commands_and_unavailable_inputs_cannot_certify_completion() -> Resul
     agent.close()?;
     Ok(())
 }
-
-
-
 
 #[test]
 #[cfg(unix)]
@@ -707,36 +728,69 @@ fn structured_edit_batch_is_all_or_nothing_and_hash_guarded() -> Result<()> {
     Ok(())
 }
 
-
-
-
 #[test]
 fn revision_conflict_recovery_preserves_external_work_and_receipts() -> Result<()> {
-    let w=Workspace::new()?;
-    fs::write(w.0.join("source.txt"),"external edits")?;
-    let mut agent=Agent::new(&w.0,&[])?;
-    let session=start(&mut agent,true,false)?;
-    for (i,name) in ["write_file","replace_text","apply_edits","delete_file"].iter().enumerate() {
-        let args=json!({"path":"source.txt","content":"lost","expectedHash":"missing","find":"external","replacement":"lost","edits":[{"find":"external","replacement":"lost"}]});
-        let receipt=tool(&mut agent,&session,name,&format!("conflict{i}"),args.clone())?;
-        assert_eq!(receipt["ok"],false);
-        assert_eq!(receipt["code"],"file_revision_conflict");
-        assert_eq!(receipt["conflict"]["path"],"source.txt");
-        assert_eq!(receipt["conflict"]["expectedHash"],"missing");
-        assert_eq!(receipt["conflict"]["requiresRead"],true);
-        assert_eq!(receipt["recovery"]["automaticRetry"],false);
-        assert_eq!(receipt["recovery"]["nextAction"],json!({"tool":"read_file","args":{"path":"source.txt"}}));
-        assert_eq!(fs::read_to_string(w.0.join("source.txt"))?,"external edits");
-        assert_eq!(tool(&mut agent,&session,name,&format!("conflict{i}"),args)?,receipt);
+    let w = Workspace::new()?;
+    fs::write(w.0.join("source.txt"), "external edits")?;
+    let mut agent = Agent::new(&w.0, &[])?;
+    let session = start(&mut agent, true, false)?;
+    for (i, name) in ["write_file", "replace_text", "apply_edits", "delete_file"]
+        .iter()
+        .enumerate()
+    {
+        let args = json!({"path":"source.txt","content":"lost","expectedHash":"missing","find":"external","replacement":"lost","edits":[{"find":"external","replacement":"lost"}]});
+        let receipt = tool(
+            &mut agent,
+            &session,
+            name,
+            &format!("conflict{i}"),
+            args.clone(),
+        )?;
+        assert_eq!(receipt["ok"], false);
+        assert_eq!(receipt["code"], "file_revision_conflict");
+        assert_eq!(receipt["conflict"]["path"], "source.txt");
+        assert_eq!(receipt["conflict"]["expectedHash"], "missing");
+        assert_eq!(receipt["conflict"]["requiresRead"], true);
+        assert_eq!(receipt["recovery"]["automaticRetry"], false);
+        assert_eq!(
+            receipt["recovery"]["nextAction"],
+            json!({"tool":"read_file","args":{"path":"source.txt"}})
+        );
+        assert_eq!(
+            fs::read_to_string(w.0.join("source.txt"))?,
+            "external edits"
+        );
+        assert_eq!(
+            tool(&mut agent, &session, name, &format!("conflict{i}"), args)?,
+            receipt
+        );
     }
-    let read=tool(&mut agent,&session,"read_file","refresh",json!({"path":"source.txt"}))?;
-    let adapted=tool(&mut agent,&session,"replace_text","adapt",json!({"path":"source.txt","find":"external edits","replacement":"external edits plus requested change","expectedHash":read["result"]["hash"]}))?;
-    assert_eq!(adapted["ok"],true);
-    assert_eq!(fs::read_to_string(w.0.join("source.txt"))?,"external edits plus requested change");
+    let read = tool(
+        &mut agent,
+        &session,
+        "read_file",
+        "refresh",
+        json!({"path":"source.txt"}),
+    )?;
+    let adapted = tool(
+        &mut agent,
+        &session,
+        "replace_text",
+        "adapt",
+        json!({"path":"source.txt","find":"external edits","replacement":"external edits plus requested change","expectedHash":read["result"]["hash"]}),
+    )?;
+    assert_eq!(adapted["ok"], true);
+    assert_eq!(
+        fs::read_to_string(w.0.join("source.txt"))?,
+        "external edits plus requested change"
+    );
     agent.close()?;
-    let mut agent=Agent::new(&w.0,&[])?;
-    let saved=agent.dispatch(json!({"op":"session","session":session}))?;
-    assert_eq!(saved["receipts"]["conflict0"]["observation"]["recovery"]["strategy"],"read_then_replan");
+    let mut agent = Agent::new(&w.0, &[])?;
+    let saved = agent.dispatch(json!({"op":"session","session":session}))?;
+    assert_eq!(
+        saved["receipts"]["conflict0"]["observation"]["recovery"]["strategy"],
+        "read_then_replan"
+    );
     Ok(())
 }
 
@@ -745,7 +799,7 @@ fn core_agent_script_and_program_tools() -> Result<()> {
     use codingagentlib::{core::CoreOptions, create_agent, program_tools, script_tools, Runtime};
     use std::sync::{Arc, Mutex};
     let w = Workspace::new()?;
-    let mut rt = Runtime::new(&w.0, &["/bin/sh"])?;
+    let mut rt = Runtime::new(&w.0, &["/bin/sh"], false)?;
     let sid = rt.start(
         "CoreAgent scripts and programs",
         &RunOptions {
@@ -867,9 +921,6 @@ fn read_files_paging_and_batch_budget() -> Result<()> {
     Ok(())
 }
 
-
-
-
 #[test]
 fn discovery_symbols_image_parallel_restore_and_git_tools() -> Result<()> {
     let dir = Workspace::new()?;
@@ -984,7 +1035,10 @@ fn discovery_symbols_image_parallel_restore_and_git_tools() -> Result<()> {
         "read-restored",
         json!({"path":"src/app.js"}),
     )?;
-    assert_eq!(after_restore["result"]["text"], "export function runApp() {}\n");
+    assert_eq!(
+        after_restore["result"]["text"],
+        "export function runApp() {}\n"
+    );
 
     // git_status / git_diff / git_log in a real temp git repo
     if std::process::Command::new("git")
@@ -998,7 +1052,13 @@ fn discovery_symbols_image_parallel_restore_and_git_tools() -> Result<()> {
             .output()?;
         if init.status.success() {
             let _ = std::process::Command::new("git")
-                .args(["-C", dir.0.to_str().unwrap(), "config", "user.email", "t@example.com"])
+                .args([
+                    "-C",
+                    dir.0.to_str().unwrap(),
+                    "config",
+                    "user.email",
+                    "t@example.com",
+                ])
                 .output();
             let _ = std::process::Command::new("git")
                 .args(["-C", dir.0.to_str().unwrap(), "config", "user.name", "Test"])
@@ -1045,8 +1105,6 @@ fn discovery_symbols_image_parallel_restore_and_git_tools() -> Result<()> {
     Ok(())
 }
 
-
-
 #[test]
 fn apply_patch_discover_tools_and_interactive_process() -> Result<()> {
     let dir = Workspace::new()?;
@@ -1086,8 +1144,14 @@ fn apply_patch_discover_tools_and_interactive_process() -> Result<()> {
 *** End Patch";
     let patched = tool(&mut agent, &s, "apply_patch", "ap", json!({"patch": patch}))?;
     assert_eq!(patched["ok"], true);
-    assert_eq!(fs::read_to_string(dir.0.join("sub/new.txt"))?, "hello\nworld\n");
-    assert_eq!(fs::read_to_string(dir.0.join("keep.txt"))?, "alpha\nBETA\ngamma\n");
+    assert_eq!(
+        fs::read_to_string(dir.0.join("sub/new.txt"))?,
+        "hello\nworld\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.0.join("keep.txt"))?,
+        "alpha\nBETA\ngamma\n"
+    );
     assert!(!dir.0.join("remove.txt").exists());
 
     // start_process + write_stdin + stop_process (using cat)
@@ -1109,7 +1173,10 @@ fn apply_patch_discover_tools_and_interactive_process() -> Result<()> {
     )?;
     assert_eq!(wr["ok"], true);
     assert_eq!(wr["result"]["running"], true);
-    assert!(wr["result"]["stdout"].as_str().unwrap().contains("hello-stdin"));
+    assert!(wr["result"]["stdout"]
+        .as_str()
+        .unwrap()
+        .contains("hello-stdin"));
 
     let st = tool(
         &mut agent,
@@ -1123,28 +1190,85 @@ fn apply_patch_discover_tools_and_interactive_process() -> Result<()> {
 
     // scratchpad
     assert_eq!(
-        tool(&mut agent, &s, "scratchpad", "sp1", json!({"action":"set","key":"plan_note","value":"step1"}))?["ok"],
+        tool(
+            &mut agent,
+            &s,
+            "scratchpad",
+            "sp1",
+            json!({"action":"set","key":"plan_note","value":"step1"})
+        )?["ok"],
         true
     );
-    let sp_get = tool(&mut agent, &s, "scratchpad", "sp2", json!({"action":"get","key":"plan_note"}))?;
+    let sp_get = tool(
+        &mut agent,
+        &s,
+        "scratchpad",
+        "sp2",
+        json!({"action":"get","key":"plan_note"}),
+    )?;
     assert_eq!(sp_get["result"]["value"], "step1");
 
     // memory_store + memory_delete
-    let mem = tool(&mut agent, &s, "memory_store", "mem1", json!({"text":"temp note"}))?;
+    let mem = tool(
+        &mut agent,
+        &s,
+        "memory_store",
+        "mem1",
+        json!({"text":"temp note"}),
+    )?;
     let mem_id = mem["result"]["id"].as_str().unwrap().to_owned();
-    let del_mem = tool(&mut agent, &s, "memory_delete", "mem2", json!({"id":mem_id}))?;
+    let del_mem = tool(
+        &mut agent,
+        &s,
+        "memory_delete",
+        "mem2",
+        json!({"id":mem_id}),
+    )?;
     assert_eq!(del_mem["result"]["deleted"], true);
 
     // workflow_preflight + workflow_save + workflow_history + workflow_run + workflow_status
     let wf_def = json!({"name":"Check","steps":[{"tool":"list_files","args":{}}]});
-    let pre = tool(&mut agent, &s, "workflow_preflight", "wp1", json!({"definition":wf_def}))?;
+    let pre = tool(
+        &mut agent,
+        &s,
+        "workflow_preflight",
+        "wp1",
+        json!({"definition":wf_def}),
+    )?;
     assert_eq!(pre["result"]["valid"], true);
-    assert_eq!(tool(&mut agent, &s, "workflow_save", "ws1", json!({"id":"wf_check","expectedRevision":0,"definition":wf_def}))?["ok"], true);
-    let wh = tool(&mut agent, &s, "workflow_history", "wh1", json!({"id":"wf_check"}))?;
+    assert_eq!(
+        tool(
+            &mut agent,
+            &s,
+            "workflow_save",
+            "ws1",
+            json!({"id":"wf_check","expectedRevision":0,"definition":wf_def})
+        )?["ok"],
+        true
+    );
+    let wh = tool(
+        &mut agent,
+        &s,
+        "workflow_history",
+        "wh1",
+        json!({"id":"wf_check"}),
+    )?;
     assert_eq!(wh["result"]["total"], 1);
-    let wrun = tool(&mut agent, &s, "workflow_run", "wrun1", json!({"id":"wf_check","revision":1}))?;
+    let wrun = tool(
+        &mut agent,
+        &s,
+        "workflow_run",
+        "wrun1",
+        json!({"id":"wf_check","revision":1}),
+    )?;
     let run_id = wrun["result"]["runId"].as_str().unwrap().to_owned();
-    let wstat = tool(&mut agent, &s, "workflow_status", "wstat1", json!({"runId":run_id}))?;
+    let wstat = tool(
+        &mut agent,
+        &s,
+        "workflow_status",
+        "wstat1",
+        json!({"runId":run_id}),
+    )?;
     assert_eq!(wstat["result"]["status"], "complete");
 
     // tool_save + tool_list + tool_read + tool_run
@@ -1158,14 +1282,99 @@ fn apply_patch_discover_tools_and_interactive_process() -> Result<()> {
     assert_eq!(ts["result"]["revision"], 1);
     let tl = tool(&mut agent, &s, "tool_list", "tl1", json!({"query":"echo"}))?;
     assert_eq!(tl["result"]["total"], 1);
-    let tr = tool(&mut agent, &s, "tool_read", "tr1", json!({"id":"echo_tool"}))?;
+    let tr = tool(
+        &mut agent,
+        &s,
+        "tool_read",
+        "tr1",
+        json!({"id":"echo_tool"}),
+    )?;
     assert_eq!(tr["result"]["source"], "hello-tool\n");
-    let trun = tool(&mut agent, &s, "tool_run", "trun1", json!({"id":"echo_tool"}))?;
+    let trun = tool(
+        &mut agent,
+        &s,
+        "tool_run",
+        "trun1",
+        json!({"id":"echo_tool"}),
+    )?;
     assert_eq!(trun["ok"], true);
     assert_eq!(trun["result"]["toolId"], "echo_tool");
     assert_eq!(trun["result"]["exitCode"], 0);
 
     agent.close()?;
+    Ok(())
+}
+
+#[test]
+fn saved_rag_profile_tools_are_bound_and_discovered_only_when_configured() -> Result<()> {
+    let dir = Workspace::new()?;
+    let mut agent = Agent::new(&dir.0, &[])?;
+    let session = start(&mut agent, false, false)?;
+
+    let health = agent.health()?;
+    let alias = health["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "rag_search_qdrant")
+        .expect("RAG profile alias is registered");
+    assert_eq!(alias["parameters"]["additionalProperties"], false);
+    assert!(alias["parameters"]["properties"]["endpoint"].is_null());
+    assert!(alias["parameters"]["properties"]["provider"].is_null());
+
+    let hidden = tool(
+        &mut agent,
+        &session,
+        "discover_tools",
+        "rag-hidden",
+        json!({"names":["rag_search_qdrant"]}),
+    )?;
+    assert_eq!(hidden["ok"], true);
+    assert_eq!(hidden["result"]["tools"], json!([]));
+    let rejected = tool(
+        &mut agent,
+        &session,
+        "rag_search_qdrant",
+        "rag-unconfigured",
+        json!({"query":"lookup"}),
+    )?;
+    assert_eq!(rejected["ok"], false);
+    assert!(rejected["error"]
+        .as_str()
+        .unwrap_or("")
+        .contains("ERR_RAG_UNCONFIGURED"));
+
+    let configured = agent.dispatch(json!({
+        "op":"configure_research",
+        "config":{"enabled":true,"rag":{"profiles":{"qdrant":{
+            "endpoint":"https://rag.example",
+            "collection":"handbook",
+            "apiKey":"private-key"
+        }}}}
+    }))?;
+    assert_eq!(configured["rag"]["profiles"]["qdrant"]["apiKey"], "***");
+    let visible = tool(
+        &mut agent,
+        &session,
+        "discover_tools",
+        "rag-visible",
+        json!({"names":["rag_search_qdrant"]}),
+    )?;
+    assert_eq!(visible["ok"], true);
+    assert_eq!(visible["result"]["tools"][0]["name"], "rag_search_qdrant");
+
+    agent.dispatch(json!({
+        "op":"configure_research",
+        "config":{"rag":{"profiles":{}}}
+    }))?;
+    let hidden_again = tool(
+        &mut agent,
+        &session,
+        "discover_tools",
+        "rag-hidden-again",
+        json!({"names":["rag_search_qdrant"]}),
+    )?;
+    assert_eq!(hidden_again["result"]["tools"], json!([]));
     Ok(())
 }
 
@@ -1245,13 +1454,31 @@ fn default_nodejs_and_python3_tools() -> codingagentlib::Result<()> {
     let dir = Workspace::new()?;
     let mut agent = Agent::new(&dir.0, &["node", "python3"])?;
     let s = start(&mut agent, false, true)?;
-    let n_res = tool(&mut agent, &s, "nodejs", "n1", json!({"code":"console.log('rust-node-ok')" }))?;
+    let n_res = tool(
+        &mut agent,
+        &s,
+        "nodejs",
+        "n1",
+        json!({"code":"console.log('rust-node-ok')" }),
+    )?;
     assert_eq!(n_res["ok"], true, "nodejs failed: {n_res}");
-    assert!(n_res["result"]["stdout"].as_str().unwrap_or("").contains("rust-node-ok"));
+    assert!(n_res["result"]["stdout"]
+        .as_str()
+        .unwrap_or("")
+        .contains("rust-node-ok"));
 
-    let p_res = tool(&mut agent, &s, "python3", "p1", json!({"code":"print('rust-py-ok')" }))?;
+    let p_res = tool(
+        &mut agent,
+        &s,
+        "python3",
+        "p1",
+        json!({"code":"print('rust-py-ok')" }),
+    )?;
     assert_eq!(p_res["ok"], true, "python3 failed: {p_res}");
-    assert!(p_res["result"]["stdout"].as_str().unwrap_or("").contains("rust-py-ok"));
+    assert!(p_res["result"]["stdout"]
+        .as_str()
+        .unwrap_or("")
+        .contains("rust-py-ok"));
     agent.close()?;
     Ok(())
 }

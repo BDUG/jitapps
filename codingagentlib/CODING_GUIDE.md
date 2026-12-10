@@ -152,7 +152,7 @@ transport configuration is host-owned, not model-owned. MCP tools still pass the
 core's trust, argument, permission and uncertainty checks.
 
 ```js
-const {shellMcp, rpcTransport, initialize} = require('./javascript/mcp-transports');
+const {shellMcp, rpcTransport, initialize, httpMcpTransport} = require('./javascript/mcp-transports');
 const {mcpTools} = require('./javascript/extensions');
 const transport = await shellMcp({
   command:'python3', args:['-m','codingagentlib.rpc','--workspace','/absolute/project'],
@@ -160,6 +160,7 @@ const transport = await shellMcp({
 });
 try {
   const tools = await mcpTools({transport,
+    prefix:'local_',
     trust: tool => ['project_graph','skills','python_library'].includes(tool.name)});
   // Register these tools in createAgent. Imported tools require command permission.
 } finally { await transport.close(); }
@@ -167,14 +168,30 @@ try {
 // For an authenticated HTTP/WebSocket/SDK bridge owned by the host:
 const rpc = rpcTransport(frame => hostSendJSONRPC(frame));
 await initialize(rpc);
+
+// For a provider-hosted MCP server, let the host own OAuth/token refresh.
+const remote = httpMcpTransport({
+  endpoint:'https://mcp.example.com/mcp',
+  headers:async () => ({Authorization:'Bearer '+await readCurrentToken()})
+});
+await remote.initialize();
+const providerTools = await mcpTools({transport:remote, prefix:'provider_', trust:reviewProviderTool});
 ```
 
-Python offers `ShellMCP` (context manager) and `RPCTransport` in
-`python.mcp_transports`; Rust offers `mcp_stdio::StdioMcp` plus the existing
-`McpTransport` trait for arbitrary RPC bridges. Initialization negotiates
-`2025-03-26` and sends the initialized notification. Listing/calling tools uses
-JSON-RPC `tools/list` and `tools/call`. The service supports bounded JSON-lines
-frames, separate error responses and normal MCP tool results.
+Python offers `ShellMCP` (context manager), `RPCTransport` and
+`HttpMCPTransport` in `python.mcp_transports`; Rust offers `mcp_stdio::StdioMcp`
+plus the existing `McpTransport` trait for arbitrary RPC bridges and
+`extensions::mcp_tools_prefixed` for namespacing. HTTP adapters accept host-owned
+headers, negotiate the server's protocol version, send the initialized
+notification, support JSON and bounded event-stream replies, and reject redirects
+in their built-in HTTP clients. A custom request/fetch callback owns equivalent
+redirect and response-size safeguards. `mcpTools` / `mcp_tools` and Rust's
+`mcp_tools_paged` follow MCP cursors for up to 32 pages, with a default 512-tool
+cap that can be raised to 4096; a repeated cursor or exceeded cap rejects the
+catalog instead of exposing a partial registry.
+Listing/calling tools uses JSON-RPC `tools/list` and `tools/call`. The stdio
+service supports bounded JSON-lines frames, separate error responses and normal
+MCP tool results.
 
 JavaScript, Python and Rust validate JSON-RPC envelopes against the shared
 `conformance/mcp-frames-v1.json` vectors. Stdio notifications are consumed without

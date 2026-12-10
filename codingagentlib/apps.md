@@ -23,23 +23,225 @@ OpenSearch or Elasticsearch. Native single-file edits commit before changing
 the editor mirror; terminal and external CLI writes synchronize after
 execution. See the [VS Code integration guide](vscode/README.md#shared-database-for-rabbithole-and-the-agent-multiplexer)
 for migration and current qualification limits.
+RabbitHole's Agent Resources Activity Bar uses **Resources** and
+**Workflow Designer** tabs to switch between the resource manager and visual
+workflow editor. Its table and graph views edit the same workflow data. It edits
+project and extension-global native `suite-tool-workflow/v2`
+definitions and can author/import n8n-native workflow JSON. The chat panel has
+no workflow designer or workflow drawer. n8n publishing uses the public REST
+API, with an explicit inactive-draft or active choice and a per-action API key
+that is not persisted. The headless `workflows publish-n8n` command supports the
+same saved resources, reads its API key from the environment, defaults to an
+inactive draft, and saves the returned remote ID with a revision check. The
+designer's Draft Prompt action can send a native workflow prompt to RabbitHole
+for review.
+The headless CLI also exposes revision-checked native workflow edits through
+`workflows edit`: a bounded JSON operation file can set metadata, add, update,
+duplicate or remove nodes, connect/disconnect dependency edges, and reorder
+steps in project or global workflow storage. Each save requires the SHA-256
+from the workflow listing and local confirmation. It does not execute workflow
+steps. Revision-checked n8n graph edits are also available through
+`workflows edit-n8n`; declarative operations preserve typed and branched
+connections, require the listed SHA-256 and local confirmation, and only save
+local JSON. Visual graph presentation remains editor-only.
+The CLI also validates and saves raw n8n workflow JSON with `workflows save-n8n`
+and exports saved workflow JSON with `workflows export`; these local operations
+do not publish or execute the workflow.
+The dedicated Agent Profile Activity Bar view edits portable ontology aliases,
+semantic workflow stages/transitions and scoped constraints for the complete
+VS Code agent harness. Its active per-workspace profile adds model context to
+RabbitHole and Multiplexer turns; optional non-secret Coding Agent settings can
+be reviewed and applied separately. Profile text remains inert data and does
+not replace host permissions or approvals.
+Agent Resources also has a multi-turn, tool-free AI chat that drafts and refines
+profiles from an intent using bounded chat and available-resource metadata.
+It validates selected resource IDs and opens an unsaved draft in Agent Profile
+for review; only saving activates it. Selected skills and the preferred agent
+are used within current availability and run limits, unless a task or session
+already specifies an agent. Workflow and tool references provide model guidance
+without enabling resources or granting access.
+Headless profile files can also be created with `profile new` and edited with a
+bounded JSON patch through `profile edit`; edits write a new validated file and
+preserve any settings snapshot without applying it.
+The dedicated Agent Resources view manages skills, agent personas, workflow
+definitions and native-tool defaults independently of RabbitHole's coding chat.
+Global workflows are shared across workspaces on the extension host. Native
+Suite workflows can
+be drafted into RabbitHole for review or run through the local relay after
+preflight and explicit approval; the relay adapter supports 1–16 native tool
+steps and keeps an audited session. The headless `workflows run-relay` command
+executes saved native resources through the same loopback relay, checks the
+workspace and relay-owned permissions, and returns the audit session ID. Agent,
+skill and reviewer nodes remain
+prompt/orchestration references in this adapter. Connected MCP tools do not
+imply a generic workflow publishing API; n8n uses its documented REST API. The
+relay orders dependency graphs topologically and executes steps sequentially.
+The headless `workflows run ID` command also starts a normal Coding Agent
+session from a validated native workflow, with typed inputs, declared step
+arguments and dependencies. It is model-directed and uses the CLI's normal run
+permissions; MCP-backed steps require explicit `--mcp` selections, command
+permission and per-call review. It does not use the deterministic relay engine.
+Headless `workflows validate ID` reports structural errors, warnings and
+dependency layers for saved native and n8n resources, with an invalid exit code
+for automation and no worker or model request.
+The Agent Resources view sits beside the Agent Multiplexer, whose separate
+task-flow visualization remains unchanged.
+Native-tool controls only filter the available tool catalog and do not grant
+permissions. Its editable
+public HTTPS source catalog starts with the links supplied for skills, agents,
+workflows and MCP, plus the official MCP Registry API. Fetched resource files
+remain review drafts, oversized text is marked and bounded to 64 KiB, and GitHub
+repositories without a matching resource file offer a README preview. MCP
+discovery searches active latest server versions with pagination without
+installing or launching servers. The MCP view can explicitly connect LlamaIndex,
+n8n, Dify, Langflow, Flowise, Temporal, Activepieces and Windmill through their
+documented Streamable HTTP or stdio interfaces. Their tools appear in RabbitHole's
+native workflow designer and chat after connection or manual discovery refresh;
+calls require per-action approval. n8n-native JSON can also be explicitly
+published through its public REST API; the API URL and key are entered per
+publish, and active publication is a separate choice. Other MCP connections do
+not imply workflow publish APIs or format conversion. LangGraph is omitted from
+the workflow-engine defaults because a documented first-party MCP path was not
+found, and Langfuse is grouped as an observability MCP server. Native workflow
+files use the versioned `suite-tool-workflow/v2` format; unsupported foreign
+engine files remain inert and are not silently translated.
+RabbitHole also has a headless `rabbithole` CLI entry point that reuses its native
+Rust worker and shared controller/provider modules for coding runs, saved-session
+operations including confirmed saved-session deletion and session-specific changed-file receipts, `/goal`, `/plan`, `/build`, `/review` and `/agents` aliases through `run --goal`, portable `@file`/`@skill`/`@agent`/`@memory` mention resolution, completed-session next-step suggestion drafts, native tool discovery, per-run native/browser tool selection via
+`--tool-name`, explicit session tool calls, retained command
+output inspection, bounded workspace
+attachments, portable Agent Profile creation/editing and drafting through the
+Research & RAG route or primary fallback, tool-free source-excerpt synthesis via
+`research synthesize`, tool-free bounded specification drafting, workspace
+personas/skills/workflows, compact model-history views, native result ZIP export,
+independent review of saved
+session evidence, sanitized provider recovery reports from failed run/resume
+requests (optionally saved with `--recovery-output`), selected HTTP/stdio MCP
+connections with per-action review, private RAG profile/content management and
+opt-in active-provider search, per-run Decision Model and completion Judge
+routes, bounded role-based delegation on new runs (`--multi-agent`) with
+saved-session role budgets, local workspace snapshots, project-memory note
+management with opt-in bounded run and built-in task recall (`--project-memory`), project-knowledge
+graph operations, session-local managed scripts, and workspace-scoped reusable native tool list/read/revision-checked save/allowlisted run operations via explicit tool calls,
+action-boundary pause signaling for active built-in runs,
+integrity-checked browser screenshot image input with `--input-modalities text,image`,
+optional Python environment management through `python-env` and the installed
+codingagentlib Python SDK,
+the local Multiplexer board with three-round no-tools team planning to inert Flow JSON (optional validated task-template input) followed by separately confirmed draft import; run prompts also accept bounded Git-change and workspace-inventory context mentions. Sequential built-in task runs and invocation-only
+bounded parallel `run-queue` batches for ready built-in or detached CLI tasks
+(`--parallel-builtin` or `--parallel-cli`, up to eight distinct prepared
+worktrees; parallel CLI worktrees must be clean),
+typed prerequisite data ports and schema-validated structured task results,
+bounded default-role groups, saved built-in task launch auto-approval,
+task recovery/result approval, identity-checked pause requests for a single
+running headless built-in task, explicit pending-question answers and temporary tool-free task-resolution chat for paused, failed or interrupted built-in sessions, reviewed interrupted CLI retries,
+opt-in one-time schedules with foreground `run-due` processing and a persistent
+`multiplexer watch` loop, Flow exchange and selected headless browser
+tools with per-action approval and versioned browser-flow archive import/export,
+bounded supplied editor-context snapshots with optional selected text,
+the global Agent Resources library, model-directed visual workflow runs with
+selected CLI MCP tools and per-call approval, confirmed local relay workflow
+execution and confirmed n8n publishing, plus invocation-scoped
+`--enable-agent`, `--enable-skill` and `--enable-tool` global-disable overrides
+and matching `--disable-*` resource exclusions, plus bounded custom team role
+configuration through `--multi-agent-config` for a new run or new built-in
+Multiplexer task run or batch. `resources session list|set|agent` also manages
+saved agent, skill and tool switches in native session history for later CLI,
+Multiplexer and Telegram resumes; VS Code workspace-state switches are not
+migrated. Local Git
+task worktrees can be prepared, inspected, diffed, merged and closed; built-in
+tasks and detached or foreground-terminal external CLI tasks run in ready
+worktrees. Detached external CLI runs reuse the supervisor and require matching
+global storage. Foreground-terminal runs inherit the invoking terminal, do not
+capture output, and can be stopped through their verified process group or
+direct child, depending on terminal mode.
+The headless CLI exposes `multiplexer reconcile` to scan dead headless-owned
+task attempts after process identity checks. Normal Multiplexer commands also
+reconcile verified stale headless-owned attempts and detached CLI receipts at
+startup; live and unverifiable process state is left untouched. Detached CLI
+tasks with `autoRestartOnHostRestart: true` get one automatic retry after a
+verified interruption when prerequisites, the current setup receipt and clean
+worktree checks pass. This path is implemented but still needs runtime
+qualification.
+It also supports task comments, inbox handoffs/status requests and explicit
+accept/dismiss actions on the revision-checked local board.
+Paused built-in tasks with saved sessions can receive explicit CLI answers
+through the same run approval path as VS Code. Paused, failed or interrupted
+built-in sessions also support temporary, tool-free resolution chat; resuming
+with a selected reply remains a separate explicit task run.
+It can review current task diff hunks and apply an explicitly selected patch to
+a clean base worktree and index without creating a commit.
+CLI-reviewed worktree setup/teardown now stores bounded receipts and gates task
+launch/cleanup. Guarded shared-board import into an empty local board and
+publication from a reviewed local/shared revision are supported; automatic
+shared-board synchronization and direct runs from shared state remain open.
+Headless Multiplexer tracker sync/publish uses one-shot non-secret source JSON,
+the same loopback Suite tracker bridge, hidden per-action tokens, revision
+checks, conflict-preserving title/goal refresh and explicit write confirmation.
+Both the extension and CLI read up to 10 pages of 100 records per page,
+following provider pagination or splitting single-list responses; live provider
+qualification remains open.
+Shared-board worktree/runtime migration, OS service installation, persistent custom Multiplexer role
+editing, session-bound resource controls, live
+editor state and unsaved-buffer access remain open. The optional Python
+environment command requires Python 3.10+ and the codingagentlib Python SDK; it
+uses the SDK's private `.suite-agent/pyenvs` store. It
+supports a separate Plan route override and does not load VS Code or a graphical
+desktop. The full extension-to-CLI parity list and
+current gaps are tracked in the [headless CLI specification](../specs/VSCODE-CLI-SPEC.md).
+The headless CLI also has private shared-database configuration and confirmed
+workspace-file sync, migration and revision-conflict resolution, plus shared
+Multiplexer board inspection, one-time migration, revision-guarded import into
+an empty local board, full-board child publication and revision selection. It
+does not yet synchronize later board edits or run tasks from shared state, or
+migrate task worktrees, runtime files, project memory or browser flows. Saved sessions can be imported from a
+conflict-free remote revision, resumed in the local native store and explicitly
+published as a child of a reviewed revision. Ordinary runs do not fetch remote
+sessions automatically. The CLI does not reuse VS Code SecretStorage. It can
+configure and revoke Multiplexer MCP identities in the extension's explicit
+`storageUri`, inspect identities and the latest 100 write receipts, and emit a
+stdio server configuration that calls the selected local board directly. This
+path does not require VS Code or the native worker; tokens stay in private
+client files, and writes remain draft-only or human-gated.
+It also runs the paired Telegram bridge as a foreground Node process, using an
+environment-only bot token, private pairing state and mandatory terminal
+approval for phone-initiated runs and resumes. The root `configmanager.sh`
+CLI supports file-based archive collect/inspect/restore; its browser and VS Code
+SecretStorage exchange still needs a live extension bridge. Headless provider
+routes use explicit flags and environment variables, with no CLI access to or
+removal of keys stored in VS Code SecretStorage.
 The Agent Multiplexer exposes a local Kanban/Flow task board, stable agent
 identities and avatars, an inbox-aware team roster, task handoffs, a temporary
 task-resolution chat for saved built-in sessions, and explicit human review/run
 gates; its current integration and qualification boundary is documented in
 that guide and the [multiplexer UX roadmap](../specs/AGENT-MULTIPLEXER-UX-ROADMAP.md).
 The sibling RAG Integrations view manages ten saved provider profiles, retrieval
-settings, the native `rag_search` activation switch, remote records, and a private
-workspace-keyed source library. It can stage supported text files from selected
+settings, the native generic `rag_search` activation switch, remote records, and a private
+workspace-keyed source library. Each configured saved profile also appears in Agent
+Resources as a separately switchable, read-only `rag_search_<provider>` tool bound
+to that profile's endpoint, collection and namespace. Profile keys are supplied to
+the worker for a run and cleared from its runtime configuration when the run ends.
+It can stage supported text files from selected
 files or folders, ask the Coding Agent for a reviewable chunking proposal, preview
 deterministically adapted content, and index into one or more configured profiles.
 An optional local relay mode creates read-only Coding Agent worker sessions with
 no tools; source excerpts are retained in the relay session history. Credentials
-stay in VS Code SecretStorage; the Coding Agent still activates one retrieval
-provider at a time. `rag_search` remains query-only: remote content changes are
+stay in VS Code SecretStorage; the generic Coding Agent retrieval setting still
+activates one provider at a time. Generic and profile-bound search tools remain
+query-only: remote content changes are
 explicit user actions in this view. Qdrant, Pinecone, Weaviate, Chroma, Milvus,
 Elasticsearch and OpenSearch use provider HTTP APIs; pgvector, LanceDB and FAISS
 use a separately configured HTTP gateway adapter.
+The headless CLI keeps its RAG profiles and credentials in a private CLI store,
+separate from VS Code settings and SecretStorage. `rag profiles activate` selects
+the CLI's active provider. Agent Profile drafts, direct `rag sources propose`
+calls and `research synthesize` can select the Research & RAG purpose model with
+`--research-*` options and fall back to the primary route. `research synthesize`
+uses only supplied excerpts, with no tools or URL fetch. `rag sources propose --relay-worker` instead
+creates bounded
+read-only/no-tools relay sessions for up to four concurrent source batches;
+proposals require confirmation and remain reviewable before any later indexing
+action.
 
 ## Read the requirements correctly
 
@@ -107,7 +309,7 @@ automatically; sign-in and security challenges still require the user.
 | [textiX](../webapps/textiX/README.md) | C | Rich document editor; formatting/outline controls; find/replace; embedded-content catalog; import/export dialogs | Sanitize/edit HTML, headings/tables/links/images, embedded project references, DOCX/PDF import/export and document recovery |
 | [sheetiX](../webapps/sheetiX/README.md) | C | Sheet tabs; cell grid; formula bar; function help; formatting/fill controls; find/import/export | Cell addressing and selection, formula calculation, styles/number formats, relative/absolute fill, sheet operations and XLSX exchange |
 | [codeiX](../webapps/codeiX/README.md) | C | Project explorer/tabs; code editor; sandboxed HTML preview; chat/coding tab; proposed-file review; local-workspace controls | Validated file/project edits, AI exclusions, native file review, sandbox preview, optional directory write-back and Tauri export |
-| [automatextiX](../webapps/automatextiX/README.md) | C | Workflow canvas; node palette; selected-step configuration; run status/logs; results | Workflow DAG editing with searchable quick-add step palette, shift multi-select, group movement/alignment, configured subgraph duplication, per-connection field mappings, explicit run/stop, data transforms, configurable bounded HTTP/Web per-item concurrency, and configured file/AI/web/command steps plus durable bounded Coding Agent tasks; its VS Code Multiplexer bridge retains exact codeiX skill pins, compatible runtime tool IDs and supported task timeouts in inert drafts |
+| [automatextiX](../webapps/automatextiX/README.md) | C | Workflow canvas; node palette; selected-step configuration; run status/logs; results | Workflow DAG editing with searchable quick-add step palette, shift multi-select, group movement/alignment, configured subgraph duplication, per-connection field mappings, explicit run/stop, data transforms, configurable bounded HTTP/Web per-item concurrency, and configured file/AI/web/command steps plus durable bounded Coding Agent tasks |
 | [reportiX](../webapps/reportiX/README.md) | C | Research query/brief; source library; selection; research log; report/evidence preview; search settings; chat | Collect evidence, select sources, maintain source IDs/citations, generate/review reports and inspect limitations |
 | [presentiX](../webapps/presentiX/README.md) | C | Slide list; slide canvas; object/typography properties; speaker notes; animation/presentation view; import/export | Slide/object editing, images/text/shapes, animation, notes, presentation playback and PPTX/package exchange |
 | [sketchiX](../webapps/sketchiX/README.md) | C | Diagram canvas; node/edge inspector; shape palette/library; UML/SysML/GSN modes; separate sketch and shape-editor pages | Typed diagrams, connectors/routing, layout, freehand/vector artwork, reusable shapes and diagram/presentation interchange |

@@ -275,7 +275,9 @@ class HttpMCPTransport:
         if (url.scheme != 'https' and not local) or not url.hostname:
             raise ValueError('Invalid MCP HTTP endpoint')
         self.endpoint = endpoint
-        self.headers = dict(headers or {})
+        if headers is not None and not callable(headers) and not isinstance(headers, dict):
+            raise ValueError('MCP headers must be a mapping or a host callback')
+        self.headers = headers or {}
         self.protocol_version = protocol_version
         self.timeout = timeout
         self.session_id = None
@@ -284,18 +286,76 @@ class HttpMCPTransport:
         self._request = request or self._default_request
 
     def _default_request(self, url, body, headers):
+        import urllib.error
         import urllib.request
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, response_headers, newurl):
+                return None
+        opener = urllib.request.build_opener(NoRedirect())
         req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), headers=headers, method='POST')
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            raw = resp.read().decode('utf-8')
+        try:
+            resp = opener.open(req, timeout=self.timeout)
+        except urllib.error.HTTPError as error:
+            if 300 <= error.code < 400:
+                raise ValueError('MCP HTTP redirects are not followed') from None
+            raise
+        with resp:
+            raw_bytes = resp.read(8_000_001)
+            if len(raw_bytes) > 8_000_000:
+                raise ValueError('MCP HTTP response exceeds 8 MB')
             sid = resp.headers.get('Mcp-Session-Id')
             if sid:
                 self.session_id = sid
-            return json.loads(raw) if raw.strip() else {}
+            raw = raw_bytes.decode('utf-8')
+            if not raw.strip():
+                return {}
+            if 'text/event-stream' in resp.headers.get('Content-Type', '').lower():
+                events, data = [], []
+                for line in raw.splitlines() + ['']:
+                    if not line:
+                        if data:
+                            events.append('\n'.join(data))
+                            data = []
+                    elif line.startswith('data:'):
+                        data.append(line[5:].lstrip())
+                frames = []
+                for event in events:
+                    try:
+                        frames.append(json.loads(event))
+                    except json.JSONDecodeError:
+                        continue
+                return frames
+            return json.loads(raw)
+
+    def _headers(self):
+        value = self.headers() if callable(self.headers) else self.headers
+        if not isinstance(value, dict) or any(
+                not isinstance(key, str) or not isinstance(item, str)
+                or '\r' in key + item or '\n' in key + item
+                for key, item in value.items()):
+            raise ValueError('MCP header callback must return string header names and values')
+        headers = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream',
+                   'MCP-Protocol-Version': self.protocol_version, **value}
+        if self.session_id:
+            headers['Mcp-Session-Id'] = self.session_id
+        return headers
+
+    @staticmethod
+    def _response(reply, identity):
+        if isinstance(reply, list):
+            for frame in reply:
+                if isinstance(frame, dict) and frame.get('id') == identity:
+                    return result(frame, identity)
+            raise ValueError('MCP event stream did not contain the matching response')
+        return result(reply, identity)
 
     def initialize(self):
         res = self.request('initialize', {'protocolVersion': self.protocol_version, 'capabilities': {}, 'clientInfo': {'name': 'codingagentlib', 'version': '1.0.0'}})
+        if not isinstance(res, dict) or not isinstance(res.get('protocolVersion'), str):
+            raise ValueError('Invalid MCP initialization response')
+        self.protocol_version = res['protocolVersion']
         self.initialized = True
+        self.notify('notifications/initialized', {})
         return res
 
     def request(self, method, params=None):
@@ -304,18 +364,12 @@ class HttpMCPTransport:
         self.next_id += 1
         identity = self.next_id
         frame = {'jsonrpc': '2.0', 'id': identity, 'method': method, 'params': params or {}}
-        headers = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream', 'MCP-Protocol-Version': self.protocol_version, **self.headers}
-        if self.session_id:
-            headers['Mcp-Session-Id'] = self.session_id
-        reply = self._request(self.endpoint, frame, headers)
-        return result(reply, identity)
+        reply = self._request(self.endpoint, frame, self._headers())
+        return self._response(reply, identity)
 
     def notify(self, method, params=None):
         frame = {'jsonrpc': '2.0', 'method': method, 'params': params or {}}
-        headers = {'Content-Type': 'application/json', 'MCP-Protocol-Version': self.protocol_version, **self.headers}
-        if self.session_id:
-            headers['Mcp-Session-Id'] = self.session_id
-        self._request(self.endpoint, frame, headers)
+        self._request(self.endpoint, frame, self._headers())
 
     def close(self):
         self.initialized = False

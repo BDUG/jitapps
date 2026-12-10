@@ -66,7 +66,7 @@ const { MultiplexerViewProvider } = require('../src/multiplexer-view.cjs');
     assert.equal((await page.evaluate(() => window.__posted.at(-1)?.command)), 'importFlowBoard');
     await page.locator('#export-flow').click();
     assert.equal((await page.evaluate(() => window.__posted.at(-1)?.command)), 'exportFlowBoard');
-    for (const id of ['#import-muxix', '#export-muxix', '#import-automatix', '#export-automatix']) {
+    for (const id of ['#import-muxix', '#export-muxix']) {
       assert.equal(await page.locator(id).count(), 0, `${id} is no longer shown in the multiplexer menu`);
     }
     await page.locator('.header-more-tools > summary').click();

@@ -97,9 +97,18 @@ fn shadow_never_changes_executing_model() -> Result<()> {
 
 #[test]
 fn video_is_an_explicit_supported_role_capability() -> Result<()> {
-    ModelHandoff::new("auto",json!({"id":"video","modalities":["text","video"]}),
-        json!({"id":"files","modalities":["text","file"]}),None)?;
-    assert!(ModelHandoff::new("auto",json!({"id":"video","modalities":["unknown"]}),
-        json!({"id":"files"}),None).is_err());
+    ModelHandoff::new(
+        "auto",
+        json!({"id":"video","modalities":["text","video"]}),
+        json!({"id":"files","modalities":["text","file"]}),
+        None,
+    )?;
+    assert!(ModelHandoff::new(
+        "auto",
+        json!({"id":"video","modalities":["unknown"]}),
+        json!({"id":"files"}),
+        None
+    )
+    .is_err());
     Ok(())
 }

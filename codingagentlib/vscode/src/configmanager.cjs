@@ -2,7 +2,7 @@
 // Portable settings/SecretStorage exchange; never executes imported configuration.
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const FORMAT='tlal-rabbithole-settings/v1',LIMIT=64*1024*1024;
-const validKey=key=>typeof key==='string'&&(key.startsWith('providerKey:')&&key.length<4096||key==='telegram:botToken'||key==='sharedStore:apiKey'||/^sharedStore:credential:[a-f0-9]{64}$/.test(key)||/^ragIntegration:credential:[a-f0-9]{64}$/.test(key));
+const validKey=key=>typeof key==='string'&&(key.startsWith('providerKey:')&&key.length<4096||key==='telegram:botToken'||key==='sharedStore:apiKey'||/^sharedStore:credential:[a-f0-9]{64}$/.test(key)||/^ragIntegration:credential:[a-f0-9]{64}$/.test(key)||/^rabbithole\.mcp\.[a-f0-9-]{36}$/.test(key));
 function settingKeys(context){const manifest=context.extension?.packageJSON||require('../package.json');const blocks=[manifest.contributes.configuration].flat();return blocks.flatMap(block=>Object.keys(block.properties||{})).filter(key=>key.startsWith('codingagent.')).map(key=>key.slice('codingagent.'.length));}
 function visit(value,origins){if(typeof value==='string'){try{const u=new URL(value);if(['https:','http:'].includes(u.protocol))origins.add('providerKey:'+u.origin);}catch{}}else if(Array.isArray(value))value.forEach(v=>visit(v,origins));else if(value&&typeof value==='object')Object.values(value).forEach(v=>visit(v,origins));}
 async function capture(vscode,context,extra=[],hooks={}){

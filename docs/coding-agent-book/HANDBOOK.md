@@ -187,6 +187,63 @@ python3 -m codingagentlib.cli --workspace . memory stats
 python3 -m codingagentlib.cli --workspace . memory research --query "auth token expiry"
 ```
 
+The Python CLI above manages `ReactAgent`, Python environments, scripts and
+memory. RabbitHole also provides a separate headless CLI backed by the same Rust
+worker and controller used in VS Code. Build it from `codingagentlib/vscode`
+with `npm run build:native`, then run `node src/cli.cjs --help`; its current
+run/session/tool/resource, managed-script and project-knowledge commands,
+portable profile handling, attachment input and permission defaults are documented in the
+[RabbitHole CLI guide](../../codingagentlib/vscode/README.md#headless-cli). The
+full CLI parity target is tracked in the
+[headless CLI specification](../../specs/VSCODE-CLI-SPEC.md).
+
+For phone access, the RabbitHole CLI can run a foreground Telegram bridge with
+its bot token supplied by an environment variable. Pairing data stays in a
+private CLI directory; `telegram status` reports whether the service and token
+are available, and `telegram disconnect` stops the poller before clearing the
+pairing. The bot supports task status and a locally approved task stop; remote
+run and resume requests also require a live terminal approval. See the
+[Telegram section of the CLI guide](../../codingagentlib/vscode/README.md#headless-cli).
+
+For example, `rabbithole --workspace . run --profile team.agent-profile.json
+--attach docs/architecture.pdf --goal "Review the design"` applies validated
+profile guidance and bounded reference data to the run. Attachments are treated
+as untrusted context, profile settings are not applied, and the normal run
+approval and native permissions still apply.
+
+For MCP, create a private connection JSON file and run
+`rabbithole --mcp-storage ~/.config/rabbithole/mcp mcp connect server.json`.
+The CLI stores credentials separately from VS Code, and each server must be
+selected with `--mcp CONNECTION_ID` on a Build run. The user reviews discovered
+schemas before the model sees them and confirms every proposed remote call;
+`--yes` does not bypass those per-call prompts. See the CLI guide for supported
+management commands and permissions.
+
+RAG profiles and staged source content use a separate private CLI store. Add
+sources with `rag sources add`, review deterministic chunks, and use
+`rag index staged` to confirm each remote destination. `run --rag` opts one run
+into the active provider's read-only search tool; its endpoint and collection
+appear in run approval. The CLI can also ask the configured model for a
+tool-free chunking proposal and save the reviewed plan for indexing.
+
+For project graph reference data, use `knowledge refresh|query|export`; graph
+writes require the current revision and confirmation. Managed scripts remain
+bound to a native session: `scripts write new analyze.py --input analyze.py
+--expected-hash missing --allow-edits --allow-commands --allow-command python3` creates a dedicated session,
+and `scripts run SESSION_ID analyze.py --interpreter python3 --allow-command
+python3` runs with the session's saved permissions. (The
+`--allow-commands` grant is saved at session creation; do not repeat it to
+elevate an existing session.) The
+headless extension CLI does not create Python environments or install packages.
+
+For the local Agent Multiplexer board, run `multiplexer list`, then pass its
+revision to `multiplexer queue TASK_ID` and `multiplexer run TASK_ID`. The CLI
+reviews provider route, permissions, tools, dependencies and verification before
+starting a built-in task, stores the attempt/session/usage on the board, and
+leaves review-required results in `review` until `multiplexer approve`. It does
+not execute worktree or external-CLI tasks, run schedules, or sync shared
+boards.
+
 ---
 
 ## 5. Standalone SDK Packaging
