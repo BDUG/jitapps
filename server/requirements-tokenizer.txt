@@ -1,2 +1,0 @@
-# Optional token-counted Wisper context projection.
-tiktoken==0.14.0

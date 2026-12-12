@@ -1,3 +1,0 @@
-[workspace]
-members = ["tracker", "code-hosting"]
-resolver = "2"

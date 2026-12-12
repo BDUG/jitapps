@@ -1,0 +1,4 @@
+[submodule "rabbithole"]
+	path = rabbithole
+	url = https://github.com/BDUG/rabbithole.git
+	branch = main
